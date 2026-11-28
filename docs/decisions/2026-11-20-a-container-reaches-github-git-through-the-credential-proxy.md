@@ -1,6 +1,9 @@
 # A container's git reaches github.com through the credential proxy
 
-> Decided 2026-11-20 · Related: `GitGateway.Door`, `GitGateway.proxiedGitConfig` and
+> Decided 2026-11-20 · Superseded in part 2026-11-29: a seatbelt sandbox reaches github.com's git
+> through the credential proxy too
+> ([2026-11-29](2026-11-29-a-seatbelt-sandbox-reaches-github-git-through-the-credential-proxy.md)).
+> srt and the session's own git keep the `insteadOf` · Related: `GitGateway.Door`, `GitGateway.proxiedGitConfig` and
 > `Gateway.Serve` in `app/GitGateway.fs`, `HandledRoute` in `app/CredentialProxy.fs`,
 > `GitHubAccess.gitRoute` and `GitHubAccess.gitDoor` in `app/GitHubAccess.fs`, invariant 21
 

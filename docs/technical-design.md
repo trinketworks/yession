@@ -716,11 +716,12 @@ Update this list before a change that breaks a rule, in the same PR, and say why
 21. No git process holds a GitHub credential. git reaches github.com only through the git
     gateway's handler (`GitGateway`), which adds the credential of a loan on the way. A request
     with no live loan goes up with no credential. The handler has two doors
-    (`GitGateway.Door`): a sandbox the credential proxy admits (a container) keeps
-    `https://github.com/`, and the proxy hands git's three requests on github.com to the
-    handler and every other github.com path up with no credential (`GitHubAccess.gitRoute`).
-    An srt or seatbelt sandbox and the session's own clone and fetch reach the gateway's
-    listener by one `insteadOf`. Both doors name the same handler, loans and refusals.
+    (`GitGateway.Door`): a sandbox the credential proxy admits (a container, a seatbelt
+    sandbox) keeps `https://github.com/`, and the proxy hands git's three requests on
+    github.com to the handler (`GitHubAccess.gitRoute`). For a container, the proxy sends every
+    other github.com path up with no credential. For a seatbelt sandbox, it refuses them
+    (`Carriage.Handled`). An srt sandbox and the session's own clone and fetch reach the
+    gateway's listener by one `insteadOf`. Both doors name the same handler, loans and refusals.
 22. A string the agent supplied reaches a program only as an operand, never as an option. It
     stands after `--` or as an option's own argument, and a path operand is a `PathOperand`,
     which starts with `/` or `.`. A read-only tool never meets the gate, so this is what keeps

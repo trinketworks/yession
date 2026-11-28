@@ -449,7 +449,11 @@ let private makeSandboxes
                                                 ReadPaths = List.distinct (policy.ReadPaths @ provision.Reads)
                                                 // What the provision must be SEEN at — the
                                                 // proxy's trust mounted into a container.
-                                                Binds = List.distinct (policy.Binds @ provision.Binds) }
+                                                Binds = List.distinct (policy.Binds @ provision.Binds)
+                                                // What a Seatbelt profile must ALLOW for
+                                                // the provision — the dial to the
+                                                // credential proxy's port.
+                                                SeatbeltRules = List.distinct (policy.SeatbeltRules @ provision.SeatbeltRules) }
                             })
                         (SandboxRuntime.preparation workSpec.Runtime)
                         (Sandboxes.summaryFor backend workSpec)

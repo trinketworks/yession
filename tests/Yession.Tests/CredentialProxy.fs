@@ -461,6 +461,99 @@ let private portsTests =
                     })
         }
 
+        // A seatbelt sandbox's git reaches github.com through this door (`GitHubAccess.gitDoor`).
+        testCaseAsync "a seatbelt sandbox is admitted through the TCP door" <| async {
+            let! upstream = startUpstream ()
+            do!
+                withProxy upstream (fun proxy ->
+                    async {
+                        Expect.isOk (proxy.Admit SeatbeltBackend admitted) "admitted, to be carried to the handled hosts"
+                    })
+        }
+
+        // Its egress is its own proxy's policy. A tunnel here would be a way round that policy,
+        // and this proxy's egress refuses nothing in this suite.
+        testCaseAsync "a seatbelt sandbox's CONNECT to a host no route handles is refused" <| async {
+            let! upstream = startUpstream ()
+            do!
+                withProxy upstream (fun proxy ->
+                    async {
+                        let capability = proxy.Admit SeatbeltBackend admitted |> expect
+                        match! connectThrough proxy (Some capability) (upstream.Origin.Replace ("http://", "")) with
+                        | Error e -> failwithf "the door did not answer: %s" e
+                        | Ok (status, raw) ->
+                            raw.destroy ()
+                            Expect.equal status "HTTP/1.1 403 Forbidden" "refused, where a container's is tunnelled"
+                    })
+        }
+
+        // A declared host swaps a stand-in for a credential. A seatbelt sandbox takes github by
+        // git alone (`forwardApi`), so the door carries it to no declared host.
+        testCaseAsync "a seatbelt sandbox's CONNECT to a declared host is refused" <| async {
+            let! upstream = startUpstream ()
+            do!
+                withProxy upstream (fun proxy ->
+                    async {
+                        let! answered = requestThrough proxy (proxy.Admit SeatbeltBackend admitted |> Result.toOption) "api.example.test" None
+                        Expect.equal answered (Error "HTTP/1.1 403 Forbidden") "refused at the CONNECT"
+                    })
+        }
+
+        testCaseAsync "a seatbelt sandbox's request on a handled host its provider takes is answered by it" <| async {
+            let! upstream = startUpstream ()
+            do!
+                withProxyHandling [ handledBy true ] anywhere upstream (fun proxy ->
+                    async {
+                        let! answered = requestThrough proxy (proxy.Admit SeatbeltBackend admitted |> Result.toOption) "git.example.test" None
+                        Expect.stringContains (reply answered).Text (SandboxRef.render admitted) "the handler answered"
+                    })
+        }
+
+        // What the provider leaves would go up as it came for a container: the web, archives,
+        // LFS. The door carries a seatbelt sandbox to what the provider takes, and to nothing
+        // else.
+        testCaseAsync "a seatbelt sandbox's request on a handled host its provider leaves is refused in words, and nothing goes up" <| async {
+            let! upstream = startUpstream ()
+            do!
+                withProxyHandling [ handledBy false ] anywhere upstream (fun proxy ->
+                    async {
+                        let! answered = requestThrough proxy (proxy.Admit SeatbeltBackend admitted |> Result.toOption) "git.example.test" None
+                        Expect.equal ((reply answered).Status, upstream.Authorizations.Count) (403, 0) "refused, and the host was never asked"
+                        Expect.stringContains (reply answered).Text "to nothing else there" "saying why"
+                    })
+        }
+
+        // The profile admits a loopback port and not a name, so the URL names loopback.
+        testCaseAsync "a seatbelt sandbox is given the proxy at loopback, and the rule that dials that port" <| async {
+            let! upstream = startUpstream ()
+            do!
+                withProxy upstream (fun proxy ->
+                    async {
+                        let port = proxy.PortAt "127.0.0.1" |> Option.get
+                        let values, provision =
+                            provide proxy SeatbeltBackend (Some { Host = "box.local"; Port = 1 }) admitted [ ProxyValue.Https ] |> expect
+                        let capability = proxy.Admit SeatbeltBackend admitted |> expect
+                        Expect.equal
+                            (Map.tryFind ProxyValue.Https values, provision.SeatbeltRules)
+                            (Some (sprintf "http://yession:%s@127.0.0.1:%d" capability port), [ SeatbeltAllow.dialLoopback port ])
+                            "its own URL at loopback, and the one rule its profile needs for it"
+                    })
+        }
+
+        // Its profile confines reads, and the trust bundle is a file of the session's.
+        testCaseAsync "a seatbelt sandbox is given the reads of the trust it is told" <| async {
+            let! upstream = startUpstream ()
+            do!
+                withProxy upstream (fun proxy ->
+                    async {
+                        let values, provision = provide proxy SeatbeltBackend None admitted [ ProxyValue.CaFile; ProxyValue.CaDir ] |> expect
+                        Expect.equal
+                            (List.sort provision.Reads)
+                            (List.sort [ proxy.TrustFile; proxy.AuthorityDir ])
+                            (sprintf "a read for each path it is told: %A" values)
+                    })
+        }
+
         testCaseAsync "a dismissed sandbox's capability no longer opens the door" <| async {
             let! upstream = startUpstream ()
             do!
