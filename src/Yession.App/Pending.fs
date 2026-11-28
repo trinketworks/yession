@@ -47,8 +47,11 @@ module Pending =
     /// What a wait that outlived its deadline says. The write WAS accepted — "failed" would
     /// be a lie and a retry prompt would be worse, because retrying a stored credential
     /// stores it again. What is true is that this panel never saw it.
+    ///
+    /// Written for the person reading it: what happened, and the one thing to do about it.
+    /// "done" rather than "saved", because a disconnect waits here too.
     [<Literal>]
-    let unseen = "saved (this panel has not seen it yet)"
+    let unseen = "done, but this panel hasn't updated yet. reload to check."
 
     /// The query spoke. A wait ends when what it said is what the command was waiting for,
     /// and otherwise STANDS: a status that has not caught up yet is not a status that
