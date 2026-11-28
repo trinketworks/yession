@@ -131,6 +131,12 @@ module SeatbeltAllow =
                         | _ -> scan (index + 1) depth false false
             scan 0 0 false false
 
+    /// The rule that lets a sandbox dial a listener of this host at `port` on the loopback,
+    /// and nothing else. Yession writes it for a door of its own (the credential proxy's), so
+    /// no operator writes it. The port is a listener's own, so it is a port.
+    let dialLoopback (port: int) : SeatbeltAllow =
+        SeatbeltAllow (sprintf "(allow network-outbound (remote ip \"localhost:%d\"))" port)
+
 /// One capability of the Linux kernel, by the name that docker takes: `SETUID`, not
 /// `CAP_SETUID`.
 ///

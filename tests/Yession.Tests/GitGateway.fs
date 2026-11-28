@@ -83,10 +83,19 @@ let private routeTests =
                 "both scoped to github.com, so git's other hosts are as they were"
 
         // Which door is the proxy's admission, nothing else: a backend the proxy admits gets
-        // no `insteadOf`, and one it never admits (its egress is its policy) keeps one.
+        // no `insteadOf`, and one it never admits (srt, whose one way out is srt's proxy)
+        // keeps one.
         testCase "a container's git reaches the gateway through the credential proxy" <| fun () ->
             Expect.equal
                 (GitHubAccess.gitDoor DockerBackend (Some { Host = "host.docker.internal"; Port = 4321 }))
+                (Some GitGateway.Door.Proxy)
+                "through the proxy, whatever listener it could reach"
+
+        // A client that refuses a rewrite of github.com (apm) runs in the default sandbox,
+        // which is a seatbelt sandbox on a Mac.
+        testCase "a seatbelt sandbox's git reaches the gateway through the credential proxy" <| fun () ->
+            Expect.equal
+                (GitHubAccess.gitDoor SeatbeltBackend (Some { Host = "box.local"; Port = 4321 }))
                 (Some GitGateway.Door.Proxy)
                 "through the proxy, whatever listener it could reach"
 
@@ -1359,6 +1368,197 @@ let private srtTests =
         }
     ]
 
+// --- [Ports, Srt]: a seatbelt sandbox's git, through the credential proxy ------------------
+//
+// A seatbelt sandbox's egress is srt's filtering proxy, and its profile admits that proxy's
+// port alone. Its git reaches github.com through the credential proxy instead, which it dials
+// on loopback under one more rule. The proxy carries it to git on github.com and to nothing
+// else (`Carriage.Handled`). The cases give it `GitHubAccess.provideGit`'s provision, as a
+// session does.
+
+/// A seatbelt sandbox's github route, provisioned through the proxy in front of `gateway`,
+/// handed to `body` as the provision and the proxy.
+let private withSeatbeltRoute
+    (gateway: GitGateway.Gateway)
+    (egress: CredentialProxy.Egress)
+    (upstream: string)
+    (body: WorkSandboxes.Provision -> CredentialProxy.Proxy -> Async<unit>)
+    : Async<unit> =
+    async {
+        // Canonical, as the session's own is (`SessionLayout.prepareTrustBundle`): the profile
+        // names the path the kernel checks.
+        let dir = TestFiles.canonical (TestFiles.tempDir "yession-gateway-seatbelt-")
+        let! proxy = CredentialProxy.start [ [ "127.0.0.1" ] ] [] [ GitHubAccess.gitRoute gateway ] egress (fun _ -> upstream) (dir + "/trust.pem") ignore
+        try
+            let provision =
+                GitHubAccess.provideGit
+                    gateway
+                    proxy
+                    SeatbeltBackend
+                    (Sandboxes.hostDoorHere (Interop.hostname ()) proxy.PortAt SeatbeltBackend)
+                    (Sandboxes.hostDoorHere (Interop.hostname ()) gateway.PortAt SeatbeltBackend)
+                    (sandbox "octo/hello:dev")
+                |> Result.defaultWith (failwithf "github was not provisioned: %s")
+            do! body provision proxy
+        finally
+            Async.StartImmediate (
+                async {
+                    do! proxy.Close ()
+                    TestFiles.removeTree dir
+                }
+            )
+    }
+
+/// The value a provision gives one git config key.
+let private configured (provision: WorkSandboxes.Provision) (key: string) : string option =
+    provision.GitConfig |> List.tryFind (fun (name, _) -> name = key) |> Option.map snd
+
+let private proxyKey = "http.https://github.com/.proxy"
+
+let private seatbeltProvisionTests =
+    testList "what a seatbelt sandbox is given for github" [
+        testCaseAsync "a seatbelt sandbox's git is told no url rewrite" <| async {
+            do!
+                withGatewayAtLoopback (fun gateway ->
+                    withSeatbeltRoute gateway CredentialProxy.Egress.internet "http://127.0.0.1:1" (fun provision _ ->
+                        async {
+                            Expect.isEmpty
+                                (provision.GitConfig |> List.filter (fun (key, _) -> key.StartsWith "url."))
+                                "github.com stays github.com, so a client that refuses a rewrite sees none"
+                        }))
+        }
+
+        // The profile admits a loopback PORT, never a name: the URL names loopback, at the port
+        // the profile is told.
+        testCaseAsync "a seatbelt sandbox's profile is given the rule to dial the proxy it is told" <| async {
+            do!
+                withGatewayAtLoopback (fun gateway ->
+                    withSeatbeltRoute gateway CredentialProxy.Egress.internet "http://127.0.0.1:1" (fun provision proxy ->
+                        async {
+                            let port = proxy.PortAt "127.0.0.1" |> Option.get
+                            Expect.equal
+                                (configured provision proxyKey |> Option.map (fun url -> url.EndsWith (sprintf "@127.0.0.1:%d" port)), provision.SeatbeltRules)
+                                (Some true, [ SeatbeltAllow.dialLoopback port ])
+                                "the proxy at loopback, and the one rule that dials it"
+                        }))
+        }
+
+        testCaseAsync "a seatbelt sandbox may read the trust its git is told" <| async {
+            do!
+                withGatewayAtLoopback (fun gateway ->
+                    withSeatbeltRoute gateway CredentialProxy.Egress.internet "http://127.0.0.1:1" (fun provision _ ->
+                        async {
+                            match configured provision "http.https://github.com/.sslCAInfo" with
+                            | None -> failwith "git was told no trust"
+                            | Some trust -> Expect.isTrue (List.contains trust provision.Reads) "the bundle is a read the profile holds"
+                        }))
+        }
+    ]
+
+/// The git a seatbelt sandbox execs: this box's own, by its real path. A session names it
+/// to the backend the same way (`YESSION_BIN_GIT`), which is what lets the profile read it.
+/// `git` on PATH can be a link the profile does not follow, or macOS's xcode-select shim.
+let private realGit () : Async<string> =
+    async {
+        let! execPath = gitOk [ "--exec-path" ] "."
+        return TestFiles.canonical (path.join (execPath.Trim (), "..", "..", "bin", "git"))
+    }
+
+/// A seatbelt sandbox whose git reaches `upstream` through the credential proxy, as a session
+/// makes one: `provideGit`'s provision, one block's loan from `lend`, and no helper. `egress`
+/// is the proxy's policy for a sandbox it carries to the internet. The proxy must never apply
+/// it to a seatbelt sandbox. `body` runs git in the sandbox, and gets the proxy's URL.
+let private withSeatbeltGit
+    (upstream: string)
+    (egress: CredentialProxy.Egress)
+    (lend: Lend)
+    (body: (string list -> Async<SandboxRun * string * string>) -> string -> Async<unit>)
+    : Async<unit> =
+    withGateway upstream (fun gateway ->
+        withSeatbeltRoute gateway egress upstream (fun provision _ ->
+            async {
+                let workspace = TestFiles.canonical (TestFiles.tempDir "yession-seatbelt-git-")
+                let secret = gateway.Lend (GitGateway.Routed.Sandbox (sandbox "octo/hello:dev")) (GitGateway.Borrower.Terminal terminal) (lenderOf lend)
+                let! gitPath = realGit ()
+                let tools = Sandboxes.SrtSandbox.toolsFrom (Sandboxes.ambientEnv () |> Map.add "YESSION_BIN_GIT" gitPath) |> expect
+                let policy : SandboxPolicy =
+                    { emptyPolicy with
+                        ReadPaths = workspace :: provision.Reads
+                        WritePaths = [ workspace ]
+                        AllowedDomains = Some provision.Domains
+                        SeatbeltRules = provision.SeatbeltRules
+                        // The session's env for a seatbelt sandbox forgets git's helpers
+                        // (`preparePolicy`). A block's line adds its loan.
+                        Env =
+                            Sandboxes.hostBaseline (Sandboxes.ambientEnv ())
+                            |> Map.add "HOME" workspace
+                            |> Sandboxes.withGitConfig (
+                                provision.GitConfig
+                                @ [ "credential.helper", ""; GitGateway.loanConfig GitGateway.Door.Proxy secret ])
+                        WorkingDirectory = Some workspace }
+                try
+                    match! Sandboxes.SeatbeltSandbox.create tools HostSpec.none (Some (TestFiles.canonical (os.tmpdir ()))) policy with
+                    | Error reason -> failwithf "seatbelt sandbox failed: %s" reason
+                    | Ok confined ->
+                        try
+                            do!
+                                body
+                                    (fun args -> runInSandbox confined gitPath args (Map.ofList [ "GIT_TERMINAL_PROMPT", "0" ]) None)
+                                    (configured provision proxyKey |> Option.defaultWith (fun () -> failwith "git was told no proxy"))
+                        finally
+                            confined.Dispose () |> Async.StartImmediate
+                finally
+                    TestFiles.removeTree workspace
+            }))
+
+let private onMac () : bool = ``process``.platform = Node.Base.Platform.Darwin
+
+let private seatbeltTests =
+    testList "from a seatbelt sandbox" (
+        if not (onMac ()) then
+            [ ptestCase "a seatbelt git reaches github.com through the credential proxy (macOS only: no other platform has a Seatbelt)" (fun () -> ()) ]
+        else
+            [
+                testCaseAsync "a confined git reaches github.com through the credential proxy, with the lent credential" <| async {
+                    let! upstream = startUpstream ()
+                    do!
+                        withSeatbeltGit upstream.Origin CredentialProxy.Egress.internet (lending (Some "ghu_lent")) (fun run _ ->
+                            async {
+                                let! ran, _, err = run [ "ls-remote"; "https://github.com/octo/hello.git" ]
+                                Expect.equal (ran, List.ofSeq upstream.Authorizations) (SandboxExited 0, [ Some (basic "ghu_lent") ]) (sprintf "read, on the lent credential: %s" err)
+                            })
+                    do! upstream.Close ()
+                }
+
+                testCaseAsync "a confined git that github.com refuses reads why, as a sentence" <| async {
+                    let! upstream = startUpstream ()
+                    upstream.Answer.Value <- 401
+                    do!
+                        withSeatbeltGit upstream.Origin CredentialProxy.Egress.internet (lending (Some "ghu_stale")) (fun run _ ->
+                            async {
+                                let! _, _, err = run [ "ls-remote"; "https://github.com/octo/hello.git" ]
+                                Expect.stringContains err "github rejected user:ada's credential" "the gateway's sentence, through the proxy"
+                            })
+                    do! upstream.Close ()
+                }
+
+                // The door would carry a container there: it tunnels a host no route
+                // handles. A seatbelt sandbox's egress is its own proxy's, so the door refuses
+                // the CONNECT (a 403) before it resolves the name, where a tunnel would have
+                // failed to resolve it (a 502).
+                testCaseAsync "a confined git sent through the proxy to another host is refused by the proxy" <| async {
+                    let! upstream = startUpstream ()
+                    do!
+                        withSeatbeltGit upstream.Origin CredentialProxy.Egress.internet (lending (Some "ghu_lent")) (fun run proxyUrl ->
+                            async {
+                                let! _, _, err =
+                                    run [ "-c"; sprintf "http.https://other.example.test/.proxy=%s" proxyUrl; "ls-remote"; "https://other.example.test/octo/hello.git" ]
+                                Expect.stringContains err "403" "the door refused the CONNECT"
+                            })
+                    do! upstream.Close ()
+                }
+            ])
+
 // --- [Ports]: the session's own clone, through the gateway ------------------------------
 
 /// The repo manager on the host backend, with its clone and fetch routed through `gateway`
@@ -1435,6 +1635,7 @@ let tests =
         routeTests
         carryTests
         cgiTests
-        Tag.needs "The git gateway, driven by git" [ Tag.Ports ] (fun () -> testList "with a real git" [ doorTests; portsTests; pushTests; sessionGitTests ])
+        Tag.needs "The git gateway, driven by git" [ Tag.Ports ] (fun () -> testList "with a real git" [ doorTests; portsTests; pushTests; seatbeltProvisionTests; sessionGitTests ])
         Tag.needs "The git gateway, from srt" [ Tag.Srt ] (fun () -> srtTests)
+        Tag.needs "The git gateway, from seatbelt" [ Tag.Srt ] (fun () -> seatbeltTests)
     ]

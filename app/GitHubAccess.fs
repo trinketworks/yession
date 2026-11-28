@@ -35,21 +35,22 @@ let gitRoute (gateway: GitGateway.Gateway) : HandledRoute =
 
 /// Which door a sandbox on `backend` reaches the gateway's handler by (`GitGateway.Door`):
 /// the credential proxy wherever the proxy admits the backend, and the gateway's own listener,
-/// at `listener`, where it does not. srt and seatbelt are never admitted, because their egress
-/// is their policy and the proxy's door tunnels any host (`Proxy.Admit`). `None` for a
-/// backend with no way to the listener.
+/// at `listener`, where it does not. The proxy admits a seatbelt sandbox, and carries it to git
+/// on github.com alone (`Carriage.Handled`). It never admits srt: srt's one way out is srt's
+/// own proxy (`Carriage.forBackend`). `None` for a backend with no way to the listener.
 let gitDoor (backend: SandboxBackend) (listener: Sandboxes.HostDoor option) : GitGateway.Door option =
     match backend with
     | DockerBackend
-    | HostBackend -> Some GitGateway.Door.Proxy
-    | SrtBackend
-    | SeatbeltBackend -> listener |> Option.map GitGateway.Door.Listener
+    | HostBackend
+    | SeatbeltBackend -> Some GitGateway.Door.Proxy
+    | SrtBackend -> listener |> Option.map GitGateway.Door.Listener
 
 /// What a sandbox is given for github's `git` route, through its door (`gitDoor`): the route
 /// opened at the gateway, and the git config that reaches it. Through the proxy, the sandbox's
-/// own proxy URL and the proxy's bundle (mounted into a container), and no `insteadOf`.
-/// Through the listener, one `insteadOf` under a fresh cap, and the listener's address for a
-/// backend whose egress would otherwise refuse it (srt).
+/// own proxy URL and the proxy's bundle (mounted into a container), what a seatbelt profile
+/// must hold to dial the proxy and read the bundle (`provide`), and no `insteadOf`. Through
+/// the listener, one `insteadOf` under a fresh cap, and the listener's address for a backend
+/// whose egress would otherwise refuse it (srt).
 let provideGit
     (gateway: GitGateway.Gateway)
     (proxy: Proxy)

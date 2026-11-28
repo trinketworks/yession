@@ -21,14 +21,15 @@ module Yession.Host.GitGateway
 // the sandbox. Full git, no token.
 //
 // That is one of two DOORS to the same handler (`Door`). A sandbox the credential proxy admits
-// (a container, the unconfined host) gets no `insteadOf`: its git keeps `https://github.com/`,
-// is told in config scoped to github.com to go through the proxy and trust its bundle, and the
-// proxy hands git's three requests on github.com to this handler (`Serve`,
-// `GitHubAccess.gitRoute`), naming the sandbox by its admission where the URL above names it
-// by a cap. A client that refuses a rewrite of github.com to another host (apm since 0.29.1)
-// sees none. srt and seatbelt sandboxes, which the proxy never admits, and the session's own
-// git keep the `insteadOf`. docs/decisions/2026-11-20-a-container-reaches-github-git-through-
-// the-credential-proxy.md has the measurements.
+// (a container, the unconfined host, a seatbelt sandbox) gets no `insteadOf`: its git keeps
+// `https://github.com/`, is told in config scoped to github.com to go through the proxy and
+// trust its bundle, and the proxy hands git's three requests on github.com to this handler
+// (`Serve`, `GitHubAccess.gitRoute`), naming the sandbox by its admission where the URL above
+// names it by a cap. A client that refuses a rewrite of github.com to another host (apm since
+// 0.29.1) sees none. srt sandboxes, which the proxy never admits, and the session's own git
+// keep the `insteadOf`. docs/decisions/2026-11-20-a-container-reaches-github-git-through-
+// the-credential-proxy.md has the measurements, and docs/decisions/2026-11-29-a-seatbelt-
+// sandbox-reaches-github-git-through-the-credential-proxy.md the seatbelt half.
 //
 // What that buys beyond hiding a value: the credential is resolved on EVERY request, so a
 // refresh reaches a running sandbox; and a refusal is written in words. Git cannot show a
@@ -181,7 +182,7 @@ let proxiedRoute (method: string) (path: string) (service: string option) : GitR
 [<RequireQualifiedAccess>]
 type Door =
     /// The gateway's own listener, at a host door, under a cap (`gitConfig`). For a sandbox
-    /// the credential proxy does not admit (srt, seatbelt) and for the session's own git.
+    /// the credential proxy does not admit (srt) and for the session's own git.
     | Listener of Sandboxes.HostDoor
     /// The credential proxy, which hands git's three requests on github.com to this handler
     /// (`GitHubAccess.gitRoute`) and names the sandbox by its admission (`proxiedGitConfig`).

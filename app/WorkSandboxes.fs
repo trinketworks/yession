@@ -46,18 +46,22 @@ type Provision =
       /// Files the sandbox must SEE, at a path of its own — a trust bundle mounted into a
       /// container. Read by a backend that materialises mounts (docker); the rest see the
       /// host's paths and are told those instead.
-      Binds : ResourceMount list }
+      Binds : ResourceMount list
+      /// Rules the sandbox's Seatbelt profile must hold — the dial to the credential proxy's
+      /// loopback port. The seatbelt backend reads them. The others write no profile.
+      SeatbeltRules : SeatbeltAllow list }
 
 module Provision =
 
-    let empty : Provision = { Env = Map.empty; GitConfig = []; Domains = []; Reads = []; Binds = [] }
+    let empty : Provision = { Env = Map.empty; GitConfig = []; Domains = []; Reads = []; Binds = []; SeatbeltRules = [] }
 
     let merge (a: Provision) (b: Provision) : Provision =
         { Env = Sandboxes.mergeEnv a.Env b.Env
           GitConfig = a.GitConfig @ b.GitConfig
           Domains = List.distinct (a.Domains @ b.Domains)
           Reads = List.distinct (a.Reads @ b.Reads)
-          Binds = List.distinct (a.Binds @ b.Binds) }
+          Binds = List.distinct (a.Binds @ b.Binds)
+          SeatbeltRules = List.distinct (a.SeatbeltRules @ b.SeatbeltRules) }
 
 /// What the session's credential proxy provides a sandbox whose declaration asks for it
 /// (`${proxy.…}`). Asked only for what a declaration names: a sandbox that names none is one

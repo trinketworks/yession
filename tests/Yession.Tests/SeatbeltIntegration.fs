@@ -594,6 +594,27 @@ let private macCases () =
             Expect.equal (exitCode run) 0 "what the profile refused is what this rule allows"
         })
 
+        // The rule a sandbox gets for the credential proxy's door (`CredentialProxy.provide`).
+        testCaseAsync "the rule to dial a loopback port lets a command dial that port" (async {
+            let! port, close = listenOnLoopback ()
+            let! sandbox = startSandbox { policyIn (freshDir ()) with SeatbeltRules = [ SeatbeltAllow.dialLoopback port ] }
+            let! run, _, _ = shell sandbox (sprintf "/usr/bin/nc -z 127.0.0.1 %d" port)
+            do! sandbox.Dispose ()
+            close ()
+            Expect.equal (exitCode run) 0 "the port it names is dialled"
+        })
+
+        testCaseAsync "the rule to dial a loopback port lets a command dial no other port" (async {
+            let! port, close = listenOnLoopback ()
+            let! other, closeOther = listenOnLoopback ()
+            let! sandbox = startSandbox { policyIn (freshDir ()) with SeatbeltRules = [ SeatbeltAllow.dialLoopback port ] }
+            let! run, _, _ = shell sandbox (sprintf "/usr/bin/nc -z 127.0.0.1 %d" other)
+            do! sandbox.Dispose ()
+            close ()
+            closeOther ()
+            Expect.notEqual (exitCode run) 0 "a listener on another port is not reached"
+        })
+
         // `SeatbeltAllow.parse` checks the shape of a rule and not its words. A word that
         // Seatbelt does not know stops `sandbox-exec`, which says which word. One `sandbox-exec`
         // holds the sandbox, so the sandbox does not start, and its refusal has those words.

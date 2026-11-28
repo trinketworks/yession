@@ -1316,8 +1316,8 @@ After the fixes land, one pass rewrites it to what still reproduces.
     the queue stays visible and editable, refusals stay recorded and attributed, and the seam is
     where the real classifier plugs in.
   - **A forwarded credential is a route, and the route's cap lives in the sandbox's env for that
-    sandbox's lifetime** (Plan 15 stage 2, reshaped by the git gateway). In a container the cap
-    is the proxy admission in git's `http.https://github.com/.proxy`. The header of
+    sandbox's lifetime** (Plan 15 stage 2, reshaped by the git gateway). In a container and in
+    a seatbelt sandbox the cap is the proxy admission in git's `http.https://github.com/.proxy`. The header of
     `app/GitGateway.fs` describes the route, the per-sandbox cap, the per-block loan (`__y_env`)
     and why a block can read another's live loan from `/proc`. On a Mac the same read is the
     sysctl `kern.procargs2`, and a profile of version 1 that has only `(deny default)` does
@@ -1354,8 +1354,8 @@ After the fixes land, one pass rewrites it to what still reproduces.
     §4](technical-design.md#4-repo-local-configuration) has the `${proxy.…}` and
     `${github.token}` references). Nothing sets the trust bundle or the stand-in on a sandbox's
     behalf: only an operator's resource `env` or a repo's declaration binds them. The `git`
-    route is the exception for git alone: a container's git is told the proxy and its bundle
-    in git's own config, scoped to github.com. A sandbox that
+    route is the exception for git alone: the git of a container or of a seatbelt sandbox is
+    told the proxy and its bundle in git's own config, scoped to github.com. A sandbox that
     binds neither reaches the API through the proxy unauthenticated. The stand-in sits in the
     block's environment like the git loan, with the same transcript caveat. Unlike the gateway,
     the proxy admits every request to a declared host, so a live stand-in is the lender's whole
@@ -1369,6 +1369,12 @@ After the fixes land, one pass rewrites it to what still reproduces.
     tunnel dials the judged address, never the name again (`refusedTunnel` and `Egress` in
     `app/CredentialProxy.fs`). Before this, a container holding the capability reached the
     Manager's loopback port through it.
+    - **The proxy admits a seatbelt sandbox, and tunnels it nowhere.** Its egress is its
+      own proxy's policy. The credential proxy carries it to git's three requests on
+      github.com, and refuses each other `CONNECT` and each other request with a 403
+      (`Carriage.Handled`). Its profile holds one rule more than before: the dial to the
+      proxy's loopback port. Each process in the sandbox can dial that port, not only git.
+      What that process reaches there is the reach above, and nothing else.
     - **The design direction is operator-declared egress.** The operator declares the hosts a
       sandbox may reach, and the proxy tunnels those and nothing else. It was not chosen yet
       because the hosts a build reaches are many and move (Nix substituters and flake inputs,

@@ -26,21 +26,30 @@ module Yession.Host.CredentialProxy
 // stand-in swapped. `GitHubAccess.gitRoute` is the one: github.com, whose three git requests
 // go to the git gateway's handler, so a container's git keeps github.com's own address.
 //
-// It has one door, a TCP port, for a sandbox that reaches the network directly — a container,
-// or the unconfined host — and is told `HTTPS_PROXY`. It binds where those reach this host,
-// as the git gateway does and for its reason (`Interop.Doors`): loopback, and a native
-// daemon's session network gateway. It admits a client only by a capability minted for its
-// sandbox (`Admit`), carried as the proxy URL's credentials. An admitted client's `CONNECT`
-// to a declared host is answered here; to any other host on the INTERNET it is TUNNELLED,
-// untouched — a sandbox that reaches the internet anyway loses nothing by going this way, and
-// a tool that honours `HTTPS_PROXY` for every host has to be carried for every host. Not to
-// this host or its networks: a name that resolves to loopback, link-local, a private or CGNAT
-// range, a ULA, or one of this host's own addresses is refused (`refusedTunnel`), because this
-// process reaches what a container must not — the Manager, every session's port, the tailnet.
-// That is why an srt sandbox is never admitted: its egress
-// IS its policy, and the tunnel would be a way round it. srt is not given the api route at all
-// (`forwardApi`); it once had a door of its own, a UNIX socket srt's `mitmProxy` handed
-// declared hosts to, and that went with the route.
+// It has one door, a TCP port. It binds where a sandbox reaches this host, as the git gateway
+// does and for its reason (`Interop.Doors`): loopback, and a native daemon's session network
+// gateway. It admits a client only by a capability minted for its sandbox (`Admit`), which the
+// proxy URL carries as its credentials. The sandbox's `Carriage` says how far the door carries
+// an admitted client:
+//
+// - A container, or the unconfined host, reaches the network directly. The door carries it to
+//   the INTERNET. This proxy answers its `CONNECT` to a declared or handled host. It TUNNELS
+//   a `CONNECT` to any other host, untouched. A sandbox that reaches the internet anyway loses
+//   nothing by going this way, and a tool that honours `HTTPS_PROXY` for every host needs a
+//   proxy that carries every host. The door refuses this host and its networks
+//   (`refusedTunnel`): a name that resolves to loopback, link-local, a private or CGNAT range,
+//   a ULA, or one of this host's own addresses. This process reaches what a container must
+//   not reach — the Manager, every session's port, the tailnet.
+// - A seatbelt sandbox's egress IS its policy, which its own filtering proxy holds. A tunnel
+//   here would be a way round that policy. So the door carries it to the HANDLED hosts alone,
+//   and on them only to what the handler takes: git's three requests on github.com. The door
+//   refuses each other `CONNECT`, and each other request on a handled host, in words. The
+//   sandbox dials the door on loopback, past its own proxy, because its profile holds a rule
+//   for this door's port (`provide`) and for no other.
+// - The door never admits an srt sandbox. Its egress is its policy too, and its one way out is
+//   srt's proxy. It has no rule to dial this door. srt does not get the api route at all
+//   (`forwardApi`). srt once had a door of its own, a UNIX socket that srt's `mitmProxy` handed
+//   declared hosts to, and that door went with the route.
 //
 // What this does NOT do: a stand-in is in the environment `env` prints, and every process in a
 // sandbox shares one uid — so a stand-in read out of a neighbour's environment spends the
@@ -426,6 +435,28 @@ let private trustBundle (authority: Authority) : string =
 /// it that is not the live provider.
 let direct (host: string) : string = "https://" + host
 
+/// How far the TCP door carries a sandbox it admitted.
+[<RequireQualifiedAccess>]
+type Carriage =
+    /// To the internet: this proxy answers a declared or handled host, and tunnels any other
+    /// (`refusedTunnel`). For a sandbox that reaches the internet anyway.
+    | Internet
+    /// To what a handled route's handler takes, and nothing else. For a sandbox whose egress
+    /// is its policy, which another proxy holds.
+    | Handled
+
+module Carriage =
+
+    /// How far the TCP door carries a sandbox on `backend`, or why it does not admit one.
+    let forBackend (backend: SandboxBackend) : Result<Carriage, string> =
+        match backend with
+        | DockerBackend
+        | HostBackend -> Ok Carriage.Internet
+        | SeatbeltBackend -> Ok Carriage.Handled
+        | SrtBackend ->
+            Error
+                "an srt sandbox has no way to this proxy's door. Its one way out is srt's own proxy, and its egress is its policy."
+
 type Proxy =
     { /// The TCP port the door at an address listens on (`Interop.Doors`) — the door for a
       /// sandbox with direct egress, which a client passes only with a capability from `Admit`.
@@ -435,8 +466,9 @@ type Proxy =
       /// Docker network (`DockerSandbox.Network.Reached`).
       Open : string -> Async<Result<unit, string>>
       /// Admit a sandbox on a backend through the TCP door: the capability its proxy URL
-      /// carries, live until `Dismiss`. Asked again, the same sandbox is handed the same one.
-      /// An srt sandbox is refused: its egress is its policy, and this door tunnels any host.
+      /// carries, live until `Dismiss`. The door carries the sandbox as far as its backend's
+      /// `Carriage` says. Asked again, it gives the same sandbox the same capability. It
+      /// refuses an srt sandbox.
       Admit : SandboxBackend -> SandboxRef -> Result<string, string>
       /// The sandbox's capability stops opening the door.
       Dismiss : SandboxRef -> unit
@@ -629,11 +661,22 @@ let start
         )
         client.finish ()
 
-    /// A handled host's request from `sandbox`: the provider's, or up as it came, with no
-    /// credential and without what the provider withholds.
-    let handOver (host: string) (handled: HandledRoute) (sandbox: SandboxRef) (req: IncomingMessage) (res: ServerResponse) =
+    /// A handled host's request from `sandbox`: the provider's. When the provider leaves it,
+    /// a sandbox that the door carries to the internet sends it up as it came, with no
+    /// credential and without what the provider withholds. The door refuses it for a sandbox
+    /// that it carries to the handled routes alone.
+    let handOver (host: string) (handled: HandledRoute) (carriage: Carriage) (sandbox: SandboxRef) (req: IncomingMessage) (res: ServerResponse) =
         if not (handled.Serve sandbox req res) then
-            run host res (carry host handled.Withheld req res (headerOf req "authorization") (fun _ -> async.Zero ()))
+            match carriage with
+            | Carriage.Internet -> run host res (carry host handled.Withheld req res (headerOf req "authorization") (fun _ -> async.Zero ()))
+            | Carriage.Handled ->
+                answer
+                    res
+                    403
+                    (sprintf
+                        "this proxy carries sandbox '%s' to git on %s and to nothing else there. Its own proxy carries it to the hosts that its policy allows."
+                        (SandboxRef.render sandbox)
+                        host)
 
     /// A declared or handled host's `CONNECT`: terminated here, and each request inside it
     /// answered by `serve`.
@@ -691,8 +734,8 @@ let start
     let handledFor (host: string) =
         handled |> List.tryFind (fun h -> String.Equals (h.Host, host, StringComparison.OrdinalIgnoreCase))
 
-    /// Capabilities admitted through the TCP door, by sandbox.
-    let mutable admitted : Map<SandboxRef, string> = Map.empty
+    /// Capabilities admitted through the TCP door, and how far the door carries each, by sandbox.
+    let mutable admitted : Map<SandboxRef, string * Carriage> = Map.empty
 
     let onPortConnect (request: ConnectRequest) (client: Duplex) (head: Buffer) =
         client.onError ignore
@@ -702,16 +745,27 @@ let start
                 match value with
                 | HeaderValue.Single text when name = "proxy-authorization" -> presentedCapability text
                 | _ -> None)
-        let sandbox = capability |> Option.bind (fun held -> admitted |> Map.tryFindKey (fun _ capability -> capability = held))
+        let sandbox =
+            capability
+            |> Option.bind (fun held -> admitted |> Map.tryPick (fun sandbox (capability, carriage) -> if capability = held then Some (sandbox, carriage) else None))
         match sandbox with
-        | Some sandbox ->
+        | Some (sandbox, carriage) ->
             match authority request.url with
             | None -> refuseConnect client "400 Bad Request" "" (sprintf "not a CONNECT target: %s" request.url)
             | Some (host, port) ->
-                match routeFor routes host, handledFor host with
-                | Some route, _ -> intercept host (handle host route) client head
-                | None, Some handled -> intercept host (handOver host handled sandbox) client head
-                | None, None -> tunnel host port client head
+                match carriage, routeFor routes host, handledFor host with
+                | Carriage.Internet, Some route, _ -> intercept host (handle host route) client head
+                | _, None, Some handled -> intercept host (handOver host handled carriage sandbox) client head
+                | Carriage.Internet, None, None -> tunnel host port client head
+                | Carriage.Handled, _, _ ->
+                    refuseConnect
+                        client
+                        "403 Forbidden"
+                        ""
+                        (sprintf
+                            "this proxy carries sandbox '%s' to %s and to no other host. Its own proxy carries it to the hosts that its policy allows."
+                            (SandboxRef.render sandbox)
+                            (handled |> List.map (fun h -> h.Host) |> String.concat ", "))
         | _ ->
             refuseConnect
                 client
@@ -731,23 +785,12 @@ let start
               Open = doors.Open
               Admit =
                 fun backend sandbox ->
-                    match backend, Map.tryFind sandbox admitted with
-                    | SrtBackend, _ ->
-                        Error (
-                            sprintf
-                                "sandbox '%s' is confined by srt. Its egress is its policy. It reaches this proxy through srt's own proxy, for declared hosts only. The TCP door would tunnel it to any host."
-                                (SandboxRef.render sandbox)
-                        )
-                    | SeatbeltBackend, _ ->
-                        Error (
-                            sprintf
-                                "sandbox '%s' is confined by seatbelt. Its egress is its policy. It reaches this proxy through its own filtering proxy, for declared hosts only. The TCP door would tunnel it to any host."
-                                (SandboxRef.render sandbox)
-                        )
-                    | _, Some capability -> Ok capability
-                    | _, None ->
+                    match Carriage.forBackend backend, Map.tryFind sandbox admitted with
+                    | Error reason, _ -> Error (sprintf "sandbox '%s' is not admitted: %s" (SandboxRef.render sandbox) reason)
+                    | Ok _, Some (capability, _) -> Ok capability
+                    | Ok carriage, None ->
                         let capability = randomSecret().Replace ("-", "")
-                        admitted <- Map.add sandbox capability admitted
+                        admitted <- Map.add sandbox (capability, carriage) admitted
                         Ok capability
               Dismiss = fun sandbox -> admitted <- Map.remove sandbox admitted
               TrustBundle = bundle
@@ -807,11 +850,19 @@ let lend (proxy: Proxy) (route: CredentialRoute) (variables: string list) (termi
 /// container's filesystem is its image's and the session's data directory means nothing there.
 let private inContainer = "/run/yession/proxy"
 
+/// Where a seatbelt sandbox dials the proxy: its door on loopback. Not the name that
+/// `Sandboxes.hostAddressFrom` gives seatbelt, which is for a listener its own proxy carries
+/// it to. The sandbox dials this door directly, past that proxy, and a profile admits a
+/// loopback port (`SeatbeltAllow.dialLoopback`) and not a name.
+let private loopbackDoor (proxy: Proxy) : Sandboxes.HostDoor option =
+    proxy.PortAt "127.0.0.1" |> Option.map (fun port -> { Sandboxes.HostDoor.Host = "127.0.0.1"; Sandboxes.HostDoor.Port = port })
+
 /// What the proxy provides a sandbox on `backend` that asked for `asked`, reaching the proxy at
 /// `door` (`Sandboxes.hostDoorFrom`) — each value as THIS sandbox sees it, and what it needs
-/// to use them. Refused, saying why, for an srt sandbox: it is not given the api route
-/// (`forwardApi`), so nothing should ask on its behalf, and one that did is told so rather
-/// than handed paths to a proxy it has no way to.
+/// to use them. A seatbelt sandbox reaches it at `loopbackDoor` instead. It gets the rule its
+/// profile must hold to dial it, and the reads of the files it must trust. An srt sandbox is
+/// refused, saying why: it does not get the api route (`forwardApi`), so nothing should ask
+/// on its behalf. One that did is told so rather than handed paths to a proxy it has no way to.
 let provide
     (proxy: Proxy)
     (backend: SandboxBackend)
@@ -825,21 +876,31 @@ let provide
             containerPath,
             { WorkSandboxes.Provision.empty with
                 Binds = [ { From = hostPath; At = containerPath; Mode = ResourceMountMode.Read } ] }
+        // Its profile confines reads, so it gets the read.
+        | SeatbeltBackend -> hostPath, { WorkSandboxes.Provision.empty with Reads = [ hostPath ] }
         | HostBackend
-        | SrtBackend
-        | SeatbeltBackend -> hostPath, WorkSandboxes.Provision.empty
+        | SrtBackend -> hostPath, WorkSandboxes.Provision.empty
     let one (value: ProxyValue) : Result<string * WorkSandboxes.Provision, string> =
         match value with
         | ProxyValue.CaFile -> Ok (seen proxy.TrustFile (inContainer + "/bundle.pem"))
         | ProxyValue.CaDir -> Ok (seen proxy.AuthorityDir (inContainer + "/authority"))
         | ProxyValue.Https ->
+            let door, dial =
+                match backend with
+                | SeatbeltBackend ->
+                    let door = loopbackDoor proxy
+                    door, (door |> Option.map (fun door -> [ SeatbeltAllow.dialLoopback door.Port ]) |> Option.defaultValue [])
+                | DockerBackend
+                | HostBackend
+                | SrtBackend -> door, []
             match door with
             | None ->
                 Error (sprintf "sandbox '%s' has no way to reach this host. No proxy URL can work from it." (SandboxRef.render sandbox))
             | Some door ->
                 proxy.Admit backend sandbox
                 |> Result.map (fun capability ->
-                    sprintf "http://yession:%s@%s:%d" capability door.Host door.Port, WorkSandboxes.Provision.empty)
+                    sprintf "http://yession:%s@%s:%d" capability door.Host door.Port,
+                    { WorkSandboxes.Provision.empty with SeatbeltRules = dial })
     match backend with
     | SrtBackend ->
         Error (
@@ -847,12 +908,7 @@ let provide
                 "sandbox '%s' is confined by srt. srt takes a connection by git alone. The credential proxy is for a container sandbox."
                 (SandboxRef.render sandbox)
         )
-    | SeatbeltBackend ->
-        Error (
-            sprintf
-                "sandbox '%s' is confined by seatbelt. seatbelt takes a connection by git alone. The credential proxy is for a container sandbox."
-                (SandboxRef.render sandbox)
-        )
+    | SeatbeltBackend
     | HostBackend
     | DockerBackend ->
         asked
