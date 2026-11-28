@@ -1153,6 +1153,41 @@ let foldTests =
                     "the declarations the last good read found"
             }
 
+        // The fold writes its rows after the last start ends, and a start can take minutes.
+        // In that time the query answered `(none)`, and an agent read it as a repo that
+        // declares no sandbox.
+        testCaseAsync "repo_config names a declared sandbox whose start is in flight" <|
+            async {
+                let r = repo "octo/hello"
+                let dir = checkout r (Some "version: 2\nsandboxes:\n  dev: {}\n")
+                let release, released = Support.latch ()
+                let enter, entered = Support.latch ()
+                let holding : RunGatedCommand =
+                    fun call ->
+                        async {
+                            enter ()
+                            do! released
+                            return Ok { Handle = None; Tool = call.Tool; Summary = call.Summary; Status = CommandRan "ok" }
+                        }
+                let folded =
+                    createFold (cell (Some (reposOver dir [ r ]))) (cell WorkSandboxes.unavailable) holding (foldLog ()) noCapabilities
+                let! folding = Async.StartChild (folded.Fold (FoldCause.Booted boot) CredentialFor.Deployment, 10000)
+                do! entered
+                let! answer = (RepoSandboxes.query (fun () -> folded)).Read ()
+                release ()
+                do! folding
+                let states =
+                    match answer with
+                    | Ok (RowsOf rows) ->
+                        rows
+                        |> List.choose (fun row ->
+                            match List.tryFind (fst >> (=) "sandbox") row, List.tryFind (fst >> (=) "state") row with
+                            | Some (_, CellText sandbox), Some (_, CellText state) -> Some (sandbox, state)
+                            | _ -> None)
+                    | other -> failwithf "expected rows, got %A" other
+                Expect.equal states [ "octo/hello:dev", "starting" ] "the declaration, as starting"
+            }
+
         testCaseAsync "repo_config names a listing that failed" <|
             async {
                 let r = repo "octo/hello"

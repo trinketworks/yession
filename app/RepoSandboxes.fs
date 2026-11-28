@@ -796,8 +796,10 @@ let private queryDef : QueryDef =
       Description =
         "What each checkout's yession.yaml asked this session for, and the result. A row with \
          no problem is a declaration that became a sandbox. A row that names a problem is a \
-         declaration that did not become a sandbox, and the row says why. A sandbox listed as \
-         no longer declared is still running. Only stop_work_sandbox removes it. A fold never does."
+         declaration that did not become a sandbox, and the row says why. A row in the state \
+         starting is a declaration whose sandbox is coming up now. A start can take some \
+         minutes. start_work_sandbox on it waits until it is up. A sandbox listed as no longer \
+         declared is still running. Only stop_work_sandbox removes it. A fold never does."
       Shape =
         Rows
             [ QueryColumn.create "repo" "repo"
@@ -864,6 +866,30 @@ let query (current: unit -> RepoSandboxes) : Queries.QueryRegistration =
                           (match outcome.Detail with
                            | Some detail -> CellText detail
                            | None -> CellAbsent) ])
+                // A declaration that the fold read and has no row for yet is one whose start
+                // is in flight. The fold writes its rows only after the last start ends, so
+                // for the minutes that a start can take the query answered `(none)`. An agent
+                // read that as "this repo declares no sandbox", and ran its build where the
+                // toolchain was not.
+                let starting =
+                    match folded.Declared () with
+                    | Read known ->
+                        let resolved = folded.Outcomes () |> List.choose (fun outcome -> outcome.Sandbox) |> Set.ofList
+                        known
+                        |> Map.toList
+                        |> List.choose (fun (sandbox, _) ->
+                            match SandboxRef.scope sandbox with
+                            | RepoOwned repo when not (Set.contains sandbox resolved) ->
+                                Some
+                                    [ "repo", CellText (RepoRef.value repo)
+                                      "sandbox", CellText (SandboxRef.render sandbox)
+                                      "state", CellText "starting"
+                                      "problem", CellAbsent
+                                      "detail", CellAbsent ]
+                            | RepoOwned _
+                            | SessionOwned -> None)
+                    | NotYetRead
+                    | Unreadable _ -> []
                 let orphans =
                     folded.Undeclared ()
                     |> List.map (fun sandbox ->
@@ -875,5 +901,5 @@ let query (current: unit -> RepoSandboxes) : Queries.QueryRegistration =
                           "state", CellText "no longer declared"
                           "problem", CellAbsent
                           "detail", CellAbsent ])
-                return Ok (RowsOf (unread @ declarations @ orphans))
+                return Ok (RowsOf (unread @ declarations @ starting @ orphans))
             } }
