@@ -28,8 +28,10 @@ namespace Yession.App
 type Pending<'expect> =
     /// Nothing of ours in flight — the query's answer is the whole truth.
     | Ready
-    /// Sent; the command has not answered yet.
-    | Sending
+    /// Sent; the command has not answered yet. It carries what the command will wait for,
+    /// when it will wait for anything, so the panel can say WHICH row is on its way from the
+    /// press and not only from the answer.
+    | Sending of expect: 'expect option
     /// Accepted, and the query has not shown it yet. `Since` is when it was accepted, so
     /// the wait can END rather than hang (`waited`). Made only by `accepted`, which reads
     /// what the query has ALREADY said: the status frame and the command's answer travel
@@ -37,10 +39,18 @@ type Pending<'expect> =
     | Awaiting of expect: 'expect * since: int64
     /// Accepted, and the query is late with it. Not a refusal — the write was stored — and
     /// not an ending either: a frame that arrives late still ends the wait (`observed`).
-    /// The panel stops spinning and says so, in words for a person (`Dom.Text.overdue`).
+    /// The row it is about says so, in words for a person (`Dom.Text.overdue`).
     | Overdue of expect: 'expect
     /// Refused, by the command itself. Never by the clock: a wait that ran out is `Overdue`.
     | Refused of reason: string
+
+/// How a wait a row can name stands.
+[<RequireQualifiedAccess>]
+type Waiting =
+    /// On its way: sent, or accepted and inside its deadline.
+    | Working
+    /// Accepted, and the query is late with it (`Pending.Overdue`).
+    | Late
 
 module Pending =
 
@@ -86,7 +96,7 @@ module Pending =
     /// rather than offering the controls that would send a second one.
     let inFlight (pending: Pending<'expect>) : bool =
         match pending with
-        | Pending.Sending
+        | Pending.Sending _
         | Pending.Awaiting _ -> true
         | Pending.Ready
         | Pending.Overdue _
@@ -97,15 +107,18 @@ module Pending =
         match pending with
         | Pending.Refused reason -> Some reason
         | Pending.Ready
-        | Pending.Sending
+        | Pending.Sending _
         | Pending.Awaiting _
         | Pending.Overdue _ -> None
 
-    /// What a late wait was waiting for, when one is late.
-    let overdue (pending: Pending<'expect>) : 'expect option =
+    /// What the panel is waiting to see, and how that wait stands — the half of `Pending`
+    /// a ROW can wear, because it names the row. A command that waits for nothing (a
+    /// sign-in begun, an offline choice) has no row to say it on.
+    let waitingFor (pending: Pending<'expect>) : ('expect * Waiting) option =
         match pending with
-        | Pending.Overdue expect -> Some expect
+        | Pending.Sending (Some expect)
+        | Pending.Awaiting (expect, _) -> Some (expect, Waiting.Working)
+        | Pending.Overdue expect -> Some (expect, Waiting.Late)
+        | Pending.Sending None
         | Pending.Ready
-        | Pending.Sending
-        | Pending.Awaiting _
         | Pending.Refused _ -> None

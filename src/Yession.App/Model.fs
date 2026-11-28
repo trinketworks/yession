@@ -5332,7 +5332,7 @@ module ClientModel =
                         { Key = [ "pending"; panel; string since ]
                           After = int Pending.deadlineMillis
                           Fire = PendingWaitedMsg (since + Pending.deadlineMillis) }
-                | Pending.Ready | Pending.Sending | Pending.Overdue _ | Pending.Refused _ -> None)
+                | Pending.Ready | Pending.Sending _ | Pending.Overdue _ | Pending.Refused _ -> None)
         effort @ waited @ dwell @ copied @ queueShown @ pending @ quiet @ GitHubPoll.timer model.GitHub
 
     /// Fold a message into the model — the state half of `update`, its only caller.
@@ -5842,8 +5842,8 @@ module ClientModel =
             // What was typed goes with the call: a code or a token sent is not one to send
             // again, and a field still holding it after the panel came back would be.
             // An offline choice sends nothing typed, so it leaves the fields as they are.
-            | Ok { ClaudeCall.Action = ClaudeAction.Offline } -> { model with Claude = { model.Claude with Pending = Pending.Sending } }
-            | Ok _ -> { model with Claude = { model.Claude with Pending = Pending.Sending; Code = ""; Token = "" } }
+            | Ok ({ ClaudeCall.Action = ClaudeAction.Offline } as call) -> { model with Claude = { model.Claude with Pending = Pending.Sending call.Expect } }
+            | Ok call -> { model with Claude = { model.Claude with Pending = Pending.Sending call.Expect; Code = ""; Token = "" } }
             | Error reason -> { model with Claude = { model.Claude with Pending = Pending.Refused reason } }
         | ClaudeAnsweredMsg (call, answer, at) ->
             match answer with
@@ -5885,8 +5885,8 @@ module ClientModel =
         | GitHubTokenTyped token -> { model with GitHub = { model.GitHub with Token = token } }
         | GitHubPressedMsg press ->
             match GitHubPress.call press model.GitHub with
-            | Ok { GitHubCall.Action = GitHubAction.Offline } -> { model with GitHub = { model.GitHub with Pending = Pending.Sending } }
-            | Ok _ -> { model with GitHub = { model.GitHub with Pending = Pending.Sending; Token = "" } }
+            | Ok ({ GitHubCall.Action = GitHubAction.Offline } as call) -> { model with GitHub = { model.GitHub with Pending = Pending.Sending call.Expect } }
+            | Ok call -> { model with GitHub = { model.GitHub with Pending = Pending.Sending call.Expect; Token = "" } }
             | Error reason -> { model with GitHub = { model.GitHub with Pending = Pending.Refused reason } }
         | GitHubAnsweredMsg (call, answer, at) ->
             match answer with

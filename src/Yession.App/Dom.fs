@@ -887,13 +887,17 @@ module Dom =
         /// the way in, and the token is the exception for where that flow does not reach, so
         /// it should not sit at the same weight as the button that starts the flow.
         let useTokenInstead = "use a token instead"
-        /// A connection panel whose write was accepted and whose status is late showing it
-        /// (`Pending.Overdue`). What happened, what the panel is showing instead, and the one
+        /// A credential on its way onto a connection panel: sent, and not yet on the status.
+        let saving = "saving…"
+        /// A credential on its way off one.
+        let disconnecting = "disconnecting…"
+        /// Under a row whose write was accepted and whose status is late showing it
+        /// (`Pending.Overdue`). What happened, what the row is waiting for, and the one
         /// thing to do. Never "failed", and never "try again": the write was stored, and
         /// storing it twice is the thing to avoid.
         let overdue (connected: bool) : string =
-            if connected then "Saved. It isn't showing here yet. Reload the page if it doesn't appear."
-            else "Disconnected. It's still showing here. Reload the page if it doesn't clear."
+            if connected then "Saved. Waiting for it to appear. Reload the page if it doesn't."
+            else "Disconnected. Waiting for this row to clear. Reload the page if it doesn't."
         /// What a dead credential COSTS, on the prompt over the timeline. The button beside
         /// it already says what to do; this says why doing it matters, which is the half a
         /// status word and a button cannot carry between them.

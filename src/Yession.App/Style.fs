@@ -863,6 +863,10 @@ module Style =
               focusRing ]
     let btnIconBare = cls [ btnIconBareBase; bareInk ]
     let btnIconBareDanger = cls [ btnIconBareBase; bareInkDanger ]
+    /// A bare verb whose press is already on its way: still in the layout and in focus order
+    /// (`aria-disabled`, see `askRowButton`), so the hand that pressed it is not stranded,
+    /// and in the ink of something that cannot be pressed again.
+    let btnIconBareSpent = cls [ btnIconBareBase; "text-ink-faint cursor-default" ]
     /// A bare verb's thumb target, on a phone and only there: the box pads out to
     /// `spacing-touch`, so the BORDER box is 44px — which is what a finger lands on and what
     /// the focus ring is drawn round — while the glyph, centred in the content box the padding

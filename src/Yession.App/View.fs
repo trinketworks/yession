@@ -881,6 +881,33 @@ module View =
             <option value="{offlineValue OfflineChoice.ThisSession}" ?selected={current = OfflineChoice.ThisSession}>This session</option>
             <option value="{offlineValue OfflineChoice.AllMySessions}" ?selected={current = OfflineChoice.AllMySessions}>All my sessions</option>"""
 
+    /// The wait a panel ROW wears: is a command of ours on its way onto or off this scope's
+    /// row, and how does that wait stand? `true` is a credential arriving, `false` one going.
+    /// The scope is read as `ConnectionExpectation.landed` reads it — anything that is not
+    /// "session" is the shared one — so the row and the rule that ends its wait agree.
+    let private rowWait (scopeChoice: string) (pending: Pending<ConnectionExpectation>) : (bool * Waiting) option =
+        Pending.waitingFor pending
+        |> Option.filter (fun (expect, _) -> (expect.Scope = "session") = (scopeChoice = "session"))
+        |> Option.map (fun (expect, waiting) -> expect.Connected, waiting)
+
+    /// A row's wait as its status: the scope, and what is happening to it.
+    let private rowWaiting (label: string) (word: string) : TemplateResult =
+        html $"""<span class="{Style.statusWait}">{Icon.spinLead}{label}: {word}</span>"""
+
+    /// Under a row whose wait is late: a sentence in the help voice, not an error. The
+    /// write was stored; what is late is this panel being told.
+    let private rowLate (connected: bool) (waiting: Waiting) : TemplateResult =
+        match waiting with
+        | Waiting.Late -> html $"""<span class="{Style.small}" role="status" data-connection-late>{Dom.Text.overdue connected}</span>"""
+        | Waiting.Working -> Lit.nothing
+
+    /// A credential on its way onto a scope that shows none yet. Not a fabricated row: it
+    /// states no kind and no health, only that a write of ours is in flight for this scope.
+    let private rowSaving (label: string) (scopeChoice: string) (waiting: Waiting) : TemplateResult =
+        html $"""
+            <div class="{Style.sideRow}" data-connection-wait="saving" data-connection-scope="{scopeChoice}">{rowWaiting label Dom.Text.saving}</div>
+            {rowLate true waiting}"""
+
     let private offlineHelp : TemplateResult =
         html $"""<span class="{Style.small}">Allow offline access so the agent can keep working while you're away. For example, it can react to pull request checks and fix them.</span>"""
 
@@ -889,8 +916,15 @@ module View =
     /// the paste-a-token fallback.
     let private claudeSection (dispatch: ClientMsg -> unit) (claude: ClaudeViewState) : TemplateResult =
         let connectedRow (label: string) (scopeChoice: string) (credential: CredentialRow option) =
-            match credential with
-            | Some credential ->
+            match credential, rowWait scopeChoice claude.Pending with
+            // On its way off: the row says so, and the press that sent it cannot be made
+            // again. The button stays where the hand is, so focus is not stranded.
+            | Some _, Some (false, waiting) ->
+                html $"""
+                    <div class="{Style.sideRow}" data-claude-connected="{scopeChoice}" data-connection-wait="disconnecting">{rowWaiting label Dom.Text.disconnecting}<button type="button" class="{Style.cls [ Style.btnIconBareSpent; "self-center" ]}" aria-label="Disconnect" aria-disabled="true" data-claude-disconnect="{scopeChoice}">{Icon.close}</button></div>
+                    {rowLate false waiting}"""
+            | None, Some (true, waiting) -> rowSaving label scopeChoice waiting
+            | Some credential, _ ->
                 let why =
                     match credential.SignInRequired with
                     | None -> Lit.nothing
@@ -913,14 +947,21 @@ module View =
                     <div class="{Style.sideRow}" data-claude-connected="{scopeChoice}">{credentialStatus label credential}<button type="button" class="{Style.cls [ Style.btnIconBareDanger; "self-center" ]}" aria-label="Disconnect" data-claude-disconnect="{scopeChoice}" @click={Ev(fun _ -> dispatch (ClaudePressedMsg (ClaudePress.Disconnect scopeChoice)))}>{Icon.close}</button></div>
                     {why}
                     {offline}"""
-            | None -> html $""""""
+            | None, _ -> html $""""""
         let controls =
             // A command of ours in flight outranks the flow: the controls that would send a
             // second one are off the screen until this one is done — done meaning the STATUS
             // shows it, not merely that the session said yes (`Pending`).
             match claude.Flow with
             | _ when Pending.inFlight claude.Pending ->
-                html $"""<span class="{Style.statusWait}" data-claude-busy>{Icon.spinLead}working…</span>"""
+                // A write that names a row is said ON that row. Only one that names none
+                // (a sign-in begun, an offline choice) is said here.
+                match Pending.waitingFor claude.Pending with
+                | Some _ -> Lit.nothing
+                | None -> html $"""<span class="{Style.statusWait}" data-claude-busy>{Icon.spinLead}working…</span>"""
+            // The code was sent and stored, and the status is late with it: the row above
+            // says so, and the field that would send the code again stays off the screen.
+            | ClaudeAwaitingCode (_, scope) when rowWait scope claude.Pending = Some (true, Waiting.Late) -> Lit.nothing
             | ClaudeAwaitingCode (url, _) ->
                 html $"""
                     <a class="{Style.btnPrimary}" href="{url}" target="_blank" rel="noreferrer" data-claude-authorize>Approve on claude.ai</a>
@@ -944,6 +985,23 @@ module View =
                 // scope's row above, not a second control trying to do the same thing
                 // again. The row above already carries the status and the X, so there is
                 // nothing left for this control to say: it renders nothing at all.
+                // A connect for this scope that is late was STORED. The controls that would
+                // store it again stay off the screen until the status shows it; the scope
+                // choice stays, because another scope is another credential.
+                let lateHere = rowWait claude.Scope claude.Pending = Some (true, Waiting.Late)
+                let writes =
+                    if lateHere then Lit.nothing
+                    else
+                        html $"""
+                        <button type="button" class="{Style.btn}" data-claude-connect @click={Ev(fun _ -> dispatch (ClaudePressedMsg ClaudePress.Connect))}>Connect Claude</button>
+                        <details class="{Style.cls [ Style.detailNote; "pt-2" ]}" data-claude-token-form>
+                          <summary class="{Style.detailSummary}" data-claude-use-token>{Dom.Text.useTokenInstead}</summary>
+                          <label class="{Style.label} pt-2" for="claude-token">setup token / api key</label>
+                          <input id="claude-token" type="password" class="{Style.field}" data-claude-token placeholder="sk-ant-…"
+                                 .value={claude.Token}
+                                 @input={EvVal(fun v -> dispatch (ClaudeTokenTyped v))} />
+                          <button type="button" class="{Style.btn}" data-claude-save-token @click={Ev(fun _ -> dispatch (ClaudePressedMsg ClaudePress.SaveToken))}>Save token</button>
+                        </details>"""
                 match chosen with
                 | Some _ -> html $""""""
                 | None ->
@@ -957,24 +1015,10 @@ module View =
                           </select>
                           <span class="{Style.fieldSelectMark}">{Icon.caret}</span>
                         </div>
-                        <button type="button" class="{Style.btn}" data-claude-connect @click={Ev(fun _ -> dispatch (ClaudePressedMsg ClaudePress.Connect))}>Connect Claude</button>
-                        <details class="{Style.cls [ Style.detailNote; "pt-2" ]}" data-claude-token-form>
-                          <summary class="{Style.detailSummary}" data-claude-use-token>{Dom.Text.useTokenInstead}</summary>
-                          <label class="{Style.label} pt-2" for="claude-token">setup token / api key</label>
-                          <input id="claude-token" type="password" class="{Style.field}" data-claude-token placeholder="sk-ant-…"
-                                 .value={claude.Token}
-                                 @input={EvVal(fun v -> dispatch (ClaudeTokenTyped v))} />
-                          <button type="button" class="{Style.btn}" data-claude-save-token @click={Ev(fun _ -> dispatch (ClaudePressedMsg ClaudePress.SaveToken))}>Save token</button>
-                        </details>"""
+                        {writes}"""
         let error =
             match Pending.refusal claude.Pending with
             | Some reason -> html $"""<span class="{Style.statusErr}" data-claude-error>{reason}</span>"""
-            | None -> html $""""""
-        // A write the status is late showing is not an error and does not wear its tone: a
-        // sentence, in the voice the panel's other help speaks in.
-        let late =
-            match Pending.overdue claude.Pending with
-            | Some expect -> html $"""<span class="{Style.small}" role="status" data-claude-late>{Dom.Text.overdue expect.Connected}</span>"""
             | None -> html $""""""
         html $"""
             <section class="{Style.cls [ Style.sideSection; Style.settingsLane1 ]}" data-claude-panel>
@@ -985,7 +1029,6 @@ module View =
                  (claude.Status |> Option.bind (fun panel -> panel.MineCredential))}
               {connectedRow "this session" "session" (claude.Status |> Option.bind (fun panel -> panel.SessionCredential))}
               {error}
-              {late}
               {controls}
             </section>"""
 
@@ -999,8 +1042,15 @@ module View =
         (github: GitHubViewState)
         : TemplateResult =
         let connectedRow (label: string) (scopeChoice: string) (credential: CredentialRow option) =
-            match credential with
-            | Some credential ->
+            match credential, rowWait scopeChoice github.Pending with
+            // On its way off: the row says so, and the press that sent it cannot be made
+            // again. The button stays where the hand is, so focus is not stranded.
+            | Some _, Some (false, waiting) ->
+                html $"""
+                    <div class="{Style.sideRow}" data-github-connected="{scopeChoice}" data-connection-wait="disconnecting">{rowWaiting label Dom.Text.disconnecting}<button type="button" class="{Style.cls [ Style.btnIconBareSpent; "self-center" ]}" aria-label="Disconnect GitHub" aria-disabled="true" data-github-disconnect="{scopeChoice}">{Icon.close}</button></div>
+                    {rowLate false waiting}"""
+            | None, Some (true, waiting) -> rowSaving label scopeChoice waiting
+            | Some credential, _ ->
                 let why =
                     match credential.SignInRequired with
                     | None -> Lit.nothing
@@ -1023,12 +1073,16 @@ module View =
                     <div class="{Style.sideRow}" data-github-connected="{scopeChoice}">{credentialStatus label credential}<button type="button" class="{Style.cls [ Style.btnIconBareDanger; "self-center" ]}" aria-label="Disconnect GitHub" data-github-disconnect="{scopeChoice}" @click={Ev(fun _ -> dispatch (GitHubPressedMsg (GitHubPress.Disconnect scopeChoice)))}>{Icon.close}</button></div>
                     {why}
                     {offline}"""
-            | None -> html $""""""
+            | None, _ -> html $""""""
         let controls =
             // As Claude's, for its reason.
             match github.Flow with
             | _ when Pending.inFlight github.Pending ->
-                html $"""<span class="{Style.statusWait}" data-github-busy>{Icon.spinLead}working…</span>"""
+                // A write that names a row is said ON that row. Only one that names none
+                // (a sign-in begun, an offline choice) is said here.
+                match Pending.waitingFor github.Pending with
+                | Some _ -> Lit.nothing
+                | None -> html $"""<span class="{Style.statusWait}" data-github-busy>{Icon.spinLead}working…</span>"""
             | GitHubAwaitingApproval (userCode, verificationUri, _, _) ->
                 // The code has to reach github.com's form, and on the phone that means the
                 // clipboard: this session is one tab, the approval is another, and eight
@@ -1060,6 +1114,23 @@ module View =
                         (github.Status |> Option.bind (fun panel -> panel.SessionCredential))
                 // As Claude's, for its reason: the row above already carries the status
                 // and the X, so there is nothing left for this control to say.
+                // A connect for this scope that is late was STORED. The controls that would
+                // store it again stay off the screen until the status shows it; the scope
+                // choice stays, because another scope is another credential.
+                let lateHere = rowWait github.Scope github.Pending = Some (true, Waiting.Late)
+                let writes =
+                    if lateHere then Lit.nothing
+                    else
+                        html $"""
+                        <button type="button" class="{Style.btn}" data-github-connect @click={Ev(fun _ -> dispatch (GitHubPressedMsg GitHubPress.Connect))}>Connect GitHub</button>
+                        <details class="{Style.cls [ Style.detailNote; "pt-2" ]}" data-github-token-form>
+                          <summary class="{Style.detailSummary}" data-github-use-token>{Dom.Text.useTokenInstead}</summary>
+                          <label class="{Style.label} pt-2" for="github-token">personal access token</label>
+                          <input id="github-token" type="password" class="{Style.field}" data-github-token placeholder="github_pat_…"
+                                 .value={github.Token}
+                                 @input={EvVal(fun v -> dispatch (GitHubTokenTyped v))} />
+                          <button type="button" class="{Style.btn}" data-github-save-token @click={Ev(fun _ -> dispatch (GitHubPressedMsg GitHubPress.SaveToken))}>Save token</button>
+                        </details>"""
                 match chosen with
                 | Some _ -> html $""""""
                 | None ->
@@ -1073,24 +1144,10 @@ module View =
                           </select>
                           <span class="{Style.fieldSelectMark}">{Icon.caret}</span>
                         </div>
-                        <button type="button" class="{Style.btn}" data-github-connect @click={Ev(fun _ -> dispatch (GitHubPressedMsg GitHubPress.Connect))}>Connect GitHub</button>
-                        <details class="{Style.cls [ Style.detailNote; "pt-2" ]}" data-github-token-form>
-                          <summary class="{Style.detailSummary}" data-github-use-token>{Dom.Text.useTokenInstead}</summary>
-                          <label class="{Style.label} pt-2" for="github-token">personal access token</label>
-                          <input id="github-token" type="password" class="{Style.field}" data-github-token placeholder="github_pat_…"
-                                 .value={github.Token}
-                                 @input={EvVal(fun v -> dispatch (GitHubTokenTyped v))} />
-                          <button type="button" class="{Style.btn}" data-github-save-token @click={Ev(fun _ -> dispatch (GitHubPressedMsg GitHubPress.SaveToken))}>Save token</button>
-                        </details>"""
+                        {writes}"""
         let error =
             match Pending.refusal github.Pending with
             | Some reason -> html $"""<span class="{Style.statusErr}" data-github-error>{reason}</span>"""
-            | None -> html $""""""
-        // A write the status is late showing is not an error and does not wear its tone: a
-        // sentence, in the voice the panel's other help speaks in.
-        let late =
-            match Pending.overdue github.Pending with
-            | Some expect -> html $"""<span class="{Style.small}" role="status" data-github-late>{Dom.Text.overdue expect.Connected}</span>"""
             | None -> html $""""""
         html $"""
             <section class="{Style.cls [ Style.sideSection; Style.settingsLane1 ]}" data-github-panel>
@@ -1101,7 +1158,6 @@ module View =
                  (github.Status |> Option.bind (fun panel -> panel.MineCredential))}
               {connectedRow "this session" "session" (github.Status |> Option.bind (fun panel -> panel.SessionCredential))}
               {error}
-              {late}
               {controls}
             </section>"""
 

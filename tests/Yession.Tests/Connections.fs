@@ -4586,9 +4586,21 @@ let private panelTests =
 
         testCase "a late wait is not a refusal" <| fun () ->
             Expect.equal
-                (Pending.refusal (Pending.Overdue connectMine), Pending.overdue (Pending.Overdue connectMine))
-                (None, Some connectMine)
+                (Pending.refusal (Pending.Overdue connectMine), Pending.waitingFor (Pending.Overdue connectMine))
+                (None, Some (connectMine, Waiting.Late))
                 "nothing was refused; what is late is named, so the panel can say it"
+
+        testCase "a write on its way names its row from the press" <| fun () ->
+            Expect.equal
+                (Pending.waitingFor (Pending.Sending (Some connectMine)), Pending.waitingFor awaitingMine)
+                (Some (connectMine, Waiting.Working), Some (connectMine, Waiting.Working))
+                "sent or accepted, the row it is about is known"
+
+        testCase "a write that waits for nothing names no row" <| fun () ->
+            Expect.equal
+                (Pending.waitingFor (Pending.Sending (None: ConnectionExpectation option)))
+                None
+                "a sign-in begun has no row to say it on"
 
         testCase "a status that arrives late still ends the wait" <| fun () ->
             Expect.equal
@@ -4837,7 +4849,7 @@ let private panelFoldTests =
                   Expect = Some connectMine }
             let model =
                 ClientModel.init peer
-                |> fun model -> { model with Claude = { model.Claude with Pending = Pending.Sending } }
+                |> fun model -> { model with Claude = { model.Claude with Pending = Pending.Sending (Some connectMine) } }
                 |> Support.step (ClaudeStatusMsg (claudeStatus None (Some connected)))
                 |> Support.step (ClaudeAnsweredMsg (call, Ok None, 5_000L))
             Expect.equal model.Claude.Pending Pending.Ready "the status already shows it"
@@ -4849,7 +4861,7 @@ let private panelFoldTests =
                   Expect = Some connectMine }
             let model =
                 ClientModel.init peer
-                |> fun model -> { model with GitHub = { model.GitHub with Pending = Pending.Sending } }
+                |> fun model -> { model with GitHub = { model.GitHub with Pending = Pending.Sending (Some connectMine) } }
                 |> Support.step (GitHubStatusMsg (githubStatus None (Some connected)))
                 |> Support.step (GitHubAnsweredMsg (call, Ok None, 5_000L))
             Expect.equal model.GitHub.Pending Pending.Ready "the status already shows it"

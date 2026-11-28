@@ -850,6 +850,50 @@ let private uiChecklistTests =
             Expect.isFalse (html.Contains Dom.Hooks.githubSignInRequired) "and nothing asks for a sign-in"
             Expect.isFalse (html.Contains Dom.Hooks.signInRequired) "so no prompt over the timeline either"
 
+        // --- a write on its way is said on the row it is about -------------------------
+        // The panel used to say "working…" under everything, and then a sentence about a
+        // row it did not name. Which row a write is for is known from the press.
+
+        testCase "a credential being disconnected says so on its row, and cannot be pressed again" <| fun () ->
+            let going =
+                representativeModel
+                |> withGitHubPanel (fun panel ->
+                    { panel with MineCredential = Some { Kind = OAuthConnection; SignInRequired = None; Offline = OfflineChoice.Off } })
+                |> fun model -> { model with GitHub = { model.GitHub with Pending = Pending.Sending (Some { Scope = "mine"; Connected = false }) } }
+            let html = Support.render going
+            Expect.isTrue (html.Contains "data-connection-wait=\"disconnecting\"") "the row wears the wait"
+            Expect.isTrue (html.Contains Dom.Text.disconnecting) "in words"
+            Expect.isTrue (html.Contains "aria-disabled=\"true\"") "and its disconnect stays in place, spent"
+            Expect.isFalse (html.Contains "data-github-busy") "nothing is said a second time under the panel"
+
+        testCase "a credential being saved has a row of its own before the status shows it" <| fun () ->
+            let coming =
+                representativeModel
+                |> withGitHubPanel (fun panel -> { panel with MineCredential = None; SessionCredential = None })
+                |> fun model -> { model with GitHub = { model.GitHub with Scope = "mine"; Pending = Pending.Awaiting ({ Scope = "mine"; Connected = true }, 1_000L) } }
+            let html = Support.render coming
+            Expect.isTrue (html.Contains "data-connection-wait=\"saving\"") "the scope it was saved under says it is on its way"
+            Expect.isFalse (html.Contains "data-connection-late") "inside its deadline nothing is late"
+            Expect.isFalse (html.Contains "data-github-save-token") "and nothing offers to send it again"
+
+        testCase "a save the status is late with keeps its row, says so, and offers no second save" <| fun () ->
+            let late =
+                representativeModel
+                |> withGitHubPanel (fun panel -> { panel with MineCredential = None; SessionCredential = None })
+                |> fun model -> { model with GitHub = { model.GitHub with Scope = "mine"; Pending = Pending.Overdue { Scope = "mine"; Connected = true } } }
+            let html = Support.render late
+            Expect.isTrue (html.Contains "data-connection-wait=\"saving\"") "the row is still waiting"
+            Expect.isTrue (html.Contains "data-connection-late") "and says it is late"
+            Expect.isFalse (html.Contains "data-github-save-token") "the stored credential is not offered for storing again"
+            Expect.isTrue (html.Contains "data-github-scope") "another scope is another credential, so the choice stays"
+
+        testCase "a late save under one scope leaves the other scope's controls alone" <| fun () ->
+            let late =
+                representativeModel
+                |> withGitHubPanel (fun panel -> { panel with MineCredential = None; SessionCredential = None })
+                |> fun model -> { model with GitHub = { model.GitHub with Scope = "session"; Pending = Pending.Overdue { Scope = "mine"; Connected = true } } }
+            Expect.isTrue ((Support.render late).Contains "data-github-save-token") "this session's own credential can still be saved"
+
         // --- where a person's own connection may be used while they are away ------------
         // Offered only where there is a grant to give: a person's OWN connected credential.
         // A session's credential is usable with nobody signed in already, and the
