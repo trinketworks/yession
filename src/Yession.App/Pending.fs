@@ -31,9 +31,15 @@ type Pending<'expect> =
     /// Sent; the command has not answered yet.
     | Sending
     /// Accepted, and the query has not shown it yet. `Since` is when it was accepted, so
-    /// the wait can END rather than hang (`waited`).
+    /// the wait can END rather than hang (`waited`). Made only by `accepted`, which reads
+    /// what the query has ALREADY said: the status frame and the command's answer travel
+    /// separately, and a frame that won that race is not one to wait for again.
     | Awaiting of expect: 'expect * since: int64
-    /// Refused — by the command itself, or by the wait running out.
+    /// Accepted, and the query is late with it. Not a refusal — the write was stored — and
+    /// not an ending either: a frame that arrives late still ends the wait (`observed`).
+    /// The panel stops spinning and says so, in words for a person (`Dom.Text.overdue`).
+    | Overdue of expect: 'expect
+    /// Refused, by the command itself. Never by the clock: a wait that ran out is `Overdue`.
     | Refused of reason: string
 
 module Pending =
@@ -44,27 +50,36 @@ module Pending =
     [<Literal>]
     let deadlineMillis = 10_000L
 
-    /// What a wait that outlived its deadline says. The write WAS accepted — "failed" would
-    /// be a lie and a retry prompt would be worse, because retrying a stored credential
-    /// stores it again. What is true is that this panel never saw it.
-    ///
-    /// Written for the person reading it: what happened, and the one thing to do about it.
-    /// "done" rather than "saved", because a disconnect waits here too.
-    [<Literal>]
-    let unseen = "done, but this panel hasn't updated yet. reload to check."
+    /// The command was accepted. Whether there is anything left to wait for is the query's
+    /// to say, and it may have said so already: the frame showing the write can reach this
+    /// client BEFORE the answer to the command that made it. Waiting from here for a frame
+    /// that has been and gone is the wait nothing ends, so the latest thing the query said
+    /// is read first, and the wait starts only when that is not yet the answer.
+    let accepted
+        (landed: 'expect -> 'fact -> bool)
+        (expect: 'expect)
+        (at: int64)
+        (latest: 'fact option)
+        : Pending<'expect> =
+        match latest with
+        | Some fact when landed expect fact -> Pending.Ready
+        | Some _
+        | None -> Pending.Awaiting (expect, at)
 
     /// The query spoke. A wait ends when what it said is what the command was waiting for,
     /// and otherwise STANDS: a status that has not caught up yet is not a status that
-    /// refused, and treating the two the same is the fault this type exists to stop.
+    /// refused, and treating the two the same is the fault this type exists to stop. A late
+    /// wait ends the same way, because late is all it was.
     let observed (landed: 'expect -> 'fact -> bool) (fact: 'fact) (pending: Pending<'expect>) : Pending<'expect> =
         match pending with
-        | Pending.Awaiting (expect, _) when landed expect fact -> Pending.Ready
+        | Pending.Awaiting (expect, _)
+        | Pending.Overdue expect when landed expect fact -> Pending.Ready
         | pending -> pending
 
     /// The clock moved.
     let waited (now: int64) (pending: Pending<'expect>) : Pending<'expect> =
         match pending with
-        | Pending.Awaiting (_, since) when now - since >= deadlineMillis -> Pending.Refused unseen
+        | Pending.Awaiting (expect, since) when now - since >= deadlineMillis -> Pending.Overdue expect
         | pending -> pending
 
     /// Is something of ours in flight? A panel with a command on the way shows it working
@@ -74,6 +89,7 @@ module Pending =
         | Pending.Sending
         | Pending.Awaiting _ -> true
         | Pending.Ready
+        | Pending.Overdue _
         | Pending.Refused _ -> false
 
     /// Why the last command failed, when one did.
@@ -82,4 +98,14 @@ module Pending =
         | Pending.Refused reason -> Some reason
         | Pending.Ready
         | Pending.Sending
-        | Pending.Awaiting _ -> None
+        | Pending.Awaiting _
+        | Pending.Overdue _ -> None
+
+    /// What a late wait was waiting for, when one is late.
+    let overdue (pending: Pending<'expect>) : 'expect option =
+        match pending with
+        | Pending.Overdue expect -> Some expect
+        | Pending.Ready
+        | Pending.Sending
+        | Pending.Awaiting _
+        | Pending.Refused _ -> None

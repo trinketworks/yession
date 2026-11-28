@@ -395,13 +395,13 @@ let tests =
             send (CopyMsg ("data-box", "ABCD-1234"))
             Expect.isNone (model ()).Copied "nothing to confirm"
 
-        testCase "a panel's wait on the query is refused once its deadline passes" <| fun () ->
+        testCase "a panel's wait on the query is called late once its deadline passes" <| fun () ->
             let clock, send, model = program ()
             send (ClaudePendingMsg (Pending.Awaiting ({ Scope = "mine"; Connected = true }, 1_000L)))
             clock.Advance (int Pending.deadlineMillis)
-            Expect.equal (model ()).Claude.Pending (Pending.Refused Pending.unseen) "a status that never came is said, not waited on for ever"
+            Expect.equal (model ()).Claude.Pending (Pending.Overdue { Scope = "mine"; Connected = true }) "a status that never came is said, not waited on for ever"
 
-        testCase "a wait the query answers in time is never refused" <| fun () ->
+        testCase "a wait the query answers in time is never called late" <| fun () ->
             let clock, send, model = program ()
             send (ClaudePendingMsg (Pending.Awaiting ({ Scope = "mine"; Connected = true }, 1_000L)))
             clock.Advance (int Pending.deadlineMillis / 2)

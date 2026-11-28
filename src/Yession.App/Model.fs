@@ -5332,7 +5332,7 @@ module ClientModel =
                         { Key = [ "pending"; panel; string since ]
                           After = int Pending.deadlineMillis
                           Fire = PendingWaitedMsg (since + Pending.deadlineMillis) }
-                | Pending.Ready | Pending.Sending | Pending.Refused _ -> None)
+                | Pending.Ready | Pending.Sending | Pending.Overdue _ | Pending.Refused _ -> None)
         effort @ waited @ dwell @ copied @ queueShown @ pending @ quiet @ GitHubPoll.timer model.GitHub
 
     /// Fold a message into the model — the state half of `update`, its only caller.
@@ -5859,7 +5859,9 @@ module ClientModel =
             | Ok None ->
                 let pending =
                     match call.Expect with
-                    | Some expect -> Pending.Awaiting (expect, at)
+                    // `accepted`, never `Awaiting` bare: the frame that shows this write may
+                    // already be in `Status`, and then there is nothing left to wait for.
+                    | Some expect -> Pending.accepted ClaudePanel.landed expect at model.Claude.Status
                     | None -> Pending.Ready
                 { model with Claude = { model.Claude with Pending = pending } }
         | GitHubStatusMsg status ->
@@ -5894,7 +5896,9 @@ module ClientModel =
             | Ok None ->
                 let pending =
                     match call.Expect with
-                    | Some expect -> Pending.Awaiting (expect, at)
+                    // `accepted`, never `Awaiting` bare: the frame that shows this write may
+                    // already be in `Status`, and then there is nothing left to wait for.
+                    | Some expect -> Pending.accepted GitHubPanel.landed expect at model.GitHub.Status
                     | None -> Pending.Ready
                 { model with GitHub = { model.GitHub with Pending = pending } }
         | GitHubPollDueMsg round ->
