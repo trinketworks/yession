@@ -4581,8 +4581,34 @@ let private panelTests =
         testCase "a wait that outlives its deadline is reported, not held" <| fun () ->
             Expect.equal
                 (awaitingMine |> Pending.waited (1_000L + Pending.deadlineMillis))
-                (Pending.Refused Pending.unseen)
+                (Pending.Overdue connectMine)
                 "the write was accepted and never seen — which is not the same as failing"
+
+        testCase "a late wait is not a refusal" <| fun () ->
+            Expect.equal
+                (Pending.refusal (Pending.Overdue connectMine), Pending.overdue (Pending.Overdue connectMine))
+                (None, Some connectMine)
+                "nothing was refused; what is late is named, so the panel can say it"
+
+        testCase "a status that arrives late still ends the wait" <| fun () ->
+            Expect.equal
+                (Pending.Overdue connectMine
+                 |> Pending.observed ClaudePanel.landed (claudeStatus None (Some connected)))
+                Pending.Ready
+                "late was all it was"
+
+        testCase "a write the status already shows has nothing to wait for" <| fun () ->
+            Expect.equal
+                (Pending.accepted ClaudePanel.landed connectMine 1_000L (Some (claudeStatus None (Some connected))))
+                Pending.Ready
+                "the frame beat the answer, and a frame that has been is not one to wait for"
+
+        testCase "a write the status does not show yet is waited for" <| fun () ->
+            Expect.equal
+                (Pending.accepted ClaudePanel.landed connectMine 1_000L (Some (claudeStatus None None)),
+                 Pending.accepted ClaudePanel.landed connectMine 1_000L None)
+                (awaitingMine, awaitingMine)
+                "a status that has not caught up, or has never spoken, starts the wait"
 
         testCase "the clock moves nothing when no command is in flight" <| fun () ->
             Expect.equal
@@ -4798,8 +4824,43 @@ let private panelFoldTests =
                 |> awaiting
                 |> fun model -> { model with GitHub = { model.GitHub with Pending = awaitingMine } }
                 |> Support.step (PendingWaitedMsg (1_000L + Pending.deadlineMillis))
-            Expect.equal model.Claude.Pending (Pending.Refused Pending.unseen) "claude gave up"
-            Expect.equal model.GitHub.Pending (Pending.Refused Pending.unseen) "and so did github"
+            Expect.equal model.Claude.Pending (Pending.Overdue connectMine) "claude is late"
+            Expect.equal model.GitHub.Pending (Pending.Overdue connectMine) "and so is github"
+
+        // The race itself: the status frame and the command's answer travel separately, and
+        // the frame can win. The wait used to start at the answer and look at nothing, so it
+        // waited for a frame that had already been, and reported it missing ten seconds on.
+        testCase "a status that beats the command's answer leaves nothing to wait for" <| fun () ->
+            let call : ClaudeCall =
+                { Action = ClaudeAction.Token
+                  Request = { Scope = "mine"; Code = None; Token = Some "sk-ant-oat01-x"; Offline = None }
+                  Expect = Some connectMine }
+            let model =
+                ClientModel.init peer
+                |> fun model -> { model with Claude = { model.Claude with Pending = Pending.Sending } }
+                |> Support.step (ClaudeStatusMsg (claudeStatus None (Some connected)))
+                |> Support.step (ClaudeAnsweredMsg (call, Ok None, 5_000L))
+            Expect.equal model.Claude.Pending Pending.Ready "the status already shows it"
+
+        testCase "the same for github" <| fun () ->
+            let call : GitHubCall =
+                { Action = GitHubAction.Token
+                  Request = { Scope = "mine"; Token = Some "ghp_x"; Offline = None }
+                  Expect = Some connectMine }
+            let model =
+                ClientModel.init peer
+                |> fun model -> { model with GitHub = { model.GitHub with Pending = Pending.Sending } }
+                |> Support.step (GitHubStatusMsg (githubStatus None (Some connected)))
+                |> Support.step (GitHubAnsweredMsg (call, Ok None, 5_000L))
+            Expect.equal model.GitHub.Pending Pending.Ready "the status already shows it"
+
+        testCase "a status that arrives after the deadline still ends the wait" <| fun () ->
+            let model =
+                ClientModel.init peer
+                |> awaiting
+                |> Support.step (PendingWaitedMsg (1_000L + Pending.deadlineMillis))
+                |> Support.step (ClaudeStatusMsg (claudeStatus None (Some connected)))
+            Expect.equal model.Claude.Pending Pending.Ready "late, then shown: the panel is done"
     ]
 
 /// What the Claude panel's presses ask the session for, decided by the reducer from the

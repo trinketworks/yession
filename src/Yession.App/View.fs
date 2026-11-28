@@ -970,6 +970,12 @@ module View =
             match Pending.refusal claude.Pending with
             | Some reason -> html $"""<span class="{Style.statusErr}" data-claude-error>{reason}</span>"""
             | None -> html $""""""
+        // A write the status is late showing is not an error and does not wear its tone: a
+        // sentence, in the voice the panel's other help speaks in.
+        let late =
+            match Pending.overdue claude.Pending with
+            | Some expect -> html $"""<span class="{Style.small}" role="status" data-claude-late>{Dom.Text.overdue expect.Connected}</span>"""
+            | None -> html $""""""
         html $"""
             <section class="{Style.cls [ Style.sideSection; Style.settingsLane1 ]}" data-claude-panel>
               <span class="{Style.sectionLabel}">claude</span>
@@ -979,6 +985,7 @@ module View =
                  (claude.Status |> Option.bind (fun panel -> panel.MineCredential))}
               {connectedRow "this session" "session" (claude.Status |> Option.bind (fun panel -> panel.SessionCredential))}
               {error}
+              {late}
               {controls}
             </section>"""
 
@@ -1079,6 +1086,12 @@ module View =
             match Pending.refusal github.Pending with
             | Some reason -> html $"""<span class="{Style.statusErr}" data-github-error>{reason}</span>"""
             | None -> html $""""""
+        // A write the status is late showing is not an error and does not wear its tone: a
+        // sentence, in the voice the panel's other help speaks in.
+        let late =
+            match Pending.overdue github.Pending with
+            | Some expect -> html $"""<span class="{Style.small}" role="status" data-github-late>{Dom.Text.overdue expect.Connected}</span>"""
+            | None -> html $""""""
         html $"""
             <section class="{Style.cls [ Style.sideSection; Style.settingsLane1 ]}" data-github-panel>
               <span class="{Style.sectionLabel}">github</span>
@@ -1088,6 +1101,7 @@ module View =
                  (github.Status |> Option.bind (fun panel -> panel.MineCredential))}
               {connectedRow "this session" "session" (github.Status |> Option.bind (fun panel -> panel.SessionCredential))}
               {error}
+              {late}
               {controls}
             </section>"""
 
