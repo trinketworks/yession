@@ -2508,6 +2508,17 @@ module Style =
     let messageGroupHeadCompactMark = "w-5 shrink-0 flex justify-center"
     let messageGroupHeadCompactName = "min-w-0 truncate font-medium text-ink-dim"
 
+    /// The startup fold's line (`View.chat`): what happened before the first message, said
+    /// once as who took part and the event. On the tool run's row (`chatToolRun`), so its
+    /// arrow stands on the same rail. The faces are the compact byline's 14px marks, the
+    /// names one tone and weight with that byline, and the event the quiet light voice a
+    /// run's "used 3 tools" is in. The names truncate and the event never does: on a phone
+    /// it is the names that give way, because "started session" is the sentence.
+    let startupLine = "flex min-w-0 items-center gap-2 text-small leading-5"
+    let startupMarks = "flex shrink-0 items-center gap-1"
+    let startupNames = "min-w-0 truncate font-medium text-ink-dim"
+    let startupEvent = "shrink-0 whitespace-nowrap font-light text-ink-dim"
+
     /// Catching up, drawn as the author line that will take its place (`View.chat`): its dot
     /// centred in the box an avatar fills, so the words stand where a name will.
     let readingMark = cls [ avatar; "grid place-items-center" ]

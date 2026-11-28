@@ -720,6 +720,8 @@ module Dom =
         // least actionable thing a screen can carry and it used to be on screen twice at
         // once (the header's status and the sidebar's sync row).
         let catchingUp = "Catching up"
+        /// The event a folded startup stands for, said after the names of who took part.
+        let startedSession = "started session"
         let upToDate = "Up to date"
 
         // An agent's surface: what it is called to a screen reader, what its × says, and what
