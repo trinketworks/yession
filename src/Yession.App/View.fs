@@ -4071,11 +4071,24 @@ module View =
         // skips a group off screen (`Style.messageGroup`), and drawing one changes its size
         // with no render, which `Tail` has to hear to keep a following reader at the end.
         let group (key: string) (actor: ActorRef) (members: (string * TemplateResult) list) =
-            html $"""
-                <section class="{Style.messageGroup}" data-message-author="{Entity.actorToken actor}" {HostRole.mark HostRole.TailPart key}>
-                  <header class="{Style.messageGroupHead}">{actorHead model Style.avatar actor}</header>
-                  {members |> Lit.mapUnique fst snd}
-                </section>"""
+            match actor with
+            | ActorRef.System | ActorRef.Session | ActorRef.Configured _ ->
+                // A log, not a conversation: its author line is a byline in the members' own
+                // size (`Style.messageGroupCompact`).
+                html $"""
+                    <section class="{Style.messageGroupCompact}" data-message-author="{Entity.actorToken actor}" {HostRole.mark HostRole.TailPart key}>
+                      <header class="{Style.messageGroupHeadCompact}">
+                        <span class="{Style.messageGroupHeadCompactMark}">{Entity.actorPicture (ClientModel.people model) Style.avatarSm actor}</span>
+                        <span class="{Style.messageGroupHeadCompactName}">{Entity.actorName (ClientModel.people model) actor}</span>
+                      </header>
+                      {members |> Lit.mapUnique fst snd}
+                    </section>"""
+            | UserRef _ | PeerRef _ | ActorRef.Agent ->
+                html $"""
+                    <section class="{Style.messageGroup}" data-message-author="{Entity.actorToken actor}" {HostRole.mark HostRole.TailPart key}>
+                      <header class="{Style.messageGroupHead}">{actorHead model Style.avatar actor}</header>
+                      {members |> Lit.mapUnique fst snd}
+                    </section>"""
         let items : (string * TemplateResult) list =
             let flush acc = function
                 | None -> acc

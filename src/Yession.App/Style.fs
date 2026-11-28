@@ -2485,6 +2485,25 @@ module Style =
               "reduced-transparency:stuck:before:backdrop-saturate-100"
               Stroke.acrylicBottomPinned ]
 
+    /// A run by an actor that is not a conversant — the session, the system, a repository's
+    /// own file — is a LOG, not a speech: short single lines a reader skims past. It is
+    /// compact, in four moves. (1) Its group closes up: `gap-1` between members, with each
+    /// member's ground cut to `py-1 -my-0.5` — the gap stays TWICE the ground's bleed, the
+    /// rule `messageGroup` states, so two grounds still meet and a pointer is never over
+    /// nothing. (2) Its author line is not a band: no avatar-sized square, no caps, no
+    /// tracking and no sticky acrylic, because a run this short never scrolls past its own
+    /// head. (3) It is set in the size its members are (`text-small`, `actNoteText`) rather
+    /// than the 11px caps label, so the name is a byline inside the lines it heads and not a
+    /// banner over them; weight and the dim ink (the members' own tone, against their light weight) are what mark it
+    /// as the name. (4) Its
+    /// mark is the 14px square, centred in the `w-5` cell every other mark in the gutter
+    /// stands in, so the column still has one rail and the name starts on it.
+    let messageGroupCompact =
+        cls [ messageGroup; "gap-1! [&>:not(header)]:py-1! [&>:not(header)]:-my-0.5!" ]
+    let messageGroupHeadCompact = "flex items-center gap-3 text-small leading-5"
+    let messageGroupHeadCompactMark = "w-5 shrink-0 flex justify-center"
+    let messageGroupHeadCompactName = "min-w-0 truncate font-medium text-ink-dim"
+
     /// Catching up, drawn as the author line that will take its place (`View.chat`): its dot
     /// centred in the box an avatar fills, so the words stand where a name will.
     let readingMark = cls [ avatar; "grid place-items-center" ]
