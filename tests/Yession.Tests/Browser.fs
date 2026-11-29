@@ -1397,9 +1397,6 @@ let tests =
                         do! waitVisible "the fixture on the launch card" page "[data-repo-candidate='octo/fixture']"
                         do! awaitU (page.ClickAsync "[data-repo-candidate='octo/fixture']")
                         do! awaitU (page.ClickAsync "[data-repo-picker-start]")
-                        // Nobody has spoken yet, so the startup is one folded row; open it.
-                        do! waitVisible "the startup fold" page "[data-chat-startup] [data-fold]"
-                        do! awaitU (page.ClickAsync "[data-chat-startup] [data-fold]")
                         // The clone cannot have finished: the case has not let it go.
                         do! waitTextIn
                                 "the added repo, still cloning, in the transcript"

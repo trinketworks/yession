@@ -4149,7 +4149,9 @@ module View =
                 function
                 | RowItem (TimelineMessage { Content = ItemContent.Message _; Author = (UserRef _ | PeerRef _) }) -> true
                 | _ -> false
-            rows |> List.splitAt (rows |> List.tryFindIndex spoken |> Option.defaultValue rows.Length)
+            // No message yet: nothing is "before the first message", so nothing folds. A
+            // session still starting up shows its news (a clone running) until a person speaks.
+            rows |> List.splitAt (rows |> List.tryFindIndex spoken |> Option.defaultValue 0)
         let startup = entriesOf startupRows
         let entries = entriesOf laterRows @ refusedRows @ pending
         // Consecutive acts by ONE actor fold under one author line — the avatar and name a
