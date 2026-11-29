@@ -281,16 +281,30 @@ type WorkSandboxes =
 /// Why a name found nothing, said with what WOULD have: the sandboxes there are. Three
 /// sessions running spelt a repo's `dev` as `dev` and were told to start one — which the
 /// repo's file had already done, under `owner/repo:dev`. The sentence has to name that.
-let private unknownSandbox (name: SandboxRef) (existing: SandboxRef list) : string =
+///
+/// A sandbox that is still starting is not in the registry yet, but it is not missing. An
+/// agent that read "there is no sandbox named dev" while its start ran concluded that the
+/// toolchain was not installed, and asked the person how to install it. So the sentence for
+/// a starting sandbox names it and says how to wait for it. The bare name matches a starting
+/// repo sandbox as `resolve` matches a running one.
+let private unknownSandbox (name: SandboxRef) (existing: SandboxRef list) (starting: SandboxRef list) : string =
     // Who makes one is a different author per scope: the session's own are the operator's
     // (`sandboxes:` in the resources profile), and a repo's are its `yession.yaml`'s.
     let whoDeclares =
         match SandboxRef.scope name with
         | SessionOwned -> "This session's own sandboxes are the ones its operator declares, under `sandboxes:` in the resources profile."
         | RepoOwned _ -> "A repo's sandbox is one that its yession.yaml declares. start_work_sandbox starts it."
-    match existing with
-    | [] -> sprintf "there is no sandbox named '%s' in this session. The session has no sandboxes at all. %s" (SandboxRef.render name) whoDeclares
-    | existing ->
+    let startingAs =
+        starting
+        |> List.tryFind (fun ref -> ref = name || (SandboxRef.scope name = SessionOwned && SandboxRef.name ref = SandboxRef.name name))
+    match startingAs, existing with
+    | Some ref, _ ->
+        sprintf
+            "sandbox '%s' is starting. It takes no command until it is up. start_work_sandbox %s waits for this start and returns the sandbox when it is up. A start can take some minutes."
+            (SandboxRef.render ref)
+            (SandboxRef.render ref)
+    | None, [] -> sprintf "there is no sandbox named '%s' in this session. The session has no sandboxes at all. %s" (SandboxRef.render name) whoDeclares
+    | None, existing ->
         sprintf
             "there is no sandbox named '%s' in this session. There is %s. %s"
             (SandboxRef.render name)
@@ -629,6 +643,20 @@ let create (config: WorkSandboxesConfig) : Async<WorkSandboxes> =
         let find (name: SandboxRef) =
             entries |> List.tryFind (fun (key, _) -> key = name) |> Option.map snd
 
+        // Each start that is in flight, with who waits for its result. A sandbox joins
+        // `entries` only when it is up, and a start can take minutes. In that time a
+        // second ask found no entry and started the same sandbox again, into the same
+        // directories: one session ran the prepare command of one sandbox three times at
+        // once. So a second ask joins the start in flight and gets its result.
+        let mutable starting : Map<SandboxRef, (Result<SandboxOutcome, string> -> unit) list> = Map.empty
+
+        let startingRefs () = starting |> Map.toList |> List.map fst
+
+        let settle (name: SandboxRef) (result: Result<SandboxOutcome, string>) =
+            let waiters = Map.tryFind name starting |> Option.defaultValue []
+            starting <- Map.remove name starting
+            waiters |> List.rev |> List.iter (fun resume -> resume result)
+
         /// A bare name, when the session has no sandbox of its own by it but exactly one
         /// repo declares one: that one. `dev` for `octo/hello:dev` is what an agent
         /// writes after reading "started sandbox octo/hello:dev", and there is nothing
@@ -657,7 +685,7 @@ let create (config: WorkSandboxesConfig) : Async<WorkSandboxes> =
                 return ()
             }
 
-        let ensureAs
+        let ensureOnce
             (messageId: MessageId)
             (began: bool ref)
             (authority: Authority)
@@ -693,7 +721,7 @@ let create (config: WorkSandboxesConfig) : Async<WorkSandboxes> =
                 // refused HERE, where the declarations are, rather than by whichever caller
                 // remembered to look first.
                 | None when SandboxRef.scope name = SessionOwned ->
-                    return Error (unknownSandbox name (entries |> List.map fst))
+                    return Error (unknownSandbox name (entries |> List.map fst) (startingRefs ()))
                 | None ->
                     match! provisionSelection name wanted.Spec with
                     | Error e -> return Error e
@@ -769,6 +797,44 @@ let create (config: WorkSandboxesConfig) : Async<WorkSandboxes> =
                                 return Ok (SandboxStarted entry)
             }
 
+        /// One start per sandbox. An ask for a repo's sandbox that is starting now waits for
+        /// that start. When the start fails, the ask fails with its reason, and does not run
+        /// the start again. When it succeeds, the registry answers the ask as an ask for a
+        /// running sandbox: the same request gets that sandbox, and the registry refuses a
+        /// different one.
+        let rec ensureAs
+            (messageId: MessageId)
+            (began: bool ref)
+            (authority: Authority)
+            (causedBy: Cause option)
+            (name: SandboxRef)
+            (request: SandboxRequest)
+            : Async<Result<SandboxOutcome, string>> =
+            async {
+                match find name, Map.tryFind name starting with
+                | None, Some _ ->
+                    let! first =
+                        Async.FromContinuations (fun (resume, _, _) ->
+                            starting <- Map.add name (resume :: Map.find name starting) starting)
+                    match first with
+                    | Error reason -> return Error reason
+                    | Ok _ -> return! ensureAs messageId began authority causedBy name request
+                | None, None when SandboxRef.scope name <> SessionOwned ->
+                    starting <- Map.add name [] starting
+                    let! result =
+                        async {
+                            try
+                                return! ensureOnce messageId began authority causedBy name request
+                            with error ->
+                                // A waiter that is never resumed waits for ever.
+                                settle name (Error error.Message)
+                                return raise error
+                        }
+                    settle name result
+                    return result
+                | _ -> return! ensureOnce messageId began authority causedBy name request
+            }
+
         /// `opened` is the id a wait for this start already put in the timeline
         /// (`RepoAwaitsPerson`): the start carries it, so that item moves on in place. A
         /// start that ends before it opens its running act — refused, already running —
@@ -824,7 +890,7 @@ let create (config: WorkSandboxesConfig) : Async<WorkSandboxes> =
         let stop (actor: ActorRef) (name: SandboxRef) : Async<Result<unit, string>> =
             async {
                 match resolve name with
-                | None -> return Error (unknownSandbox name (entries |> List.map fst))
+                | None -> return Error (unknownSandbox name (entries |> List.map fst) (startingRefs ()))
                 | Some entry ->
                     let name = entry.Ref
                     do! entry.Environment.Stop ()
@@ -864,7 +930,7 @@ let create (config: WorkSandboxesConfig) : Async<WorkSandboxes> =
         let environmentFor (name: SandboxRef) : SessionEnvironment.SessionEnvironment =
             match resolve name with
             | Some entry -> entry.Environment
-            | None -> missing (unknownSandbox name (entries |> List.map fst))
+            | None -> missing (unknownSandbox name (entries |> List.map fst) (startingRefs ()))
 
         let stopAll () : Async<unit> =
             async {

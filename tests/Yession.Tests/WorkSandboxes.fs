@@ -119,6 +119,53 @@ let private fakeEnvironmentFailing (reason: string) : SessionEnvironment.Session
       Shell = fun () -> None
       Realisation = fun () -> [] }
 
+/// A registry whose one environment stays coming up until the case releases it, so that a
+/// case can ask again while a start is in flight. `Entered` resumes when the start is in the
+/// slow part, and `Creates` counts the environments the registry made.
+type private SlowStart =
+    { Sandboxes : WorkSandboxes.WorkSandboxes
+      Release : unit -> unit
+      Entered : Async<unit>
+      Creates : unit -> int }
+
+let private slowName = sandbox "octo/hello:dev"
+
+let private slowStart (ends: EnsureEnvironmentResult) : Async<SlowStart> =
+    let release, released = Support.latch ()
+    let enter, entered = Support.latch ()
+    let mutable creates = 0
+    let environment : SessionEnvironment.SessionEnvironment =
+        { fakeEnvironment () with
+            Ensure =
+                fun _ _ ->
+                    async {
+                        enter ()
+                        do! released
+                        return ends
+                    } }
+    async {
+        let! sandboxes =
+            WorkSandboxes.create
+                { Backend = fun _ -> "fake"
+                  Describe = fun _ -> None
+                  Checkout = fun _ -> None
+                  Credentials = []
+                  Selection = everyResourceAConnection
+                  Proxy = WorkSandboxes.ProxyProvider.none
+                  Standing = []
+                  Create =
+                      fun _ _ _ ->
+                          creates <- creates + 1
+                          Ok environment
+                  Log = newLog ()
+                  Clock = fixedClock }
+        return
+            { Sandboxes = sandboxes
+              Release = release
+              Entered = entered
+              Creates = fun () -> creates }
+    }
+
 /// A `default` as an operator declares one: nothing in particular about it.
 let private declaredDefault : (SandboxName * SandboxRequest) list =
     [ SandboxRef.name SandboxRef.defaultRef, SandboxRequest.defaults ]
@@ -316,6 +363,65 @@ let private ensureTests =
                 | [ ("starting", opened); ("failed", resolved) ] ->
                     Expect.equal opened resolved "the failure resolves the very item the running act opened"
                 | other -> failwithf "expected starting then failed under one id, got %A" other
+            }
+
+        // A start can take minutes, and the sandbox joins the registry only when it is up. A
+        // second ask in that time started the same sandbox again: one session ran the prepare
+        // command of one sandbox three times at once, in the same directories.
+        testCaseAsync "a second ask for a sandbox that is starting makes no second environment" <|
+            async {
+                let! slow = slowStart EnvironmentAvailable
+                let! first = Async.StartChild (slow.Sandboxes.Ensure starter None None slowName (forwarding []), 10000)
+                do! slow.Entered
+                let! second = Async.StartChild (slow.Sandboxes.Ensure starter None None slowName (forwarding []), 10000)
+                slow.Release ()
+                let! _ = first
+                let! _ = second
+                Expect.equal (slow.Creates ()) 1 "one environment, for one start"
+            }
+
+        testCaseAsync "a second ask for a sandbox that is starting gets the sandbox that start made" <|
+            async {
+                let! slow = slowStart EnvironmentAvailable
+                let! first = Async.StartChild (slow.Sandboxes.Ensure starter None None slowName (forwarding []), 10000)
+                do! slow.Entered
+                let! second = Async.StartChild (slow.Sandboxes.Ensure starter None None slowName (forwarding []), 10000)
+                slow.Release ()
+                let! _ = first
+                match! second with
+                | Ok (WorkSandboxes.SandboxAlreadyRunning entry) -> Expect.equal entry.Ref slowName "the sandbox it asked for"
+                | other -> failwithf "expected the sandbox the first start made, got %A" other
+            }
+
+        // An agent that read "there is no sandbox named dev" while its start ran concluded
+        // that the toolchain was not installed. The refusal has to say that it is starting.
+        testCaseAsync "a command for a sandbox that is starting is told how to wait for it" <|
+            async {
+                let! slow = slowStart EnvironmentAvailable
+                let! first = Async.StartChild (slow.Sandboxes.Ensure starter None None slowName (forwarding []), 10000)
+                do! slow.Entered
+                let! answer = (slow.Sandboxes.EnvironmentFor (sandbox "dev")).Ensure None "a terminal was opened"
+                slow.Release ()
+                let! _ = first
+                match answer with
+                | EnvironmentAvailable -> failwith "a sandbox that is starting takes no command yet"
+                | EnvironmentUnavailable reason ->
+                    Expect.stringContains reason "start_work_sandbox octo/hello:dev waits" "it names the start and how to wait for it"
+            }
+
+        // A start that failed once fails the same way again, so an ask that joined it does not
+        // run it again. It gets the reason of the start it joined.
+        testCaseAsync "an ask that joined a start that failed gets its reason" <|
+            async {
+                let! slow = slowStart (EnvironmentUnavailable "prepare failed")
+                let! first = Async.StartChild (slow.Sandboxes.Ensure starter None None slowName (forwarding []), 10000)
+                do! slow.Entered
+                let! second = Async.StartChild (slow.Sandboxes.Ensure starter None None slowName (forwarding []), 10000)
+                slow.Release ()
+                let! _ = first
+                match! second with
+                | Error reason -> Expect.equal reason "prepare failed" "the reason of the start it joined"
+                | Ok _ -> failwith "an ask that joined a start that failed must not report success"
             }
 
         // What a sandbox is FOR reaches the record, so a reader choosing between two of them
