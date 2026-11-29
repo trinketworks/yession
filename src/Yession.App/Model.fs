@@ -1263,6 +1263,9 @@ type FoldKey =
     /// One block's output in the pane's history, shown past `TerminalFeed.paneLines`. Open is
     /// the reader having asked for it, and it is that block's alone.
     | Output of TerminalId * BlockId
+    /// Everything that happened before the first message, folded to one line under "started
+    /// session". One per session, so it needs no id.
+    | Startup
 
 module FoldKey =
 
@@ -1275,6 +1278,7 @@ module FoldKey =
         | FoldKey.Task id -> "task-" + AgentTurnId.value id
         | FoldKey.Commands (terminal, leader) -> "commands-" + TerminalId.value terminal + "-" + BlockId.value leader
         | FoldKey.Output (terminal, block) -> "output-" + TerminalId.value terminal + "-" + BlockId.value block
+        | FoldKey.Startup -> "startup"
 
 /// How a terminal's history is drawn: each block on its own, or a run of them under one
 /// "ran n earlier commands" fold — the pane's version of the chat's task card.

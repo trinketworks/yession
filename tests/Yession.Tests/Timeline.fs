@@ -2808,7 +2808,8 @@ let private toolTests =
         // must not open the other. Keyed by the run's first call for exactly that reason.
         testCase "two runs of one turn fold independently" <| fun () ->
             let events =
-                [ at 1L 0.0 (used "1" "a" "read_file")
+                [ at 0L 0.0 (sent "0" "go")
+                  at 1L 0.0 (used "1" "a" "read_file")
                   at 2L 1.0 (used "2" "a" "read_file")
                   at 3L 2.0 (sent "1" "reading…")
                   at 4L 3.0 (used "3" "a" "edit_file")

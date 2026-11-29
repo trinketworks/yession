@@ -2976,6 +2976,36 @@ module View =
           /// terminal (`ClientModel.awaitsTerminal`).
           Queued : (PendingAct * bool) list }
 
+    /// The three parts of a fold (see `timelineEntry`'s `foldArrow`, `foldClickRow` and
+    /// `foldBodyIn`, which say why they are three): at module level so the startup fold,
+    /// drawn by `chat` around whole author groups, is the same control as every other.
+    let private foldArrowAt (opened: bool) (key: FoldKey) (mark: TemplateResult) (label: string) =
+        html $"""
+            <button type="button" class="{Style.fold}"
+                    aria-expanded="{if opened then "true" else "false"}" aria-controls="fold-{FoldKey.value key}"
+                    aria-label="{label}" data-fold="{FoldKey.value key}">
+              <span class="{if opened then Style.foldMarkOpen else Style.foldMark}">{mark}</span>
+            </button>"""
+
+    let private foldClickRowAt
+        (dispatch: ClientMsg -> unit)
+        (key: FoldKey)
+        (wanted: Browser.Types.Event -> bool)
+        (children: TemplateResult list)
+        =
+        html $"""
+            <div class="{Style.foldClick}" data-fold-row="{FoldKey.value key}"
+                 @click={Ev(fun (e: Browser.Types.Event) -> if wanted e then dispatch (ToggleFoldMsg key))}>
+              {children}
+            </div>"""
+
+    let private foldBodyAt (width: bool -> string) (opened: bool) (key: FoldKey) (inner: string) (body: TemplateResult list) =
+        html $"""
+            <div id="fold-{FoldKey.value key}" class="{width opened}"
+                 data-fold-body="{FoldKey.value key}" data-fold-open="{if opened then "yes" else "no"}">
+              <div class="{inner}">{if opened then body else []}</div>
+            </div>"""
+
     let private blockIn (p: EntryProps) (terminalId: TerminalId) (blockId: BlockId) : Block option =
         p.Blocks |> List.tryPick (fun (at, block) -> if at = (terminalId, blockId) then Some block else None)
 
@@ -3284,13 +3314,7 @@ module View =
         // inert arrow rather than a silently-fine one, which is the point — there is no
         // second path to the toggle to fall back to.
         let foldArrow (key: FoldKey) (mark: TemplateResult) (label: string) =
-            let opened = List.contains key p.Open
-            html $"""
-                <button type="button" class="{Style.fold}"
-                        aria-expanded="{if opened then "true" else "false"}" aria-controls="fold-{FoldKey.value key}"
-                        aria-label="{label}" data-fold="{FoldKey.value key}">
-                  <span class="{if opened then Style.foldMarkOpen else Style.foldMark}">{mark}</span>
-                </button>"""
+            foldArrowAt (List.contains key p.Open) key mark label
         // The row the arrow rides in, made ONE control: a press anywhere on it toggles the
         // same fold the arrow alone used to — the arrow is a square a thumb can miss, the
         // title beside it is most of the line, and the design already agreed they were one
@@ -3308,22 +3332,13 @@ module View =
             | Some _ -> false
             | None -> true
         let foldClickRow (key: FoldKey) (wanted: Browser.Types.Event -> bool) (children: TemplateResult list) =
-            html $"""
-                <div class="{Style.foldClick}" data-fold-row="{FoldKey.value key}"
-                     @click={Ev(fun (e: Browser.Types.Event) -> if wanted e then dispatch (ToggleFoldMsg key))}>
-                  {children}
-                </div>"""
+            foldClickRowAt dispatch key wanted children
         // What unfolds sits UNDER the title, in the content column — an act's particulars, a
         // call's input and output. `foldBodyWide` is the exception that earns itself: a run's
         // items are fold rows of their own, and spanning both columns is what puts their
         // arrows on this row's rail rather than one gutter in.
         let foldBodyIn (width: bool -> string) (key: FoldKey) (inner: string) (body: TemplateResult list) =
-            let opened = List.contains key p.Open
-            html $"""
-                <div id="fold-{FoldKey.value key}" class="{width opened}"
-                     data-fold-body="{FoldKey.value key}" data-fold-open="{if opened then "yes" else "no"}">
-                  <div class="{inner}">{if opened then body else []}</div>
-                </div>"""
+            foldBodyAt width (List.contains key p.Open) key inner body
         let foldBody = foldBodyIn (fun opened -> if opened then Style.foldBodyOpen else Style.foldBodyShut)
         let foldBodyWide = foldBodyIn (fun opened -> if opened then Style.foldBodyWideOpen else Style.foldBodyWideShut)
         // A repo note is something someone DID, not said - one quiet line, actor-attributed,
@@ -4113,20 +4128,32 @@ module View =
         // is the same element for as long as it is the same thing — an editor, a focus, the
         // anchor a scroll holds to all stay with it when something arrives above it, and a
         // group re-forming around it moves it rather than drawing it again.
-        let entries : (ActorRef option * string * TemplateResult) list =
-            (rows
-             |> List.collect (fun row ->
-                 let rule =
-                     match row with
-                     | RowItem (TimelineMessage item) when Set.contains item.MessageId chapterOpenings ->
-                         [ None, "chapter:" + MessageId.value item.MessageId, chapterRule item ]
-                     | _ -> []
-                 rule
-                 @ (entryOf row
-                    |> Option.map (fun (actor, rendered) -> actor, TimelineRow.key row, rendered)
-                    |> Option.toList)))
-            @ refusedRows
-            @ pending
+        let entriesOf (rows: TimelineRow list) : (ActorRef option * string * TemplateResult) list =
+            rows
+            |> List.collect (fun row ->
+                let rule =
+                    match row with
+                    | RowItem (TimelineMessage item) when Set.contains item.MessageId chapterOpenings ->
+                        [ None, "chapter:" + MessageId.value item.MessageId, chapterRule item ]
+                    | _ -> []
+                rule
+                @ (entryOf row
+                   |> Option.map (fun (actor, rendered) -> actor, TimelineRow.key row, rendered)
+                   |> Option.toList))
+        // Startup: whatever happened before a person first spoke — the session starting, a
+        // repo added and trusted, the sandbox up. It is setup, read once and then skipped, so
+        // it is ONE folded line (`startupFold`) rather than a screenful of notes above the
+        // conversation. Policy of the view only: the rows are the log's, in the log's order.
+        let startupRows, laterRows =
+            let spoken =
+                function
+                | RowItem (TimelineMessage { Content = ItemContent.Message _; Author = (UserRef _ | PeerRef _) }) -> true
+                | _ -> false
+            // No message yet: nothing is "before the first message", so nothing folds. A
+            // session still starting up shows its news (a clone running) until a person speaks.
+            rows |> List.splitAt (rows |> List.tryFindIndex spoken |> Option.defaultValue 0)
+        let startup = entriesOf startupRows
+        let entries = entriesOf laterRows @ refusedRows @ pending
         // Consecutive acts by ONE actor fold under one author line — the avatar and name a
         // message used to repeat per turn, said once where the speaker changes. The line is
         // sticky (`Style.messageGroupHead`), so a run longer than the screen keeps saying
@@ -4159,7 +4186,7 @@ module View =
                       <header class="{Style.messageGroupHead}">{actorHead model Style.avatar actor}</header>
                       {members |> Lit.mapUnique fst snd}
                     </section>"""
-        let items : (string * TemplateResult) list =
+        let grouped (entries: (ActorRef option * string * TemplateResult) list) : (string * TemplateResult) list =
             let flush acc = function
                 | None -> acc
                 | Some (actor, members) ->
@@ -4174,6 +4201,36 @@ module View =
                 | None, current -> (key, rendered) :: flush acc current, None
             let acc, current = entries |> List.fold step ([], None)
             List.rev (flush acc current)
+        // The startup, as one row on the tool run's rail: who took part — their faces, then
+        // their names, comma-separated in the order they first acted — and the event, "started
+        // session". Unfolded, it is the groups it replaced, drawn exactly as they would have
+        // been. Not drawn at all when nothing happened before the first message.
+        let startupFold : (string * TemplateResult) list =
+            match startup with
+            | [] -> []
+            | _ ->
+                let actors = startup |> List.choose (fun (actor, _, _) -> actor) |> List.distinct
+                let key = FoldKey.Startup
+                let opened = Set.contains key model.OpenFolds
+                let faces = actors |> List.map (Entity.actorPicture people Style.avatarSm)
+                let names = actors |> List.map (Entity.actorName people) |> String.concat ", "
+                let header =
+                    foldClickRowAt dispatch key (fun _ -> true)
+                        [ foldArrowAt opened key Icon.rights Dom.Text.details
+                          html $"""
+                            <span class="{Style.cls [ Style.startupLine; Style.foldClickable ]}">
+                              <span class="{Style.startupMarks}">{faces}</span>
+                              <span class="{Style.startupNames}">{names}</span>
+                              <span class="{Style.startupEvent}">{Dom.Text.startedSession}</span>
+                            </span>""" ]
+                let body = foldBodyAt (fun o -> if o then Style.foldBodyWideOpen else Style.foldBodyWideShut) opened key Style.chatToolRunInner (grouped startup |> List.map (fun (_, group) -> group))
+                [ "startup",
+                  html $"""
+                    <div class="{Style.chatToolRun}" data-chat-startup>
+                      {header}
+                      {body}
+                    </div>""" ]
+        let items : (string * TemplateResult) list = startupFold @ grouped entries
         let drawn = items |> Lit.mapUnique fst snd
         // A session with nothing in it yet opens on an empty column, and an empty column says
         // nothing about where the conversation starts or that the near-black composer below it
