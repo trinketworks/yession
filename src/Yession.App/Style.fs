@@ -3764,7 +3764,9 @@ module Style =
     /// picture on a wide screen and the chat's full width on a phone. The height is capped
     /// (`proseFigureImage`) and the box keeps the surface's dim behind it, so a very tall or
     /// very wide picture letterboxes instead of pushing the conversation off the screen.
-    let proseFigure = "block max-w-full w-fit max-md:w-full overflow-hidden bg-surface-2 [&:not(:first-child)]:mt-2"
+    /// `touch-pan-x touch-pan-y`: one finger still scrolls the chat, but a pinch is not the
+    /// browser's to zoom the page with — `PinchZoom` lifts the picture instead.
+    let proseFigure = "block max-w-full w-fit max-md:w-full overflow-hidden bg-surface-2 touch-pan-x touch-pan-y [&:not(:first-child)]:mt-2"
     let proseFigureImage = "block max-w-full max-h-80 max-md:w-full object-contain"
     /// Consecutive pictures an agent put on lines of their own, one paragraph (`RichText`): a grid
     /// of two columns on a phone and three above it. Each tile is a fixed height and crops to
