@@ -433,7 +433,7 @@ module Elements =
     /// Play an element between two transforms and call `finished` when it ends or is cancelled.
     /// `playFrom`'s animation with an end the caller names, for a copy that is taken down
     /// once it has arrived.
-    [<Emit("(() => { const a = $0.animate([{ transform: $1 }, { transform: $2 }], { duration: $3, easing: $4 }); a.onfinish = $5; a.oncancel = $5 })()")>]
+    [<Emit("(function (element, from, target, duration, easing, finished) { const a = element.animate([{ transform: from }, { transform: target }], { duration: duration, easing: easing }); a.onfinish = finished; a.oncancel = finished })($0, $1, $2, $3, $4, $5)")>]
     let playBetween (element: Element) (from: string) (target: string) (duration: float) (easing: string) (finished: unit -> unit) : unit = jsNative
 
     /// Run `work` once the current task has finished but before the browser paints: the
