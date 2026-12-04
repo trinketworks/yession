@@ -75,6 +75,7 @@
          browser. Below the view, which is the only thing that holds a key event. -->
     <Compile Include="Keystroke.fs" />
     <Compile Include="Glide.fs" />
+    <Compile Include="PinchZoom.fs" />
     <Compile Include="Arrival.fs" />
     <!-- An agent's A2UI surface, drawn: below the view, which puts it in the dock. -->
     <Compile Include="SurfaceView.fs" />

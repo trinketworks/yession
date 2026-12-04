@@ -5587,6 +5587,17 @@ let private contentChipTests =
             Expect.equal (rendered.Split("<img").Length - 1) 2 "both drawn"
             Expect.isTrue (rendered.Contains (Style.proseGallery.Substring(0, 20))) "in one grid"
 
+        testCase "a pinch holds the point under the fingers and never shrinks the picture" <| fun () ->
+            // Fingers 100px apart about (200, 300) spread to 200px about the same point: twice
+            // the size, and the picture's corner at (100, 250) moves to (0, 200) so the point
+            // that was under the fingers still is.
+            Expect.equal (PinchZoom.transform (100., 250.) 100. (200., 300.) 200. (200., 300.))
+                "translate(-100.00px, -50.00px) scale(2.0000)" "doubled about the midpoint"
+            Expect.equal (PinchZoom.transform (100., 250.) 100. (200., 300.) 50. (200., 300.))
+                "translate(0.00px, 0.00px) scale(1.0000)" "a pinch in only returns it"
+            Expect.stringContains (PinchZoom.transform (0., 0.) 10. (0., 0.) 10_000. (0., 0.))
+                "scale(5.0000)" "and is capped"
+
         testCase "an image address next to a sentence line is not a gallery" <| fun () ->
             let rendered = Support.renderTemplate (RichText.render markerChip "look:\nfile:///artifacts/a.png/0000-aaaaaa")
             Expect.isFalse (rendered.Contains "<img") "a paragraph with words stays a paragraph"

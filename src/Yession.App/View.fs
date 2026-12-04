@@ -4370,7 +4370,7 @@ module View =
         let tail = TailSurface.key TailSurface.Conversation
         html $"""
             <div class="{Style.chatRegion}">
-              <section class="{Style.timeline}" data-conversation data-tail="{tail}" tabindex="-1" @click={Ev(Events.mouse contentOpen)} {HostRole.mark HostRole.Tail tail}>{body}</section>
+              <section class="{Style.timeline}" data-conversation data-tail="{tail}" tabindex="-1" @click={Ev(Events.mouse contentOpen)} @touchstart={Ev(Events.touch PinchZoom.started)} @touchmove={Ev(Events.touch PinchZoom.moved)} @touchend={Ev(Events.touch PinchZoom.ended)} @touchcancel={Ev(Events.touch PinchZoom.ended)} {HostRole.mark HostRole.Tail tail}>{body}</section>
             </div>"""
 
     /// What a block printed, as TEXT — the cheap read of the same bytes the recording holds,
