@@ -461,6 +461,23 @@ let private macCases () =
             Expect.equal gave home (sprintf "Foundation gave the sandbox's home, and stderr said: %s" err)
         })
 
+        // Each tool of the developer tools in `/usr/bin` is a shim that runs xcrun. xcrun
+        // keeps its cache in the temporary directory of the account, which the profile
+        // refuses, so the command wrote two errors "couldn't create cache file". The policy
+        // of a sandbox names a cache in its own temporary directory (`Sandboxes.policyFor`).
+        // This asks the kernel's side: that xcrun, behind this profile, uses that name.
+        testCaseAsync "xcrun keeps its cache where its sandbox names it, and says no error" (async {
+            let workspace = freshDir ()
+            let policy = policyIn workspace
+            let cache = workspace + "/xcrun_db"
+            let! sandbox = startSandbox { policy with Env = policy.Env |> Map.add "xcrun_db" cache }
+            let! run, out, err = shell sandbox "/usr/bin/xcrun --find xcrun"
+            do! sandbox.Dispose ()
+            Expect.equal (exitCode run) 0 (sprintf "xcrun found a tool, and stderr said: %s" err)
+            Expect.isFalse (err.Contains "cache file") (sprintf "no error about its cache, and stderr said: %s" err)
+            Expect.isTrue (TestFiles.exists cache) (sprintf "the cache is the file that the sandbox named, and stdout said: %s" out)
+        })
+
         testCaseAsync "work runs behind the entrypoint that its sandbox declares" (async {
             let! sandbox = startSandboxBehind marking (policyIn (freshDir ()))
             let! _, out, _ = shell sandbox "echo \"$BEHIND\""

@@ -1003,7 +1003,19 @@ let policyFor
             // the session's own, so leaving the manager's here made the policy state one
             // thing and the child receive another — and a policy that lies about what it
             // grants is what the start-up checks read.
-            let baseline = Map.add "TMPDIR" (SessionLayout.tmpDir ()) (localeForReadline (hostBaseline ambient))
+            let tmp = SessionLayout.tmpDir ()
+            // The cache of xcrun in the temporary directory of the sandbox. On a Mac,
+            // `/usr/bin/python3`, `/usr/bin/git` and each other tool in `/usr/bin` that
+            // comes from the developer tools is a shim. The shim runs xcrun, and xcrun keeps
+            // its cache in the temporary directory of the account (`DARWIN_USER_TEMP_DIR`
+            // under `/var/folders`). It does not read `TMPDIR`. The profile refuses that
+            // directory, so each such command wrote two errors "couldn't create cache
+            // file". The command still ran. xcrun reads the path of its cache from
+            // `xcrun_db` first. Off a Mac, no program reads the name.
+            let baseline =
+                localeForReadline (hostBaseline ambient)
+                |> Map.add "TMPDIR" tmp
+                |> Map.add "xcrun_db" (tmp + "/xcrun_db")
             match home with
             // The same home under a second name. A program built on CoreFoundation does
             // not read `HOME`: it takes the home from the account, and it reads

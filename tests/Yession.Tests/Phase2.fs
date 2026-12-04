@@ -1297,6 +1297,14 @@ let private sandboxPolicyTests =
                 (Some "/data/s/home")
                 "the name that CoreFoundation reads gives the home that HOME gives"
 
+        // xcrun keeps its cache in the temporary directory of the account, and the profile
+        // refuses it. So each command of a shim in `/usr/bin` wrote two errors.
+        testCase "a sandbox keeps the cache of xcrun in its own temporary directory" <| fun () ->
+            let policy = policyOfASandboxWithAHome ()
+            let tmp = Sandboxes.SessionLayout.tmpDir ()
+            Expect.equal (Map.tryFind "xcrun_db" policy.Env) (Some (tmp + "/xcrun_db")) "the name that xcrun reads gives a file in TMPDIR"
+            Expect.equal (Map.tryFind "TMPDIR" policy.Env) (Some tmp) "the same directory that TMPDIR gives"
+
         // The layout rule, beside the workspace one it copies: `default` keeps the session's
         // own directory, a named sandbox gets its own — two sandboxes exist precisely so
         // that what happens in one does not happen in the other.
