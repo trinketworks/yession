@@ -3760,6 +3760,12 @@ module Style =
     /// (`entityLink`) compose the same words, so a link is a link wherever it stands.
     let proseLink = "text-blue underline decoration-1 underline-offset-2 hover:text-blue-up-1"
     let proseHr = "border-0 " + Stroke.dividerTop + " my-3"
+    /// A picture an agent put on a line of its own (`RichText`). Its own block, shrunk to the
+    /// picture on a wide screen and the chat's full width on a phone. The height is capped
+    /// (`proseFigureImage`) and the box keeps the surface's dim behind it, so a very tall or
+    /// very wide picture letterboxes instead of pushing the conversation off the screen.
+    let proseFigure = "block max-w-full w-fit max-md:w-full overflow-hidden bg-surface-2 [&:not(:first-child)]:mt-2"
+    let proseFigureImage = "block max-w-full max-h-80 max-md:w-full object-contain"
     /// A GFM table (`RichText`). The wrapper carries the horizontal scroll — WCAG 1.4.10's own
     /// exemption from reflow is two-dimensional content such as a table, so a wide one scrolls
     /// rather than shrinking its cells past reading — and the `[&:not(:first-child)]:mt-2`

@@ -5577,6 +5577,19 @@ let private contentChipTests =
             Expect.isFalse (rendered.Contains "href") "a path on somebody's disk is nowhere this page can send a reader"
             Expect.isTrue (rendered.Contains "passwords") "what was written still reads"
 
+        testCase "an image address alone in its paragraph is shown as a picture" <| fun () ->
+            let rendered = Support.renderTemplate (RichText.render markerChip "Here it is.\n\nfile:///artifacts/chart.png/0000-e7f1a6")
+            Expect.isTrue (rendered.Contains "<img") "drawn, not named"
+            Expect.isTrue (rendered.Contains (Dom.attr Dom.Hooks.content "artifacts/chart.png/0000-e7f1a6")) "and still opens in the pane"
+
+        testCase "an image address inside a sentence stays a reference" <| fun () ->
+            let rendered = Support.renderTemplate (RichText.render markerChip "see file:///artifacts/chart.png for it")
+            Expect.isFalse (rendered.Contains "<img") "a sentence that mentions a file is not a picture"
+
+        testCase "a file that is not an image is never drawn as a picture" <| fun () ->
+            let rendered = Support.renderTemplate (RichText.render markerChip "file:///artifacts/notes.md")
+            Expect.isFalse (rendered.Contains "<img") "a document stays the chip"
+
         testCase "an ordinary link is untouched" <| fun () ->
             let rendered = Support.renderTemplate (RichText.render markerChip "[the repo](https://github.com/octo/hello)")
             Expect.isTrue (rendered.Contains "href=\"https://github.com/octo/hello\"") "still a link out"
