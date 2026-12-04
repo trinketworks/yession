@@ -84,10 +84,10 @@ module RichText =
                 | None -> go after (html $"{candidate}" :: html $"{before}" :: said)
         go text []
 
-    /// The picture a paragraph IS, when it is nothing else: an image artifact's address, linked
-    /// or bare, alone in its paragraph. A paragraph with any other word in it is a sentence that
-    /// mentions a file, and that file stays the chip.
-    let private pictureOf (node: Node) : ContentRef option =
+    /// The pictures a paragraph IS, when it is nothing else: image artifact addresses, linked
+    /// or bare, alone on their lines. One is a picture, several a gallery. A paragraph with any
+    /// other word in it is a sentence that mentions a file, and that file stays the chip.
+    let private picturesOf (node: Node) : ContentRef list =
         let parts =
             [ for i in 0 .. nodeChildCount node - 1 do
                 let child = nodeChild node i
@@ -99,12 +99,12 @@ module RichText =
                         for word in (nodeText child).Split ([| ' '; '\t'; '\n' |], System.StringSplitOptions.RemoveEmptyEntries) do
                             yield contentLink word
                 elif nodeTypeName child <> "hard_break" then yield None ]
-        match parts with
-        | [ Some ref ] ->
+        let image ref =
             match ContentName.kind ref with
             | ContentKind.Image _ -> Some ref
             | ContentKind.Markdown | ContentKind.Download -> None
-        | _ -> None
+        let pictures = parts |> List.map (Option.bind image)
+        if List.isEmpty pictures || List.contains None pictures then [] else List.choose id pictures
 
     /// A picture, shown in the conversation rather than named. The link opens it in the pane
     /// like a chip does (`View.contentOpen` reads the hook), and is the picture's own download
@@ -155,9 +155,10 @@ module RichText =
         let blocks node = blocks chip tail node
         match nodeTypeName node with
         | "paragraph" ->
-            match pictureOf node with
-            | Some ref -> html $"""{picture ref}{tail}"""
-            | None -> html $"""<p class="{Style.proseP}">{inlineContent node}</p>"""
+            match picturesOf node with
+            | [] -> html $"""<p class="{Style.proseP}">{inlineContent node}</p>"""
+            | [ ref ] -> html $"""{picture ref}{tail}"""
+            | refs -> html $"""<div class="{Style.proseGallery}">{refs |> List.map picture}</div>{tail}"""
         | "heading" ->
             match headingLevel node with
             | 1 -> html $"""<h1 class="{Style.proseH1}">{inlineContent node}</h1>"""
