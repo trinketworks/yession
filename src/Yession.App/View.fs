@@ -5279,7 +5279,7 @@ module View =
                          draggable="false" @load={Ev PaneZoom.loaded}>
                   </div>
                   <div class="{Style.contentZoomRow}">
-                    <input type="range" min="1" max="{PaneZoom.maxScale}" step="0.01" value="1" class="{Style.contentZoomSlider}"
+                    <input type="range" min="1" max="{string PaneZoom.maxScale}" step="0.01" value="1" class="{Style.contentZoomSlider}"
                            aria-label="{Dom.Text.zoom}" data-content-zoom @input={Ev PaneZoom.slid}>
                   </div>
                 </section>"""
