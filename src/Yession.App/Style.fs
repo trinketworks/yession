@@ -3766,6 +3766,12 @@ module Style =
     /// very wide picture letterboxes instead of pushing the conversation off the screen.
     let proseFigure = "block max-w-full w-fit max-md:w-full overflow-hidden bg-surface-2 [&:not(:first-child)]:mt-2"
     let proseFigureImage = "block max-w-full max-h-80 max-md:w-full object-contain"
+    /// Consecutive pictures an agent put on lines of their own, one paragraph (`RichText`): a grid
+    /// of two columns on a phone and three above it. Each tile is a fixed height and crops to
+    /// fill, so pictures of any aspect line up, and the pane shows the whole one on a press.
+    let proseGallery =
+        "grid grid-cols-2 md:grid-cols-3 gap-1 [&:not(:first-child)]:mt-2 "
+        + "[&>a]:w-full [&>a:not(:first-child)]:mt-0 [&_img]:h-32 [&_img]:w-full [&_img]:object-cover"
     /// A GFM table (`RichText`). The wrapper carries the horizontal scroll — WCAG 1.4.10's own
     /// exemption from reflow is two-dimensional content such as a table, so a wide one scrolls
     /// rather than shrinking its cells past reading — and the `[&:not(:first-child)]:mt-2`

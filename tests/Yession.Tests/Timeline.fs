@@ -5582,6 +5582,15 @@ let private contentChipTests =
             Expect.isTrue (rendered.Contains "<img") "drawn, not named"
             Expect.isTrue (rendered.Contains (Dom.attr Dom.Hooks.content "artifacts/chart.png/0000-e7f1a6")) "and still opens in the pane"
 
+        testCase "image addresses on consecutive lines are shown as one gallery" <| fun () ->
+            let rendered = Support.renderTemplate (RichText.render markerChip "file:///artifacts/a.png/0000-aaaaaa\nfile:///artifacts/b.png/0000-bbbbbb")
+            Expect.equal (rendered.Split("<img").Length - 1) 2 "both drawn"
+            Expect.isTrue (rendered.Contains (Style.proseGallery.Substring(0, 20))) "in one grid"
+
+        testCase "an image address next to a sentence line is not a gallery" <| fun () ->
+            let rendered = Support.renderTemplate (RichText.render markerChip "look:\nfile:///artifacts/a.png/0000-aaaaaa")
+            Expect.isFalse (rendered.Contains "<img") "a paragraph with words stays a paragraph"
+
         testCase "an image address inside a sentence stays a reference" <| fun () ->
             let rendered = Support.renderTemplate (RichText.render markerChip "see file:///artifacts/chart.png for it")
             Expect.isFalse (rendered.Contains "<img") "a sentence that mentions a file is not a picture"
