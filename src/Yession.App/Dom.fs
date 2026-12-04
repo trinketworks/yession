@@ -616,6 +616,12 @@ module Dom =
         let content = "data-content"
         /// The picture itself, when the pane can draw the file. Its value is the content path.
         let contentImage = "data-content-image"
+        /// The box the pane's picture is shown in, which the zoom gestures are heard on.
+        let contentBox = "data-content-box"
+        /// The pane's zoom slider.
+        let contentZoom = "data-content-zoom"
+        /// The pane's content section, which holds the box and the slider.
+        let contentPane = "data-pane-content"
         /// The way to HAVE the file, wherever it is offered — the action row today. A real `<a>`
         /// with `download`, so it works without script and names the file the way a person knows
         /// it rather than by the version leaf it is addressed as.
@@ -1079,6 +1085,7 @@ module Dom =
         /// The way to HAVE a file the pane is showing — beside a picture, and instead of one
         /// for a kind this build cannot draw.
         let download = "Download"
+        let zoom = "Zoom"
         /// The action that shows a markdown file as its source instead of formatted.
         let contentPlain = "Plain text"
         /// What a markdown file's pane says while its text is on its way, and when it is not

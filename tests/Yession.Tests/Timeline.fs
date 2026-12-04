@@ -5598,6 +5598,15 @@ let private contentChipTests =
             Expect.stringContains (PinchZoom.transform (0., 0.) 10. (0., 0.) 10_000. (0., 0.))
                 "scale(5.0000)" "and is capped"
 
+        testCase "the pane's zoom holds the point under the cursor, stays in its box and never shrinks" <| fun () ->
+            let size = 200., 100.
+            let doubled = PaneZoom.zoomAbout size PaneZoom.fit 2. (50., 0.)
+            Expect.equal doubled { Scale = 2.; X = -50.; Y = 0. } "doubled about a point right of centre"
+            Expect.equal (PaneZoom.zoomAbout size doubled 0.1 (0., 0.)) PaneZoom.fit "zoomed out returns to fit"
+            Expect.equal (PaneZoom.zoomAbout size PaneZoom.fit 1000. (0., 0.)).Scale PaneZoom.maxScale "capped"
+            Expect.equal (PaneZoom.panBy size PaneZoom.fit (30., 30.)) PaneZoom.fit "fit has nowhere to pan"
+            Expect.equal (PaneZoom.panBy size doubled (500., -500.)) { Scale = 2.; X = 100.; Y = -50. } "pan held in the box"
+
         testCase "an image address next to a sentence line is not a gallery" <| fun () ->
             let rendered = Support.renderTemplate (RichText.render markerChip "look:\nfile:///artifacts/a.png/0000-aaaaaa")
             Expect.isFalse (rendered.Contains "<img") "a paragraph with words stays a paragraph"

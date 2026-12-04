@@ -4887,11 +4887,17 @@ module Style =
     /// The box a picture sits in. Centred and scrollable, on the surface's own dim rather than
     /// on white: an image with transparency or a pale edge needs a backdrop that says where the
     /// picture stops, and a checkerboard would be a second thing to look at.
+    /// It does not scroll: `PaneZoom` pans the picture by a transform, and the browser must not
+    /// take a finger's drag or a pinch for a scroll or a page zoom (`touch-none`).
     let contentImageBox =
-        "flex-1 min-h-0 overflow-auto flex items-center justify-center p-3 bg-surface-2"
+        "flex-1 min-h-0 overflow-hidden flex items-center justify-center p-3 bg-surface-2 touch-none select-none"
     /// The picture itself: fitted to the box, never upscaled past its own pixels — a 16px icon
     /// stretched across a desktop pane is a blur presented as a fact.
     let contentImage = "max-w-full max-h-full object-contain"
+    /// The zoom slider's row, under the picture. A phone zooms by pinching, so it is not drawn
+    /// where the primary pointer is a finger.
+    let contentZoomRow = "shrink-0 flex items-center px-3 py-2 " + Stroke.dividerTop + " [@media(pointer:coarse)]:hidden"
+    let contentZoomSlider = "w-full accent-blue"
     /// A markdown file read formatted: the timeline's own prose (`messageBody` and the `prose*`
     /// elements `RichText` draws), in a scrolling box, held to the reading column.
     let contentMarkdown = "flex-1 min-h-0 overflow-auto px-4 py-3 text-body text-ink"
