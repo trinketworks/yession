@@ -2782,6 +2782,29 @@ let private promptTests =
                 let context = { withOwn [ { Service = ConnectedService.GitHub; Offline = OfflineChoice.Off } ] with People = turnPersonNamed "swift-heron" }
                 Expect.stringContains (Prompting.plan strategy context).Turn "Connections of swift-heron:" "by display name"
 
+            // A repo's sandbox takes some time to start. The agent must see the start while it
+            // runs, or it sends its commands to the default sandbox, which lacks the toolchain.
+            testCase "a sandbox start that is under way is in the agent's transcript" <| fun () ->
+                let starting : ConversationItem =
+                    { MessageId = MessageId.create "msg-starting" |> expect
+                      Author = ActorRef.System
+                      Content =
+                        ItemContent.Act (
+                            Act.SandboxStarting
+                                { MessageId = MessageId.create "msg-starting" |> expect
+                                  Sandbox = SandboxRef.defaultRef
+                                  Backend = "seatbelt"
+                                  Description = Some "the toolchain of the repo"
+                                  Actor = ActorRef.System; OnBehalfOf = None; CausedBy = None })
+                      Status = ConversationItemStatus.Running
+                      Offset = EventOffset.create 1L |> expect
+                      Woke = None; CausedBy = None }
+                let context = { askedContext None with Conversation = [ starting; triggerItem ] }
+                Expect.stringContains
+                    (Prompting.plan strategy context).Turn
+                    "starting sandbox default (seatbelt)"
+                    "the start is in the transcript while it runs"
+
             // Facts about a turn are the turn's, never system text: the stable part must be
             // the same on every turn.
             testCase "the connections note is never system text" <| fun () ->

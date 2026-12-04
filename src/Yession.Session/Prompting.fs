@@ -331,13 +331,33 @@ module Prompting =
             |> Option.defaultValue ""
         sprintf "It is now %s.%s%s" (stamp context.Now) started resumed
 
-    /// The completed conversation, one line per item. `said`, never `Body`: an act note's
-    /// body is its headline, and a transcript built from headlines would tell the agent a
-    /// sandbox started without telling it whose credential went in.
+    /// The conversation, one line per item: each item that is complete, and each act that is
+    /// still under way. `said`, never `Body`: an act note's body is its headline, and a
+    /// transcript built from headlines would tell the agent a sandbox started without telling
+    /// it whose credential went in.
+    ///
+    /// An act under way is in because the agent acts on it. A repo's sandbox takes some time to
+    /// start. Without its line, an agent asked for work in that sandbox saw no sandbox at all.
+    /// It ran its commands in the default sandbox, which does not have the toolchain of the
+    /// repo. A message that is still streaming stays out: its words are not final.
     let private conversationText (context: Context) =
+        let shown (item: ConversationItem) =
+            match item.Status, item.Content with
+            | Complete, _ -> true
+            | Running, ItemContent.Act _ -> true
+            | Running, (ItemContent.Message _ | ItemContent.Stopped _)
+            | Streaming, _
+            | Failed, _ -> false
+        let line (item: ConversationItem) =
+            let said = sprintf "%s: %s" (label context.People item.Author) (ConversationItem.said item)
+            match item.Status with
+            | Running -> said + " (still under way)"
+            | Complete
+            | Streaming
+            | Failed -> said
         let lines =
             context.Conversation
-            |> List.filter (fun item -> item.Status = Complete)
+            |> List.filter shown
             // A stop is the process's account of how a turn ended, filed under the agent's
             // name because it is the agent's turn. Read back under that name it would be the
             // agent saying "interrupted by ada": words nobody said.
@@ -346,7 +366,7 @@ module Prompting =
                 | ItemContent.Stopped _ -> false
                 | ItemContent.Message _
                 | ItemContent.Act _ -> true)
-            |> List.map (fun item -> sprintf "%s: %s" (label context.People item.Author) (ConversationItem.said item))
+            |> List.map line
             |> String.concat "\n"
         "Conversation so far:\n" + lines
 
