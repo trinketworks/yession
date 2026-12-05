@@ -15,7 +15,10 @@ open Fable.Pyxpecto
 open Fable.NodeExtras
 open Yession.Domain
 open Yession.Domain.Sandboxes
+open Yession.Domain.Agent
+open Yession.Domain.Files
 open Yession.Host
+open Yession.Session
 open Yession.Tests.Support
 
 let private expect = function Ok v -> v | Error e -> failwithf "%A" e
@@ -438,6 +441,84 @@ let private macCases () =
             let! _, out, _ = runInSandbox sandbox Node.Api.``process``.execPath [ "--version" ] Map.empty None
             do! sandbox.Dispose ()
             Expect.isTrue (out.StartsWith "v") "the interpreter this very process runs on answers from inside"
+        })
+
+        // The jobs of the file tools, of `share_artifact` and of the start-up check run on
+        // the interpreter of this session (`SandboxJob.exec`), never on a program of PATH. So
+        // they answer in a sandbox whose PATH holds no program at all: the PATH of a sandbox
+        // that the operator granted nothing.
+        testCaseAsync "the file tools and share_artifact answer in a sandbox with no program on PATH" (async {
+            let workspace = freshDir ()
+            let policy = policyIn workspace
+            let policy =
+                { policy with
+                    Env =
+                        policy.Env
+                        |> Map.add "PATH" "/var/empty"
+                        |> Map.add "HOME" (workspace + "/home")
+                        |> Map.add "TMPDIR" (workspace + "/tmp") }
+            let! host = hostOver (Sandboxes.SeatbeltSandbox.create (tools ()) HostSpec.none (Some (ownRoot ()))) policy "seatbelt-no-path"
+            let sandbox = SandboxRef.defaultRef
+            let files = host.Files
+            match! files.Write ActorRef.Agent sandbox "src/a/One.fs" "let one = 1\nlet two = 2\n" with
+            | Error e -> failwithf "write refused: %s" e
+            | Ok () -> ()
+            Expect.equal (TestFiles.read (workspace + "/src/a/One.fs")) "let one = 1\nlet two = 2\n" "the write landed, with the directories to it"
+            match! files.Read sandbox "src/a/One.fs" with
+            | Error e -> failwithf "read refused: %s" e
+            | Ok text -> Expect.equal text (FileContent.Text "let one = 1\nlet two = 2\n") "what was written is what is read"
+            match!
+                files.Edit
+                    ActorRef.Agent
+                    { FileEditRequest.Sandbox = sandbox
+                      FileEditRequest.Path = "src/a/One.fs"
+                      FileEditRequest.OldText = "two = 2"
+                      FileEditRequest.NewText = "two = 22"
+                      FileEditRequest.ReplaceAll = false }
+                with
+            | Error e -> failwithf "edit refused: %s" e
+            | Ok edited -> Expect.equal edited.Replaced 1 "one place"
+            TestFiles.ensureDir (workspace + "/.git")
+            TestFiles.write (workspace + "/.git/One.fs") "let two = 22\n"
+            match! files.Search sandbox "two = 2+" (Some "src") (Some "*.fs") with
+            | Error e -> failwithf "search refused: %s" e
+            | Ok hits -> Expect.equal hits "./src/a/One.fs:2:let two = 22\n" "grep's line, under the start as grep names it, and nothing from .git"
+            match! files.Search sandbox "\\<two\\>" (Some "src/a/One.fs") None with
+            | Error e -> failwithf "a search of one file refused: %s" e
+            | Ok hits -> Expect.equal hits "2:let two = 22\n" "one file: the line number and the text, as grep prints them"
+            match! files.Search sandbox "nowhere" None None with
+            | Error e -> failwithf "a search with no match is not a fault: %s" e
+            | Ok hits -> Expect.equal hits "" "no match is an empty answer"
+            match! files.Find sandbox "*.fs" None with
+            | Error e -> failwithf "find refused: %s" e
+            | Ok paths -> Expect.equal paths "./src/a/One.fs" "one path, and nothing from .git"
+            match! files.Read sandbox "src/a/Missing.fs" with
+            | Ok _ -> failwith "a missing file read as something"
+            | Error reason -> Expect.stringContains reason "No such file or directory" "the words cat says"
+            match! files.Read sandbox "$HOME/../src/a/One.fs" with
+            | Error e -> failwithf "a path from a variable refused: %s" e
+            | Ok text -> Expect.equal text (FileContent.Text "let one = 1\nlet two = 22\n") "the variable as the sandbox has it"
+            TestFiles.writeBase64 (workspace + "/dot.png") "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+            match! files.Read sandbox "dot.png" with
+            | Ok (FileContent.Image _) -> ()
+            | other -> failwithf "a picture read as %A" other
+            let artifactsDir = workspace + "/artifacts"
+            TestFiles.ensureDir artifactsDir
+            let artifacts =
+                Artifacts.create
+                    host.Log
+                    artifactsDir
+                    (workspace + "/staged")
+                    ignore
+                    (fun _ -> host.Environment)
+                    (fun _ -> artifactsDir)
+                    (fun _ -> Some workspace)
+                    TerminalShell.posix
+            let! shared = artifacts.Share ActorRef.Agent sandbox "src/a/One.fs" (Some "one.fs")
+            do! host.Stop ()
+            match shared with
+            | Error reason -> failwithf "the share was refused: %s" reason
+            | Ok fact -> Expect.equal fact.Bytes 25L "the 25 bytes of the file"
         })
 
         // A Mac has two ways to ask for a home. A program built on CoreFoundation does not

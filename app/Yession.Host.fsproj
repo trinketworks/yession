@@ -34,9 +34,14 @@
          backend speaks its wire, and it takes nothing from the backends, so the bundle of its
          entry stays small. -->
     <Compile Include="Supervisor.fs" />
+    <!-- The job program: yession's own work inside a sandbox on the host, such as a read of
+         a file and the start-up check. Before Sandboxes.fs, and it takes nothing from the
+         backends, so the bundle of its entry stays small. -->
+    <Compile Include="SandboxJobs.fs" />
     <Compile Include="Sandboxes.fs" />
     <Compile Include="SandboxHost.fs" />
     <Compile Include="SandboxSupervisor.fs" />
+    <Compile Include="SandboxJob.fs" />
     <!-- The `yession-enter` bin: the far end of a session's door. It takes the wire from the
          Session project and nothing from the backends, so the bundle of its entry stays small. -->
     <Compile Include="Enter.fs" />

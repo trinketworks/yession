@@ -14,7 +14,7 @@ open Yession.Domain.Tools
 /// Reached INSIDE the sandbox, by asking it, for the reason `setProfile` gives: a host-side
 /// read would be wrong twice over — under docker the path is in a container this process
 /// cannot see, and under srt the sandbox's read scope is not ours. So the bytes go through
-/// one bare spawn each way — `cat` out, `cat >` in — with the path as an argv element,
+/// one bare spawn each way — a read out, a write in (`FileJobs`) — with the path as an argv element,
 /// never interpolated into a command line, which is the one place this could become a
 /// second door around `execute_command`. It is housekeeping (`Direct`), not work: it needs
 /// no toolchain and must not pay for one, and it draws no block — the tool-use record is
@@ -77,11 +77,11 @@ module SessionFiles =
         (shell: TerminalShell)
         : SessionFiles =
 
-        /// One bare spawn of `script` under the shell, `args` as its positional parameters
-        /// and `stdin` typed in whole. Every verb here is this and a reading of the answer —
-        /// so the parts that must be right once (the path never in the script, the output
-        /// cap, `Direct` past the entrypoint) are right once.
-        let run (sandbox: SandboxRef) (reason: string) (script: string) (args: ScriptArg list) (stdin: string option) : Async<Result<Said, string>> =
+        /// One bare spawn of `job` (`SandboxJob.exec`), `stdin` typed in whole. Every verb
+        /// here is this and a reading of the answer — so the parts that must be right once
+        /// (the path never in the job, the output cap, `Direct` past the entrypoint) are
+        /// right once.
+        let run (sandbox: SandboxRef) (reason: string) (job: SandboxJob) (stdin: string option) : Async<Result<Said, string>> =
             async {
                 match! (environmentFor sandbox).Ensure None reason with
                 | EnvironmentUnavailable reason -> return Error reason
@@ -90,16 +90,10 @@ module SessionFiles =
                     let err = Text.StringBuilder ()
                     let mutable overflowed = false
                     let mutable handle : SandboxProcessHandle option = None
+                    let environment = environmentFor sandbox
                     let! spawned =
-                        (environmentFor sandbox).Spawn
-                            { Executable = shell.Executable
-                              Arguments =
-                                shell.Arguments
-                                @ [ script; "sh" ]
-                                @ List.map ScriptArg.render args
-                              Env = Map.empty
-                              WorkingDirectory = workingDirectoryFor sandbox
-                              Via = Direct }
+                        environment.Spawn
+                            (SandboxJob.exec (environment.Jobs ()) shell (workingDirectoryFor sandbox) job)
                             (fun (stream, chunk) ->
                                 match stream with
                                 | Stdout ->
@@ -144,23 +138,21 @@ module SessionFiles =
 
         let read (sandbox: SandboxRef) (path: PathOperand) : Async<Result<string, string>> =
             async {
-                // `$1` so the path is never part of the script. `--` alone is not enough:
-                // `cat -- -` reads stdin, and the operand reads `./-`.
-                match! run sandbox "a file was read" "cat -- \"$1\"" [ ScriptArg.Path path ] None with
+                match! run sandbox "a file was read" (FileJobs.read path) None with
                 | Error reason -> return Error reason
                 | Ok said when said.Code = 0 -> return Ok said.Out
                 | Ok said -> return Error (complaint "cat" sandbox said)
             }
 
         /// A picture's bytes cannot cross as text — this channel carries strings, and a PNG
-        /// is not one — so a file NAMED as a picture comes back as base64, which every
-        /// sandbox's userland has, and is then read for what it IS (`ToolImage.ofBase64`).
+        /// is not one — so a file NAMED as a picture comes back as base64, and is then read
+        /// for what it IS (`ToolImage.ofBase64`).
         /// The name picks the route and the bytes decide the answer: a `.png` that holds
         /// something else is said to, rather than shown as a picture it is not.
         let readContent (sandbox: SandboxRef) (path: PathOperand) : Async<Result<FileContent, string>> =
             async {
                 if FileContent.namedAsPicture (PathOperand.given path) then
-                    match! run sandbox "a file was read" "base64 < \"$1\"" [ ScriptArg.Path path ] None with
+                    match! run sandbox "a file was read" (FileJobs.readBase64 path) None with
                     | Error reason -> return Error reason
                     | Ok said when said.Code = 0 ->
                         match ToolImage.ofBase64 said.Out with
@@ -172,14 +164,12 @@ module SessionFiles =
                     return text |> Result.map FileContent.Text
             }
 
-        /// `content` into `path`, whole. In place (`cat >`), so the file keeps its inode and
+        /// `content` into `path`, whole. In place, so the file keeps its inode and
         /// mode — an executable stays executable — and the directories to it are made, so a
         /// new file in a new directory is one call rather than a refused one and a `mkdir`.
         let put (sandbox: SandboxRef) (path: PathOperand) (content: string) : Async<Result<unit, string>> =
             async {
-                match!
-                    run sandbox "a file was written" "mkdir -p -- \"$(dirname -- \"$1\")\" && cat > \"$1\"" [ ScriptArg.Path path ] (Some content)
-                with
+                match! run sandbox "a file was written" (FileJobs.write path) (Some content) with
                 | Error reason -> return Error reason
                 | Ok said when said.Code = 0 -> return Ok ()
                 | Ok said -> return Error (complaint "cat" sandbox said)
@@ -239,13 +229,8 @@ module SessionFiles =
         /// after `--`.
         let search (sandbox: SandboxRef) (pattern: string) (path: PathOperand option) (glob: string option) : Async<Result<string, string>> =
             async {
-                let args =
-                    [ yield! glob |> Option.map (sprintf "--include=%s" >> ScriptArg.Word) |> Option.toList
-                      yield ScriptArg.Word "-e"
-                      yield ScriptArg.Word pattern
-                      yield ScriptArg.Word "--"
-                      yield ScriptArg.Path (defaultArg path (PathOperand.ofPath ".")) ]
-                match! run sandbox "files were searched" "grep -r -n -I -E --exclude-dir=.git \"$@\"" args None with
+                let start = defaultArg path (PathOperand.ofPath ".")
+                match! run sandbox "files were searched" (FileJobs.search pattern start glob) None with
                 | Error reason -> return Error reason
                 | Ok said when said.Code = 0 || said.Code = 1 -> return Ok said.Out
                 | Ok said -> return Error (complaint "grep" sandbox said)
@@ -267,14 +252,7 @@ module SessionFiles =
                 let start = defaultArg path (PathOperand.ofPath ".")
                 let added = PathOperand.value start <> PathOperand.given start
                 let asGiven (line: string) = if added && line.StartsWith "./" then line.Substring 2 else line
-                match!
-                    run
-                        sandbox
-                        "files were looked for"
-                        "find \"$1\" -name .git -prune -o -type f \"$2\" \"$3\" -print"
-                        [ ScriptArg.Path start; ScriptArg.Word test; ScriptArg.Word wanted ]
-                        None
-                with
+                match! run sandbox "files were looked for" (FileJobs.find start test wanted) None with
                 | Error reason -> return Error reason
                 | Ok said when said.Code = 0 ->
                     return
@@ -298,7 +276,7 @@ module SessionFiles =
                 match SandboxPath.leadingVariable path with
                 | None -> return Ok (PathOperand.ofPath path)
                 | Some (name, rest) ->
-                    match! run sandbox "a path was resolved" "printenv -- \"$1\"" [ ScriptArg.Word name ] None with
+                    match! run sandbox "a path was resolved" (FileJobs.variable name) None with
                     | Error reason -> return Error reason
                     | Ok said when said.Code = 0 && said.Out.Trim () <> "" ->
                         return Ok (PathOperand.ofPath (said.Out.TrimEnd ('\n', '\r') + rest))

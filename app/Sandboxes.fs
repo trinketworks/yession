@@ -1534,6 +1534,28 @@ let entered (host: HostSpec) (exec: SandboxExec) : string * string list =
     | Entrypoint, None
     | Direct, _ -> exec.Executable, exec.Arguments
 
+// --- The job program: yession's own work in a sandbox on the host -----------------------
+
+/// yession's job program (`SandboxJobs`), as a sandbox on the host runs it (`Sandbox.Jobs`):
+/// the interpreter that runs this session, and the entry `SandboxJob.js`.
+[<RequireQualifiedAccess>]
+module JobProgram =
+
+    /// Where the entry of the job program is: beside this module, which a bundle flattens
+    /// into the bin's own file, so the packaged entry sits beside the packaged session.
+    let entry () : string = FileUrls.toPath (Interop.urlBesideModule "./SandboxJob.js")
+
+    /// How a sandbox on the host runs the job program.
+    let runner () : JobRunner = { Interpreter = Node.Api.``process``.execPath; Entry = entry () }
+
+    /// The `package.json` that Node reads before it runs the entry: the nearest one in the
+    /// directories above it. Without it, Node does not start the entry. `exists` says
+    /// whether a file is there.
+    let manifest (exists: string -> bool) : string option =
+        SeatbeltAbove.directories (entry ())
+        |> List.map (fun directory -> directory + "/package.json")
+        |> List.tryFind exists
+
 // --- Host: explicitly unsandboxed --------------------------------------------------------
 
 /// Plain child processes of the Session. No confinement — chosen deliberately
@@ -1578,6 +1600,8 @@ module HostSandbox =
                                         return Pty.spawn executable arguments cwd env cols rows onOutput
                                     })
                           Shell = None
+                          // The job program of this session. Nothing confines it.
+                          Jobs = Some (JobProgram.runner ())
                           Dispose = fun () -> async { children.KillAll () } }
             }
 
@@ -2608,6 +2632,7 @@ module DockerSandbox =
                                   SpawnBytes = spawnBytes
                                   SpawnPty = Some spawnPty
                                   Shell = Some shell
+                                  Jobs = None
                                   Dispose = dispose }
                 with ex -> return Error (sprintf "docker sandbox failed: %s" ex.Message)
             }
@@ -2987,14 +3012,16 @@ module SrtSandbox =
                         | _ -> Some (named "YESSION_BIN_SETSID" |> Option.defaultValue "setsid")
                       Nesting = nesting
                       // The binaries a confined spawn execs but the platform list cannot
-                      // know the location of: the claude CLI the AgentSandbox starts, and
-                      // the git the repo verbs run.
+                      // know the location of: the claude CLI the AgentSandbox starts, the
+                      // git the repo verbs run, and the job program of this session with
+                      // the manifest that Node reads for it.
                       Runtime =
                         runtimeReadPaths
                             (platform ())
-                            ([ execPath (); srtPackage ]
+                            ([ execPath (); srtPackage; JobProgram.entry () ]
                              @ ([ "YESSION_BIN_CLAUDE"; "YESSION_BIN_GIT"; "YESSION_BIN_SETSID" ] |> List.choose named))
-                            ambient })
+                            ambient
+                        @ Option.toList (JobProgram.manifest Fs.exists) })
 
     /// The config object srt itself reads.
     ///
@@ -3562,6 +3589,9 @@ module SrtSandbox =
                                                 with ex -> return Error ex.Message
                                             })
                                   Shell = None
+                                  // The job program of this session, which srt lets each
+                                  // sandbox read (`SrtTools.Runtime`).
+                                  Jobs = Some (JobProgram.runner ())
                                   // The host goes with the sandbox: its manager — the proxies
                                   // and bridges every command here reached the network through
                                   // — confined this sandbox and nothing else.
@@ -4067,7 +4097,12 @@ module SeatbeltSandbox =
                     | Ok egress ->
                         let entry = supervisorEntry ()
                         let onThisHost =
-                            { RuntimePaths = tools.Runtime @ supervisorReads (ambientEnv ()) Fs.exists entry |> List.map real
+                            { RuntimePaths =
+                                tools.Runtime
+                                @ supervisorReads (ambientEnv ()) Fs.exists entry
+                                @ supervisorReads (ambientEnv ()) Fs.exists (JobProgram.entry ())
+                                |> List.distinct
+                                |> List.map real
                               Tmp = real (SessionLayout.tmpDir ())
                               ProxyPort = Some egress.Proxy.Port
                               Above = above }
@@ -4115,6 +4150,10 @@ module SeatbeltSandbox =
                                           SpawnBytes = spawnBytes
                                           SpawnPty = None
                                           Shell = None
+                                          // The job program of this session, which the
+                                          // profile lets each sandbox read and run
+                                          // (`SeatbeltHost.RuntimePaths`).
+                                          Jobs = Some (JobProgram.runner ())
                                           // The stop is the end of the supervisor's input: the
                                           // supervisor ends each process of the sandbox, and
                                           // leaves. The registry then holds a supervisor only if

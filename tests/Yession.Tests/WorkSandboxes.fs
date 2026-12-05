@@ -100,6 +100,7 @@ let private fakeEnvironmentHolding (realisation: string list) =
        Stop = fun () -> async { running <- false }
        CurrentRef = fun () -> if running then Some "fake" else None
        Shell = fun () -> None
+       Jobs = fun () -> None
        // Gated on `running` like `CurrentRef` beside it, because the real one is: what a
        // sandbox holds is a fact about a sandbox that exists. A fake that answered either way
        // would let the listing test pass while the panel spoke for a sandbox that had gone.
@@ -117,6 +118,7 @@ let private fakeEnvironmentFailing (reason: string) : SessionEnvironment.Session
       Stop = fun () -> async { return () }
       CurrentRef = fun () -> None
       Shell = fun () -> None
+      Jobs = fun () -> None
       Realisation = fun () -> [] }
 
 /// A registry whose one environment stays coming up until the case releases it, so that a

@@ -33,6 +33,7 @@ let private sandboxAnswering (answer: (OutputStream * string -> unit) -> Async<R
       SpawnBytes = fun _ _ -> async { return Error "no byte spawn in this fixture" }
       SpawnPty = None
       Shell = None
+      Jobs = None
       Dispose = fun () -> async { return () } }
 
 /// A sandbox whose verification program reports the check at `index` as the first failure —
@@ -863,11 +864,15 @@ let private sandboxPolicyTests =
                     ReadPaths = [ "/opt/three" ]
                     Env = Map.ofList [ "HOME", "/data/home"; "TMPDIR", "/data/tmp" ] }
             let checks = SandboxVerification.plan policy
-            let lines = (SandboxVerification.program checks).Split '\n'
+            let lines = (SandboxVerification.job checks).Script.Split '\n'
             Expect.equal (Array.length lines) (List.length checks) "one line per check"
             checks
             |> List.iter (fun check ->
-                let line = lines |> Array.find (fun l -> l.Contains check.Probe)
+                let path =
+                    match check.Asks with
+                    | SandboxAsk.Writable path
+                    | SandboxAsk.Readable path -> path
+                let line = lines |> Array.find (fun l -> l.Contains (sprintf "'%s'" path))
                 let echoed = line.Substring(line.IndexOf "echo " + 5).Split ';' |> Array.head
                 let said = SandboxVerification.explain checks echoed
                 Expect.isTrue (said.Contains check.What)

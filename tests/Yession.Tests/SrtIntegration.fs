@@ -602,13 +602,24 @@ let siblings =
 
 // --- [Sandbox]: what the agent's strings are to the programs the file tools run -------------
 
+/// A policy for `workspace` whose home and temporary directory are in it. The start-up
+/// check refuses a home that the sandbox cannot write, and srt on a Mac does not let a
+/// sandbox write the home of the account.
+let private ownedPolicyIn (workspace: string) : SandboxPolicy =
+    let policy = policyIn workspace []
+    { policy with
+        Env =
+            policy.Env
+            |> Map.add "HOME" (workspace + "/home")
+            |> Map.add "TMPDIR" (workspace + "/tmp") }
+
 /// A confined workspace that `arrange` filled, and the file verbs over it: the sandbox that
 /// ships, because the question is what ITS `find`, `grep` and `cat` make of an argument.
 let private withFiles (name: string) (arrange: string -> unit) (act: SessionFiles.SessionFiles -> string -> Async<unit>) : Async<unit> =
     async {
         let workspace = TestFiles.canonical (TestFiles.tempDir "yession-operands-")
         arrange workspace
-        let! host = hostOver (Sandboxes.SrtSandbox.create (srtTools ()) HostSpec.none) (policyIn workspace []) name
+        let! host = hostOver (Sandboxes.SrtSandbox.create (srtTools ()) HostSpec.none) (ownedPolicyIn workspace) name
         do! act host.Files workspace
         do! host.Stop ()
     }
@@ -705,7 +716,7 @@ let fileOperands =
         // would land there, and set a profile or fail on what `cd -` prints.
         testCaseAsync "set_shell_profile to - is refused as a missing directory" (async {
             let workspace = TestFiles.canonical (TestFiles.tempDir "yession-operands-")
-            let policy = policyIn workspace []
+            let policy = ownedPolicyIn workspace
             let policy = { policy with Env = policy.Env |> Map.add "OLDPWD" workspace }
             let! host = hostOver (Sandboxes.SrtSandbox.create (srtTools ()) HostSpec.none) policy "operands-cd-dash"
             let agent = Authority.agentFor (Principal.Peer (PeerId.create "ada" |> expect))
@@ -723,7 +734,7 @@ let fileOperands =
             TestFiles.write (workspace + "/-") "dash\n"
             let artifactsDir = workspace + "/artifacts"
             TestFiles.ensureDir artifactsDir
-            let! host = hostOver (Sandboxes.SrtSandbox.create (srtTools ()) HostSpec.none) (policyIn workspace []) "operands-share-dash"
+            let! host = hostOver (Sandboxes.SrtSandbox.create (srtTools ()) HostSpec.none) (ownedPolicyIn workspace) "operands-share-dash"
             let artifacts =
                 Artifacts.create
                     host.Log

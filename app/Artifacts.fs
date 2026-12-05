@@ -670,18 +670,11 @@ type SessionArtifacts =
       /// Every name, with its latest version.
       Names : unit -> (string * ArtifactRef) list }
 
-/// What `weigh` asks the sandbox. Every answer it can give is one this side named: left to
-/// report for itself the shell says `sh: 1: cannot open /x: No such file`, which is true, and
-/// written for whoever wrote the shell rather than for the agent that must now decide what to
-/// do instead. These exit codes are that decision, taken here where it can be tested.
-let weighScript =
-    "if [ ! -e \"$1\" ]; then exit 3
-     elif [ -d \"$1\" ]; then exit 4
-     elif [ ! -r \"$1\" ]; then exit 5
-     else wc -c < \"$1\"
-     fi"
-
-/// How big the file is, or why the agent cannot have it — every refusal names the path, the
+/// How big the file is, or why the agent cannot have it (`FileJobs.weigh`). Every answer it
+/// can give is one this side named: left to report for itself the shell says `sh: 1: cannot
+/// open /x: No such file`, which is true, and written for whoever wrote the shell rather than
+/// for the agent that must now decide what to do instead. The exit codes are that decision.
+/// Every refusal names the path, the
 /// sandbox it was looked for in, and what to do instead, because the agent reads this and acts.
 let weighed (sandbox: SandboxRef) (path: string) (code: int, out: string, err: string) : Result<int64, string> =
     match code with
@@ -740,23 +733,19 @@ let create
     (shell: TerminalShell)
     : SessionArtifacts =
 
-    /// One bare spawn inside the sandbox: `script` under the shell with `args` as its positional
-    /// parameters, and both streams back whole. Nothing here reads a file's CONTENT, so there is
-    /// no output cap to get right — the outputs are a byte count and a complaint.
-    let run (sandbox: SandboxRef) (reason: string) (script: string) (args: ScriptArg list) : Async<Result<int * string * string, string>> =
+    /// One bare spawn of `job` inside the sandbox (`SandboxJob.exec`), and both streams back
+    /// whole. Nothing here reads a file's CONTENT, so there is no output cap to get right —
+    /// the outputs are a byte count and a complaint.
+    let run (sandbox: SandboxRef) (reason: string) (job: SandboxJob) : Async<Result<int * string * string, string>> =
         async {
             match! (environmentFor sandbox).Ensure None reason with
             | EnvironmentUnavailable reason -> return Error reason
             | EnvironmentAvailable ->
                 let out = System.Text.StringBuilder ()
                 let err = System.Text.StringBuilder ()
+                let environment = environmentFor sandbox
                 let! spawned =
-                    (environmentFor sandbox).Spawn
-                        { Executable = shell.Executable
-                          Arguments = shell.Arguments @ [ script; "sh" ] @ List.map ScriptArg.render args
-                          Env = Map.empty
-                          WorkingDirectory = workingDirectoryFor sandbox
-                          Via = Direct }
+                    environment.Spawn (SandboxJob.exec (environment.Jobs ()) shell (workingDirectoryFor sandbox) job)
                         (fun (stream, chunk) ->
                             match stream with
                             | Stdout -> out.Append chunk |> ignore
@@ -775,7 +764,7 @@ let create
     /// arrives after 100 MB has been written is a refusal that already cost what it was for.
     let weigh (sandbox: SandboxRef) (path: PathOperand) : Async<Result<int64, string>> =
         async {
-            match! run sandbox "an artifact was shared" weighScript [ ScriptArg.Path path ] with
+            match! run sandbox "an artifact was shared" (FileJobs.weigh path) with
             | Error reason -> return Error reason
             | Ok answer -> return weighed sandbox (PathOperand.given path) answer
         }
@@ -792,13 +781,7 @@ let create
     let copyIn (sandbox: SandboxRef) (source: PathOperand) (ref: ArtifactRef) : Async<Result<string, string>> =
         async {
             let target = sprintf "%s/%s/%s.part" (artifactsPathIn sandbox) (ArtifactRef.name ref) (ArtifactRef.leaf ref)
-            match!
-                run
-                    sandbox
-                    "an artifact was shared"
-                    "mkdir -p -- \"$(dirname -- \"$2\")\" && cp -- \"$1\" \"$2\""
-                    [ ScriptArg.Path source; ScriptArg.Path (PathOperand.ofPath target) ]
-            with
+            match! run sandbox "an artifact was shared" (FileJobs.copy source (PathOperand.ofPath target)) with
             | Error reason -> return Error reason
             | Ok (0, _, _) -> return Ok target
             | Ok (_, _, err) ->

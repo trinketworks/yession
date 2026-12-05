@@ -44,6 +44,9 @@ module SessionEnvironment =
           /// (`Sandbox.Shell`); `None` while nothing runs, or for a backend that leaves the
           /// choice to the session.
           Shell : unit -> TerminalShell option
+          /// How yession runs its own work in the RUNNING sandbox
+          /// (`Sandbox.Jobs`); `None` while nothing runs, or for a container.
+          Jobs : unit -> JobRunner option
           /// Where the RUNNING sandbox holds something other than what its resources named,
           /// one line each, empty when this host gave the whole of it.
           ///
@@ -64,6 +67,7 @@ module SessionEnvironment =
           Stop = fun () -> async { return () }
           CurrentRef = fun () -> None
           Shell = fun () -> None
+          Jobs = fun () -> None
           Realisation = fun () -> [] }
 
     /// Run this sandbox's own checks in it, once, before anybody else can reach it.
@@ -134,15 +138,11 @@ module SessionEnvironment =
                 let attempt (_: unit) =
                     async {
                         let said = System.Text.StringBuilder ()
+                        // The checks ask whether the sandbox holds what it was granted;
+                        // the entrypoint is what work runs behind, and its own start is
+                        // checked separately (`Sandbox.Shell`). So the job runs bare.
                         let exec =
-                            { Executable = "/bin/sh"
-                              Arguments = [ "-c"; SandboxVerification.program checks ]
-                              Env = Map.empty
-                              WorkingDirectory = None
-                              // The checks ask whether the sandbox holds what it was
-                              // granted; the entrypoint is what work runs behind, and
-                              // its own start is checked separately (`Sandbox.Shell`).
-                              Via = Direct }
+                            SandboxJob.exec sandbox.Jobs TerminalShell.posix None (SandboxVerification.job checks)
                         match! sandbox.Spawn exec (fun (_, chunk) -> said.Append chunk |> ignore) with
                         | Error reason ->
                             return Error (Named (sprintf "this sandbox cannot run a command at all: %s" reason))
@@ -415,4 +415,5 @@ module SessionEnvironment =
           Stop = stop
           CurrentRef = fun () -> running |> Option.map (fun (sandbox, _) -> sandbox.Ref)
           Shell = fun () -> running |> Option.bind (fun (sandbox, _) -> sandbox.Shell)
+          Jobs = fun () -> running |> Option.bind (fun (sandbox, _) -> sandbox.Jobs)
           Realisation = fun () -> running |> Option.map snd |> Option.defaultValue [] }
