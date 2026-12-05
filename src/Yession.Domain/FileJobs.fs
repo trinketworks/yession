@@ -1,9 +1,8 @@
 namespace Yession.Domain.Sandboxes
 
-/// The jobs that the file tools and `share_artifact` run in a sandbox (`SandboxJob`): each as
-/// a script for a container and as a verb of the job program for a sandbox on the host
-/// (`SandboxJobs` in the host does each verb). The two forms give the same answer, so a
-/// caller reads one answer (`SessionFiles`, `Artifacts`).
+/// The jobs that the file tools and `share_artifact` run in a sandbox (`SandboxJob`), each a
+/// script, and the programs that each script runs (`programs`). The callers are
+/// `SessionFiles` and `Artifacts`.
 ///
 /// Each path reaches a job as an argument, never inside the script, so a path cannot become
 /// code. A path is a `PathOperand` (`ScriptArg`), so no tool reads it as
@@ -11,9 +10,9 @@ namespace Yession.Domain.Sandboxes
 [<RequireQualifiedAccess>]
 module FileJobs =
 
-    let private job (script: string) (verb: JobVerb) (args: ScriptArg list) : SandboxJob =
+    let private job (script: string) (programs: string list) (args: ScriptArg list) : SandboxJob =
         { Script = script
-          Verb = verb
+          Programs = programs
           Arguments = List.map ScriptArg.render args }
 
     /// The file at the path, byte for byte, on stdout.
@@ -21,14 +20,14 @@ module FileJobs =
         job
             // `--` alone is not enough: `cat -- -` reads stdin, and the operand reads `./-`.
             "cat -- \"$1\""
-            JobVerb.Read
+            [ "cat" ]
             [ ScriptArg.Path path ]
 
     /// The file at the path as base64, on stdout.
     let readBase64 (path: PathOperand) : SandboxJob =
         job
             "base64 < \"$1\""
-            JobVerb.ReadBase64
+            [ "base64" ]
             [ ScriptArg.Path path ]
 
     /// stdin, whole, into the file at the path, with the directories to it made. In place:
@@ -36,14 +35,14 @@ module FileJobs =
     let write (path: PathOperand) : SandboxJob =
         job
             "mkdir -p -- \"$(dirname -- \"$1\")\" && cat > \"$1\""
-            JobVerb.Write
+            [ "mkdir"; "dirname"; "cat" ]
             [ ScriptArg.Path path ]
 
     /// The value of a variable of the sandbox, and a newline. Exit 1 when it is not set.
     let variable (name: string) : SandboxJob =
         job
             "printenv -- \"$1\""
-            JobVerb.Variable
+            [ "printenv" ]
             [ ScriptArg.Word name ]
 
     /// The lines that match `pattern` under the start, as `grep -r -n -I -E` prints them:
@@ -60,8 +59,10 @@ module FileJobs =
               yield ScriptArg.Word "--"
               yield ScriptArg.Path start ]
         job
-            "grep -r -n -I -E --exclude-dir=.git \"$@\""
-            JobVerb.Search
+            // The start is the last argument. For one file, `-h`: BSD grep names the file
+            // under `-r` even then, and GNU grep does not.
+            "for start; do :; done\nif [ -d \"$start\" ]; then exec grep -r -n -I -E --exclude-dir=.git \"$@\"; else exec grep -h -n -I -E \"$@\"; fi"
+            [ "grep" ]
             args
 
     /// The files under the start whose name (`-name`) or whose path (`-path`) matches the
@@ -76,7 +77,7 @@ module FileJobs =
     let find (start: PathOperand) (test: string) (wanted: string) : SandboxJob =
         job
             "find \"$1\" -name .git -prune -o -type f \"$2\" \"$3\" -print"
-            JobVerb.Find
+            [ "find" ]
             [ ScriptArg.Path start; ScriptArg.Word test; ScriptArg.Word wanted ]
 
     /// The size of the file at the path in bytes, on stdout. Each refusal is an exit code:
@@ -88,12 +89,24 @@ module FileJobs =
      elif [ ! -r \"$1\" ]; then exit 5
      else wc -c < \"$1\"
      fi"
-            JobVerb.Weigh
+            [ "wc" ]
             [ ScriptArg.Path path ]
 
     /// A copy of the file at `source` at `target`, with the directories to `target` made.
     let copy (source: PathOperand) (target: PathOperand) : SandboxJob =
         job
             "mkdir -p -- \"$(dirname -- \"$2\")\" && cp -- \"$1\" \"$2\""
-            JobVerb.Copy
+            [ "mkdir"; "dirname"; "cp" ]
             [ ScriptArg.Path source; ScriptArg.Path target ]
+
+    /// Every program that a job here runs, once each. The start-up check asks for each one
+    /// (`SandboxVerification.plan`), so a sandbox without one fails to start with a sentence
+    /// that names it, and not at the first file tool that runs it.
+    ///
+    /// Read off the jobs themselves, so a job that runs a new program adds it here.
+    let programs : string list =
+        let any = PathOperand.ofPath "/"
+        [ read any; readBase64 any; write any; variable "HOME"; search "" any None
+          find any "-name" "*"; weigh any; copy any any ]
+        |> List.collect (fun job -> job.Programs)
+        |> List.distinct

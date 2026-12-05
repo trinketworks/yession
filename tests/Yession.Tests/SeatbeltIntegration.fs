@@ -443,21 +443,20 @@ let private macCases () =
             Expect.isTrue (out.StartsWith "v") "the interpreter this very process runs on answers from inside"
         })
 
-        // The jobs of the file tools, of `share_artifact` and of the start-up check run on
-        // the interpreter of this session (`SandboxJob.exec`), never on a program of PATH. So
-        // they answer in a sandbox whose PATH holds no program at all: the PATH of a sandbox
-        // that the operator granted nothing.
-        testCaseAsync "the file tools and share_artifact answer in a sandbox with no program on PATH" (async {
+        // The jobs of the file tools, of `share_artifact` and of the start-up check run the
+        // programs of the sandbox's PATH (`FileJobs.programs`). Here that PATH is the one of
+        // the Mac (/usr/bin:/bin), which a seatbelt sandbox reads.
+        testCaseAsync "the file tools and share_artifact answer on the programs of the sandbox's PATH" (async {
             let workspace = freshDir ()
             let policy = policyIn workspace
             let policy =
                 { policy with
                     Env =
                         policy.Env
-                        |> Map.add "PATH" "/var/empty"
+                        |> Map.add "PATH" "/usr/bin:/bin"
                         |> Map.add "HOME" (workspace + "/home")
                         |> Map.add "TMPDIR" (workspace + "/tmp") }
-            let! host = hostOver (Sandboxes.SeatbeltSandbox.create (tools ()) HostSpec.none (Some (ownRoot ()))) policy "seatbelt-no-path"
+            let! host = hostOver (Sandboxes.SeatbeltSandbox.create (tools ()) HostSpec.none (Some (ownRoot ()))) policy "seatbelt-system-path"
             let sandbox = SandboxRef.defaultRef
             let files = host.Files
             match! files.Write ActorRef.Agent sandbox "src/a/One.fs" "let one = 1\nlet two = 2\n" with
@@ -519,6 +518,27 @@ let private macCases () =
             match shared with
             | Error reason -> failwithf "the share was refused: %s" reason
             | Ok fact -> Expect.equal fact.Bytes 25L "the 25 bytes of the file"
+        })
+
+        // A sandbox that the operator granted no program has a PATH that holds none
+        // (`/var/empty`). It does not start, and the reason names the first program that
+        // yession's jobs run, so the agent can tell a person what to grant.
+        testCaseAsync "a sandbox with no program on PATH does not start, and names the program it needs" (async {
+            let workspace = freshDir ()
+            let policy = policyIn workspace
+            let policy =
+                { policy with
+                    Env =
+                        policy.Env
+                        |> Map.add "PATH" "/var/empty"
+                        |> Map.add "HOME" (workspace + "/home")
+                        |> Map.add "TMPDIR" (workspace + "/tmp") }
+            let! host = hostOver (Sandboxes.SeatbeltSandbox.create (tools ()) HostSpec.none (Some (ownRoot ()))) policy "seatbelt-no-path"
+            let! wrote = host.Files.Write ActorRef.Agent SandboxRef.defaultRef "a.txt" "a\n"
+            do! host.Stop ()
+            match wrote with
+            | Ok () -> failwith "a sandbox with no program on PATH wrote a file"
+            | Error reason -> Expect.stringContains reason "the sandbox has no mkdir on its PATH" "the first program, by name"
         })
 
         // A Mac has two ways to ask for a home. A program built on CoreFoundation does not

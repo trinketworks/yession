@@ -77,7 +77,7 @@ let private policyIn (workspace: string) (domains: string list) : SandboxPolicy 
 /// (`StandIn`) can run inside it. Only for a case whose question is not what may be read:
 /// the read is the one this widens.
 let private withStandIns (policy: SandboxPolicy) : SandboxPolicy =
-    { policy with ReadPaths = policy.ReadPaths @ [ StandIn.directory () ] }
+    { policy with ReadPaths = policy.ReadPaths @ [ StandIn.directory () ] @ Option.toList (StandIn.manifest ()) }
 
 /// How this box confines, as the run's environment configures it — the same parse the
 /// Session does at boot, so the suite exercises the deployed shape.

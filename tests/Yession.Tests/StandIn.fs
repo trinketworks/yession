@@ -9,6 +9,7 @@ module Yession.Tests.StandIn
 // the child's arguments, and `StandInMain.fs`, the program the child runs, reads them back
 // with `parse`. Both directions are here, beside the type, so they cannot drift apart.
 
+open Fable.Core
 open Node.Api
 
 /// Something about the child's environment that an `ExitIf` asks of it.
@@ -149,6 +150,16 @@ module Act =
 /// The directory the suite was compiled to, which is this process's script's. A sandbox that
 /// runs a stand-in has to be able to read it: the program and everything it imports are here.
 let directory () : string = path.dirname ``process``.argv.[1]
+
+/// The `package.json` that Node reads before it runs a stand-in: the nearest one above
+/// `directory`. A sandbox that runs a stand-in reads it too, or Node does not start.
+let manifest () : string option =
+    let rec above (dir: string) =
+        let candidate = path.join (dir, "package.json")
+        if fs.existsSync (U2.Case1 candidate) then Some candidate
+        elif path.dirname dir = dir then None
+        else above (path.dirname dir)
+    above (directory ())
 
 /// The compiled `StandInMain.fs`, beside the suite's own entry. Absolute, so a child started
 /// in another directory still finds it.

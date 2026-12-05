@@ -992,10 +992,10 @@ let policyFor
     // of its `exec` grants and of the session's git, and what its spec says. It does not
     // get the PATH of the Manager. On a Mac that PATH is the one of launchd
     // (`/usr/bin:/bin:/usr/sbin:/sbin`), so `python3`, `git` and `make` were the shims of
-    // the developer tools of Apple, which an operator did not grant. The jobs of yession
-    // itself (the file tools, the start-up check) need nothing on PATH: they run as its own
-    // program (`SandboxJob.exec`). The `host` backend confines nothing, so it keeps the
-    // PATH of the Manager. A container has the PATH of its image.
+    // the developer tools of Apple, which an operator did not grant. So the programs that
+    // yession's own jobs run (`FileJobs.programs`) are grants too, and the start-up check
+    // asks for each one. The `host` backend confines nothing, so it keeps the PATH of the
+    // Manager. A container has the PATH of its image.
     let pathIsGrantsOnly =
         match backend with
         | SrtBackend
@@ -1555,71 +1555,6 @@ let entered (host: HostSpec) (exec: SandboxExec) : string * string list =
     | Entrypoint, None
     | Direct, _ -> exec.Executable, exec.Arguments
 
-// --- The job program: yession's own work in a sandbox on the host -----------------------
-
-/// yession's job program (`SandboxJobs`), as a sandbox on the host runs it (`Sandbox.Jobs`):
-/// the interpreter that runs this session, and the entry `SandboxJob.js`.
-[<RequireQualifiedAccess>]
-module JobProgram =
-
-    /// Where the entry of the job program is: beside this module, which a bundle flattens
-    /// into the bin's own file, so the packaged entry sits beside the packaged session.
-    let entry () : string = FileUrls.toPath (Interop.urlBesideModule "./SandboxJob.js")
-
-    /// How a sandbox on the host runs the job program.
-    let runner () : JobRunner = { Interpreter = Node.Api.``process``.execPath; Entry = entry () }
-
-    /// The relative imports of a module, as Fable writes them: `from "./x.js"` and
-    /// `import "./x.js"`.
-    let private importsOf (text: string) : string list =
-        System.Text.RegularExpressions.Regex.Matches (text, """(?:\bfrom|\bimport)\s*["'](\.{1,2}/[^"']+)["']""")
-        |> Seq.map (fun found -> found.Groups.[1].Value)
-        |> List.ofSeq
-
-    /// The directories of the modules of the job program: the entry, each module that it
-    /// imports, and their imports in turn. `read` gives the text of a module, and `None`
-    /// for a file that is not there. A package bundles the program into one file, so there
-    /// it is the bin's own directory.
-    ///
-    /// Not the install prefix of the entry (`SrtSandbox.installPrefix`), and not a directory
-    /// above the modules. In a checkout, both hold the data of a session that runs in the
-    /// checkout. On Linux, bubblewrap mounts a read path over the write paths below it, so
-    /// the home of that session became read-only (measured in CI, on the Phase4 child
-    /// Session).
-    let directoriesOf (read: string -> string option) (entry: string) : string list =
-        let rec walk (seen: Set<string>) (pending: string list) =
-            match pending with
-            | [] -> seen
-            | file :: rest when seen.Contains file -> walk seen rest
-            | file :: rest ->
-                match read file with
-                | None -> walk seen rest
-                | Some text ->
-                    let imported =
-                        importsOf text
-                        |> List.map (fun relative -> Node.Api.path.resolve (Node.Api.path.dirname file, relative))
-                    walk (seen.Add file) (imported @ rest)
-        walk Set.empty [ entry ]
-        |> Seq.map Node.Api.path.dirname
-        |> Seq.distinct
-        |> Seq.sort
-        |> List.ofSeq
-
-    /// `directoriesOf` for this session's entry, read once.
-    let private walked : Lazy<string list> =
-        lazy (directoriesOf (fun file -> if Fs.exists file then Some (Fs.readText file) else None) (entry ()))
-
-    /// The directories that a sandbox reads the job program from (`directoriesOf`).
-    let directories () : string list = walked.Force ()
-
-    /// The `package.json` that Node reads before it runs the entry: the nearest one in the
-    /// directories above it. Without it, Node does not start the entry. `exists` says
-    /// whether a file is there.
-    let manifest (exists: string -> bool) : string option =
-        SeatbeltAbove.directories (entry ())
-        |> List.map (fun directory -> directory + "/package.json")
-        |> List.tryFind exists
-
 // --- Host: explicitly unsandboxed --------------------------------------------------------
 
 /// Plain child processes of the Session. No confinement — chosen deliberately
@@ -1664,8 +1599,6 @@ module HostSandbox =
                                         return Pty.spawn executable arguments cwd env cols rows onOutput
                                     })
                           Shell = None
-                          // The job program of this session. Nothing confines it.
-                          Jobs = Some (JobProgram.runner ())
                           Dispose = fun () -> async { children.KillAll () } }
             }
 
@@ -2696,7 +2629,6 @@ module DockerSandbox =
                                   SpawnBytes = spawnBytes
                                   SpawnPty = Some spawnPty
                                   Shell = Some shell
-                                  Jobs = None
                                   Dispose = dispose }
                 with ex -> return Error (sprintf "docker sandbox failed: %s" ex.Message)
             }
@@ -3089,18 +3021,14 @@ module SrtSandbox =
                             |> Some
                       Nesting = nesting
                       // The binaries a confined spawn execs but the platform list cannot
-                      // know the location of: the claude CLI the AgentSandbox starts, the
-                      // git the repo verbs run, and the job program of this session with
-                      // the manifest that Node reads for it.
+                      // know the location of: the claude CLI the AgentSandbox starts, and
+                      // the git the repo verbs run.
                       Runtime =
                         runtimeReadPaths
                             (platform ())
                             ([ execPath (); srtPackage ]
                              @ ([ "YESSION_BIN_CLAUDE"; "YESSION_BIN_GIT"; "YESSION_BIN_SETSID" ] |> List.choose named))
-                            ambient
-                        @ JobProgram.directories ()
-                        @ Option.toList (JobProgram.manifest Fs.exists)
-                        |> List.distinct })
+                            ambient })
 
     /// The config object srt itself reads.
     ///
@@ -3668,9 +3596,6 @@ module SrtSandbox =
                                                 with ex -> return Error ex.Message
                                             })
                                   Shell = None
-                                  // The job program of this session, which srt lets each
-                                  // sandbox read (`SrtTools.Runtime`).
-                                  Jobs = Some (JobProgram.runner ())
                                   // The host goes with the sandbox: its manager — the proxies
                                   // and bridges every command here reached the network through
                                   // — confined this sandbox and nothing else.
@@ -4176,12 +4101,7 @@ module SeatbeltSandbox =
                     | Ok egress ->
                         let entry = supervisorEntry ()
                         let onThisHost =
-                            { RuntimePaths =
-                                tools.Runtime
-                                @ supervisorReads (ambientEnv ()) Fs.exists entry
-                                @ supervisorReads (ambientEnv ()) Fs.exists (JobProgram.entry ())
-                                |> List.distinct
-                                |> List.map real
+                            { RuntimePaths = tools.Runtime @ supervisorReads (ambientEnv ()) Fs.exists entry |> List.map real
                               Tmp = real (SessionLayout.tmpDir ())
                               ProxyPort = Some egress.Proxy.Port
                               Above = above }
@@ -4229,10 +4149,6 @@ module SeatbeltSandbox =
                                           SpawnBytes = spawnBytes
                                           SpawnPty = None
                                           Shell = None
-                                          // The job program of this session, which the
-                                          // profile lets each sandbox read and run
-                                          // (`SeatbeltHost.RuntimePaths`).
-                                          Jobs = Some (JobProgram.runner ())
                                           // The stop is the end of the supervisor's input: the
                                           // supervisor ends each process of the sandbox, and
                                           // leaves. The registry then holds a supervisor only if

@@ -173,7 +173,6 @@ let scriptedSandbox
                       SpawnBytes = fun _ _ -> async { return Error "no byte spawn in this fixture" }
                       SpawnPty = None
                       Shell = None
-                      Jobs = None
                       Dispose = fun () -> async { recorder.Disposed <- recorder.Disposed + 1 } }
         }
 

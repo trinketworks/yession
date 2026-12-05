@@ -93,7 +93,7 @@ module SessionFiles =
                     let environment = environmentFor sandbox
                     let! spawned =
                         environment.Spawn
-                            (SandboxJob.exec (environment.Jobs ()) shell (workingDirectoryFor sandbox) job)
+                            (SandboxJob.exec shell (workingDirectoryFor sandbox) job)
                             (fun (stream, chunk) ->
                                 match stream with
                                 | Stdout ->
