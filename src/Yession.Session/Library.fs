@@ -73,6 +73,7 @@ module Bootstrap =
         | SessionEvent.FileChanged _ -> "file-changed"
         | SessionEvent.ArtifactShared _ -> "artifact-shared"
         | SessionEvent.TabOpened _ -> "tab-opened"
+        | SessionEvent.GalleryEdited _ -> "gallery-edited"
         | SessionEvent.TabClosed _ -> "tab-closed"
         | SessionEvent.SurfaceActionTaken _ -> "surface-action-taken"
         | SessionEvent.SurfaceDismissed _ -> "surface-dismissed"

@@ -21,6 +21,7 @@ open Yession.Domain.Files
 open Yession.Domain.Terminals
 open Yession.Domain.Tools
 open Yession.Domain.Content
+open Yession.Domain.Artifacts
 
 #if FABLE_COMPILER
 open Thoth.Json
@@ -646,6 +647,32 @@ module AgentTools =
                 | Ok () -> return sprintf "closed %s" (ViewRef.said view)
         }
 
+    /// Galleries: a named set of artifacts the people here can page through. The answer says
+    /// what was ASKED, as `openTab` does, and refuses an address that is not an artifact in
+    /// the words `ArtifactAddress` uses, because an agent writing one by hand reads them.
+    let private editGallery (capabilities: AgentCapabilities) (name: string) (add: string list) (remove: string list) : Async<string> =
+        let artifact (raw: string) =
+            ContentRef.create raw
+            |> Result.bind (fun ref -> ArtifactAddress.ofContent ref |> Result.map (fun _ -> ref))
+        let all (raws: string list) =
+            raws
+            |> List.fold
+                (fun acc raw -> acc |> Result.bind (fun refs -> artifact raw |> Result.map (fun ref -> refs @ [ ref ])))
+                (Ok [])
+        async {
+            match GalleryName.create name, all add, all remove with
+            | Error reason, _, _
+            | _, Error reason, _
+            | _, _, Error reason -> return reason
+            | Ok _, Ok [], Ok [] -> return "nothing to do. Give add or remove"
+            | Ok gallery, Ok added, Ok removed ->
+                match! capabilities.Artifacts.Gallery gallery added removed with
+                | Error reason -> return sprintf "could not edit %s: %s" (GalleryName.value gallery) reason
+                | Ok () ->
+                    return
+                        sprintf "%s: added %d, removed %d" (GalleryName.value gallery) added.Length removed.Length
+        }
+
     let private setSecret (capabilities: AgentCapabilities) (name: string) (value: string) : Async<string> =
         async {
             match SecretName.create name with
@@ -1075,6 +1102,17 @@ module AgentTools =
               "Show the people here something in their side pane. A terminal or a file opens as a tab, if it is not one already. That tab becomes the tab their pane shows. It REPLACES what they were reading. Do this only when they asked to see something (\"show me the chart\", \"put it up\"). If you only think they will want a terminal next, use open_tab. open_tab puts it in their strip without taking their screen. That is almost always the right tool. Give addresses as open_tab takes them."
               (ToolArgs.text "address" "what to show, as open_tab names it")
               (fun address -> ok (openTab capabilities address true))
+
+          tool
+              "edit_gallery"
+              "Put artifacts into a named gallery, or take some out. The people here page through a gallery in their side pane. A gallery with nothing left in it is gone. Give each item as an artifact address, as open_tab takes one. Adding what is already in, or removing what is not, is not an error."
+              (toolArgs {
+                  let! name = ToolArgs.text "name" "what the gallery is called, e.g. \"before and after\". The same name reaches the same gallery"
+                  and! add = ToolArgs.textList "add" "artifact addresses to put in, in order. Omit it to only remove"
+                  and! remove = ToolArgs.textList "remove" "artifact addresses to take out. Omit it to only add"
+                  return name, add, remove
+               })
+              (fun (name, add, remove) -> ok (editGallery capabilities name add remove))
 
           tool
               "close_tab"

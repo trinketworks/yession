@@ -605,7 +605,13 @@ let private frameSerializationTests =
                   SessionEvent.TabOpened
                     { TabOpened.Ref = ViewingTerminal (TerminalId.create "term-a" |> expect); TabOpened.Focus = true }
                   SessionEvent.TabClosed
-                    { TabClosed.Ref = ViewingFile (Content.ContentRef.create "artifacts/chart.png" |> expect) } ]
+                    { TabClosed.Ref = ViewingFile (Content.ContentRef.create "artifacts/chart.png" |> expect) }
+                  SessionEvent.GalleryEdited
+                    { GalleryEdited.Name = GalleryName.create "before and after" |> expect
+                      GalleryEdited.Added =
+                        [ Content.ContentRef.create "artifacts/a.png" |> expect
+                          Content.ContentRef.create "artifacts/b.png/0001-ab12cd" |> expect ]
+                      GalleryEdited.Removed = [ Content.ContentRef.create "artifacts/c.png" |> expect ] } ]
             for event in everyCase do
                 let env = { sampleEnvelope with Event = event }
                 let roundTripped =
@@ -613,6 +619,27 @@ let private frameSerializationTests =
                     |> Codec.fromString Events.sessionEventEnvelope
                     |> expect
                 Expect.equal roundTripped env "event round-trip"
+
+        testCase "a gallery keeps its items in the order they went in, once each" <| fun () ->
+            let item (name: string) = Content.ContentRef.create ("artifacts/" + name) |> expect
+            let name = GalleryName.create "  trip " |> expect
+            let edit added removed = { GalleryEdited.Name = name; GalleryEdited.Added = added; GalleryEdited.Removed = removed }
+            let built =
+                Galleries.empty
+                |> Galleries.apply (edit [ item "a.png"; item "b.png"; item "a.png" ] [])
+                |> Galleries.apply (edit [ item "c.png" ] [ item "a.png"; item "missing.png" ])
+            Expect.equal (GalleryName.value name) "trip" "trimmed"
+            Expect.equal (Galleries.items name built) [ item "b.png"; item "c.png" ] "removed, and nothing doubled"
+
+        testCase "a gallery with nothing in it is gone" <| fun () ->
+            let item = Content.ContentRef.create "artifacts/a.png" |> expect
+            let name = GalleryName.create "trip" |> expect
+            let emptied =
+                Galleries.empty
+                |> Galleries.apply { GalleryEdited.Name = name; GalleryEdited.Added = [ item ]; GalleryEdited.Removed = [] }
+                |> Galleries.apply { GalleryEdited.Name = name; GalleryEdited.Added = []; GalleryEdited.Removed = [ item ] }
+            Expect.equal (Galleries.all emptied) [] "no empty gallery is kept"
+            Expect.isError (GalleryName.create "   ") "a blank name is refused"
 
         testCase "a watcher that is not a person does not decode as one" <| fun () ->
             // The wire shape of a principal is an actor's, so a stored person reads back

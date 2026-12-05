@@ -731,7 +731,8 @@ module ConversationProjection =
         // same fact twice, once as what the agent did and once as what the agent said about
         // what it did.
         | SessionEvent.TabOpened _
-        | SessionEvent.TabClosed _ -> proj
+        | SessionEvent.TabClosed _
+        | SessionEvent.GalleryEdited _ -> proj
         // A refusal reads in the timeline beside the acts that happened, attributed to the
         // person who said no rather than to the agent that asked (Plan 15, stage 3). Same
         // reason `BlockRejected` renders in the terminal: an act that simply vanishes is

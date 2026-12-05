@@ -30,6 +30,7 @@ open Yession.Codecs
 
 open Yession.Domain.Sandboxes
 open Yession.Domain.Content
+open Yession.Domain.Artifacts
 open Yession.Domain.Agent
 open Yession.Domain.Files
 open Yession.Domain.Tools
@@ -108,7 +109,10 @@ type CommandServices =
       /// `focus` rides the opening rather than being a verb of its own, because it is one
       /// fact about one act: whether this takes the reader's screen or waits to be chosen.
       NoteTabOpened : ViewRef -> bool -> ActorRef -> Async<unit>
-      NoteTabClosed : ViewRef -> ActorRef -> Async<unit> }
+      NoteTabClosed : ViewRef -> ActorRef -> Async<unit>
+      /// Record that artifacts went into a named gallery or came out of one, on the log
+      /// for the reason a tab does.
+      NoteGalleryEdited : GalleryEdited -> ActorRef -> Async<unit> }
 
 let private encodeArgs (values: string list) : string = Codec.toString CommandGates.args values
 
@@ -1208,6 +1212,17 @@ let private artifactCapabilitiesFor (services: CommandServices) (turnActor: Prin
           // already have. A gate in front of it would ask a person to approve the agent
           // looking at the picture it put in front of them.
           { ArtifactCapabilities.Read = fun ref -> (services.Artifacts ()).Read ref
+            // Not gated either, and for the tab's reason: it arranges what the people here
+            // are shown and undoes with one more call.
+            ArtifactCapabilities.Gallery =
+                fun name added removed ->
+                    async {
+                        do!
+                            services.NoteGalleryEdited
+                                { GalleryEdited.Name = name; GalleryEdited.Added = added; GalleryEdited.Removed = removed }
+                                (Principal.toActor turnActor)
+                        return Ok ()
+                    }
             ArtifactCapabilities.Share =
                 fun sandbox path name ->
                   let summary =
