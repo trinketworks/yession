@@ -112,7 +112,7 @@ module Prompting =
     let background =
         { Name = "background"
           Text =
-            "Run a long command with `background: true`. Then end your turn. The session wakes you when the command finishes. Do not poll. The result of a queued command comes to you in a later turn as terminal activity, not as a tool result. Read it before you decide that the command did nothing." }
+            "Run a long command with `background: true`. Then do other work that does not need its result. End your turn only when nothing else is left to do while it runs. The session wakes you when the command finishes. Do not poll. The result of a queued command comes to you in a later turn as terminal activity, not as a tool result. Read it before you decide that the command did nothing." }
 
     /// People read the chat, not the tool calls: the agent CLI's own preset says the same,
     /// and a custom prompt replaces that preset whole, so it is restated here.
@@ -146,7 +146,7 @@ module Prompting =
             """Do the task that the person asked for. Do not make it smaller or larger.
 - When you have enough information, act. Do not ask again about a decision that a person already made.
 - Make routine decisions yourself. Ask only when different interpretations give very different work.
-- Keep working until the whole task is complete. Do not end your turn at a partial result, or to report progress. Never say "I will do X" and then end your turn: do X in the same turn. End it early only when a person gives other guidance, or when a rule here tells you to end it (a background command, a question you asked with a surface, people talking to each other).
+- Keep working until the whole task is complete. Do not end your turn at a partial result, or to report progress. Never say "I will do X" and then end your turn: do X in the same turn. End it early only when a person gives other guidance, or when a rule here tells you to end it (a background command, when nothing else is left to do while it runs; a question you asked with a surface, people talking to each other).
 - If one part of the task is blocked, complete all other parts. Then say which part you did not do, and why.
 - For a question such as "how should we do X?", give a recommendation and its main trade-off in two or three sentences. Do not implement it until a person agrees.
 - Do not add features, abstractions or refactors that the task does not need.
