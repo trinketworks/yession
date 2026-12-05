@@ -2,6 +2,7 @@ namespace Yession.Domain.Agent
 
 open Yession.Domain
 open Yession.Domain.Content
+open Yession.Domain.Artifacts
 open Yession.Domain.Prs
 open Yession.Domain.Sandboxes
 
@@ -964,9 +965,14 @@ type ShareArtifact = SandboxRef -> string -> string option -> Async<Result<Comma
 /// means the latest — the caller never lists versions to read the one it just shared.
 type ReadArtifact = ContentRef -> Async<Result<FileContent, string>>
 
-/// What a turn may do to the session's artifacts: share one, and read one back. LISTING them
-/// is the `artifacts` query — one declaration, two audiences, as `list_repos` stopped being a
-/// tool to become one.
+/// Put artifacts into a named gallery, and take some out: the gallery, the items to add, the
+/// items to remove. Not gated, for the reason a tab is not: it moves nothing but what the
+/// people here are shown, and undoes with one more call.
+type EditGallery = GalleryName -> ContentRef list -> ContentRef list -> Async<Result<unit, string>>
+
+/// What a turn may do to the session's artifacts: share one, read one back, and arrange them
+/// in galleries. LISTING them is the `artifacts` query — one declaration, two audiences, as
+/// `list_repos` stopped being a tool to become one.
 ///
 /// Sharing is a command and reading is not. A share puts bytes in front of everyone and a
 /// sentence on the timeline, so it passes the gate; a read reaches only what has already been
@@ -974,7 +980,8 @@ type ReadArtifact = ContentRef -> Async<Result<FileContent, string>>
 [<RequireQualifiedAccess>]
 type ArtifactCapabilities =
     { Share : ShareArtifact
-      Read : ReadArtifact }
+      Read : ReadArtifact
+      Gallery : EditGallery }
 
 /// Put something in front of the people here: it appears in the side pane, in reach. `focus`
 /// is the one thing that moves a reader — it makes this the tab their pane is showing — and
@@ -1095,7 +1102,8 @@ module AgentCapabilities =
               FileCapabilities.Find = fun _ _ _ -> async { return Error "no file capability" } }
           Artifacts =
             { ArtifactCapabilities.Share = fun _ _ _ -> async { return Error "no artifact capability" }
-              ArtifactCapabilities.Read = fun _ -> async { return Error "no artifact capability" } }
+              ArtifactCapabilities.Read = fun _ -> async { return Error "no artifact capability" }
+              ArtifactCapabilities.Gallery = fun _ _ _ -> async { return Error "no artifact capability" } }
           Tabs =
             { TabCapabilities.Open = fun _ _ -> async { return Error "no pane capability" }
               TabCapabilities.Close = fun _ -> async { return Error "no pane capability" } }
