@@ -82,6 +82,9 @@
     <Compile Include="EnvTemplate.fs" />
     <Compile Include="Resources.fs" />
     <Compile Include="Sandbox.fs" />
+    <!-- What the file tools and share_artifact run in a sandbox, as a script and as a
+         verb of the job program (`SandboxJob`). After Sandbox.fs, whose types it uses. -->
+    <Compile Include="FileJobs.fs" />
     <!-- A policy as a Seatbelt profile, the text macOS confines a process with. After
          Sandbox.fs, whose policy it reads. Pure, like Resources.fs: rules, not spawns. -->
     <Compile Include="Seatbelt.fs" />

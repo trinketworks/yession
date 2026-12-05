@@ -33,6 +33,7 @@ let private sandboxAnswering (answer: (OutputStream * string -> unit) -> Async<R
       SpawnBytes = fun _ _ -> async { return Error "no byte spawn in this fixture" }
       SpawnPty = None
       Shell = None
+      Jobs = None
       Dispose = fun () -> async { return () } }
 
 /// A sandbox whose verification program reports the check at `index` as the first failure —
@@ -863,11 +864,15 @@ let private sandboxPolicyTests =
                     ReadPaths = [ "/opt/three" ]
                     Env = Map.ofList [ "HOME", "/data/home"; "TMPDIR", "/data/tmp" ] }
             let checks = SandboxVerification.plan policy
-            let lines = (SandboxVerification.program checks).Split '\n'
+            let lines = (SandboxVerification.job checks).Script.Split '\n'
             Expect.equal (Array.length lines) (List.length checks) "one line per check"
             checks
             |> List.iter (fun check ->
-                let line = lines |> Array.find (fun l -> l.Contains check.Probe)
+                let path =
+                    match check.Asks with
+                    | SandboxAsk.Writable path
+                    | SandboxAsk.Readable path -> path
+                let line = lines |> Array.find (fun l -> l.Contains (sprintf "'%s'" path))
                 let echoed = line.Substring(line.IndexOf "echo " + 5).Split ';' |> Array.head
                 let said = SandboxVerification.explain checks echoed
                 Expect.isTrue (said.Contains check.What)
@@ -1173,6 +1178,22 @@ let private sandboxPolicyTests =
                 (Sandboxes.SrtSandbox.installPrefix "/usr/bin/node")
                 None
                 "and a one-segment prefix is dropped: /usr is the platform's to name, not an install's"
+
+        // A sandbox reads the job program from the directories of its modules, and from no
+        // directory above them. In a checkout, a directory above them holds the data of a
+        // session, and on Linux a read path over a write path makes the write path read-only.
+        testCase "the job program is read from the directories of its modules, and nothing above them" <| fun () ->
+            let modules =
+                Map.ofList
+                    [ "/work/out/app/SandboxJob.js", "import { run } from \"./SandboxJobs.js\";"
+                      "/work/out/app/SandboxJobs.js",
+                      "import { a } from \"../src/Domain/Sandbox.js\";\nimport { b } from \"../fable_modules/lib/List.js\";"
+                      "/work/out/src/Domain/Sandbox.js", "import { b } from \"../../fable_modules/lib/List.js\";"
+                      "/work/out/fable_modules/lib/List.js", "export const b = 1;" ]
+            Expect.equal
+                (Sandboxes.JobProgram.directoriesOf (fun file -> Map.tryFind file modules) "/work/out/app/SandboxJob.js")
+                [ "/work/out/app"; "/work/out/fable_modules/lib"; "/work/out/src/Domain" ]
+                "each directory that holds a module, and not /work/out, where the data of a session can be"
 
         // What an operator hands out is a RESOURCE somebody selects, and it arrives through
         // the policy. This list is only the platform's own and the runtimes this process

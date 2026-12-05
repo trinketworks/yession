@@ -135,6 +135,7 @@ let private withTappedShellTerminal
                   Stop = fun () -> async { return () }
                   CurrentRef = fun () -> Some "host"
                   Shell = fun () -> None
+                  Jobs = fun () -> None
                   Realisation = fun () -> [] }
             // The shell is real and its I/O takes the time it takes; the manager's windows —
             // the detector's, the open-probe's, an idle lease's — are the clock's, and the

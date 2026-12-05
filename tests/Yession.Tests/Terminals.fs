@@ -2786,6 +2786,7 @@ let private scriptedEnvironment (script: string -> (OutputStream * string) list 
           Stop = fun () -> async { return () }
           CurrentRef = fun () -> Some "scripted"
           Shell = fun () -> None
+          Jobs = fun () -> None
           Realisation = fun () -> [] }
     environment, spawned
 
@@ -4750,6 +4751,7 @@ let private profileEnvironment (present: unit -> Set<string>) =
           Stop = fun () -> async { return () }
           CurrentRef = fun () -> Some "scripted"
           Shell = fun () -> None
+          Jobs = fun () -> None
           Realisation = fun () -> [] }
     environment, ptySpawned, typed
 
@@ -4782,6 +4784,7 @@ let private blockingEnvironment () =
           Stop = fun () -> async { return () }
           CurrentRef = fun () -> Some "scripted"
           Shell = fun () -> None
+          Jobs = fun () -> None
           Realisation = fun () -> [] }
     environment, spawned, release
 
@@ -5457,6 +5460,7 @@ let private speakingShell (dialect: TerminalShell) =
     let shell : SessionEnvironment.SessionEnvironment =
         { environment with
             Shell = fun () -> Some dialect
+            Jobs = fun () -> None
             SpawnPty =
                 fun _ _ _ onOutput ->
                     async {

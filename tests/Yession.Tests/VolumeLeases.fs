@@ -71,6 +71,7 @@ type private Scripted () =
           SpawnBytes = fun _ _ -> async { return Error "no byte spawn in this fixture" }
           SpawnPty = None
           Shell = None
+          Jobs = None
           Dispose = fun () -> async { this.Disposed <- true } }
 
 let private holding (volumes: (string * string * ResourceMountMode) list) = { emptyPolicy with Volumes = volumes }

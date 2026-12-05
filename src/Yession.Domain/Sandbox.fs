@@ -548,17 +548,112 @@ type PtyHandle =
       /// Resolves exactly once, when the process ends.
       Exited : Async<SandboxRun> }
 
+/// A piece of yession's own work inside a sandbox, such as a read of a file or a start-up
+/// check. It runs in one of two forms: as a script for a shell, or as a verb of yession's
+/// own job program (`SandboxJobs` in the host, run by its entry `SandboxJob.js`).
+///
+/// The job program is for a sandbox on the host. Such a sandbox has on PATH only what an
+/// operator grants, and yession needs no grant for its own work: the interpreter and the
+/// job program are files that each such sandbox can read and run by their paths
+/// (`Sandbox.Jobs`). So the work uses no `cat`, `mkdir` or `find` of the host, and none of
+/// the shims of the developer tools of Apple. The script is for a container. A container
+/// has the shell and the tools of its image, and its image has no program of yession.
+///
+/// The two forms do the same work and answer in the same way: the same exit codes, the
+/// same text on stdout, and an error on stderr in the form `<path>: <reason>`. A caller
+/// reads one answer and does not know which form ran.
+type SandboxJob =
+    { /// The job as a `/bin/sh` script. Its arguments are `$1`, `$2` and so on.
+      Script : string
+      /// The job as a verb of the job program.
+      Verb : JobVerb
+      /// The arguments, as the argv elements that the two forms receive.
+      Arguments : string list }
+
+/// The verbs of yession's job program, one for each job. The program reads its first
+/// argument as one of them (`JobVerb.parse`).
+and [<RequireQualifiedAccess>] JobVerb =
+    | Read
+    | ReadBase64
+    | Write
+    | Variable
+    | Search
+    | Find
+    | Weigh
+    | Copy
+    | Check
+
+/// How a sandbox on the host runs yession's job program: the interpreter, and the entry of
+/// the program, each by its absolute path.
+type JobRunner = { Interpreter : string; Entry : string }
+
+[<RequireQualifiedAccess>]
+module JobVerb =
+
+    let all =
+        [ JobVerb.Read; JobVerb.ReadBase64; JobVerb.Write; JobVerb.Variable; JobVerb.Search
+          JobVerb.Find; JobVerb.Weigh; JobVerb.Copy; JobVerb.Check ]
+
+    /// The verb as the argument that names it.
+    let word (verb: JobVerb) : string =
+        match verb with
+        | JobVerb.Read -> "read"
+        | JobVerb.ReadBase64 -> "read-base64"
+        | JobVerb.Write -> "write"
+        | JobVerb.Variable -> "variable"
+        | JobVerb.Search -> "search"
+        | JobVerb.Find -> "find"
+        | JobVerb.Weigh -> "weigh"
+        | JobVerb.Copy -> "copy"
+        | JobVerb.Check -> "check"
+
+    /// The verb that an argument names, if it names one.
+    let parse (text: string) : JobVerb option = all |> List.tryFind (fun verb -> word verb = text)
+
+[<RequireQualifiedAccess>]
+module SandboxJob =
+
+    /// The process that runs `job` in a sandbox, bare (`Direct`): the job program under
+    /// `jobs` when the sandbox has one, and the script under `shell` when it has none.
+    ///
+    /// `NODE_OPTIONS` is empty, so a value of the sandbox (a repo can set it) adds no module
+    /// and no flag to yession's own program.
+    let exec (jobs: JobRunner option) (shell: TerminalShell) (workingDirectory: string option) (job: SandboxJob) : SandboxExec =
+        match jobs with
+        | Some runner ->
+            { Executable = runner.Interpreter
+              Arguments = [ runner.Entry; JobVerb.word job.Verb ] @ job.Arguments
+              Env = Map.ofList [ "NODE_OPTIONS", "" ]
+              WorkingDirectory = workingDirectory
+              Via = Direct }
+        | None ->
+            { Executable = shell.Executable
+              Arguments = shell.Arguments @ [ job.Script; "sh" ] @ job.Arguments
+              Env = Map.empty
+              WorkingDirectory = workingDirectory
+              Via = Direct }
+
+/// What a start-up check asks of one path.
+[<RequireQualifiedAccess>]
+type SandboxAsk =
+    /// A write to the path succeeds: a file made in it and taken away again for a
+    /// directory or a path that does not exist yet, an append for a file, and only that it
+    /// exists for anything else (a socket, a device).
+    | Writable of path: string
+    /// The path can be read.
+    | Readable of path: string
+
 /// One thing that has to be true before a sandbox is worth handing to anybody.
 ///
-/// `Probe` is shell, and it says nothing: it exits 0 or it does not. What a person reads is
-/// `What` and `Because`, which is why they are here rather than inferred from a failing
-/// command's stderr — the faults this catches produce no stderr worth reading, and several
-/// produce none at all.
+/// `Asks` says nothing: it holds or it does not. What a person reads is `What` and
+/// `Because`, which is why they are here rather than inferred from a failing command's
+/// stderr — the faults this catches produce no stderr worth reading, and several produce
+/// none at all.
 type SandboxCheck =
     { /// What is being asserted, in the words of whoever has to fix it.
       What : string
-      /// A `/bin/sh` expression that exits 0 when `What` holds.
-      Probe : string
+      /// What the check asks the sandbox. `SandboxVerification` writes it as a script.
+      Asks : SandboxAsk
       /// What stops working when it does not.
       Because : string }
 
@@ -621,14 +716,11 @@ module SandboxVerification =
                 // read in. A claim rendered in the affirmative and then reported as a
                 // refusal reads, at a glance, as the opposite of what happened.
                 { What = sprintf "%s (%s) is not usable as granted" what path
-                  Probe =
-                    sprintf
-                        "d=%s; if [ -d \"$d\" ] || [ ! -e \"$d\" ]; then mkdir -p \"$d\" && touch \"$d/.yession-check\" && rm -f \"$d/.yession-check\"; elif [ -f \"$d\" ]; then : >> \"$d\"; else test -e \"$d\"; fi"
-                        (quoted path)
+                  Asks = SandboxAsk.Writable path
                   Because = because }
             let readable (path: string) =
                 { What = sprintf "%s cannot be read" path
-                  Probe = sprintf "test -r %s" (quoted path)
+                  Asks = SandboxAsk.Readable path
                   Because = "It was granted to this sandbox. A grant that is not held is the fault this check exists for." }
             [ match home with
               | Some path ->
@@ -649,7 +741,29 @@ module SandboxVerification =
               for path in policy.ReadPaths do
                   if not (List.contains path policy.WritePaths) then yield readable path ]
 
-    /// One shell program that runs the whole list and names the first thing that failed.
+    /// One check as a `/bin/sh` expression that exits 0 when it holds.
+    ///
+    /// `touch` and `>>` rather than `test -w`: on a Seatbelt host `test -w` consults the
+    /// file MODE, which is the operator's and says yes, while the write itself is refused
+    /// by the sandbox profile. The question is whether a write SUCCEEDS, so the probe
+    /// writes.
+    let private probe (ask: SandboxAsk) : string =
+        match ask with
+        | SandboxAsk.Writable path ->
+            sprintf
+                "d=%s; if [ -d \"$d\" ] || [ ! -e \"$d\" ]; then mkdir -p \"$d\" && touch \"$d/.yession-check\" && rm -f \"$d/.yession-check\"; elif [ -f \"$d\" ]; then : >> \"$d\"; else test -e \"$d\"; fi"
+                (quoted path)
+        | SandboxAsk.Readable path -> sprintf "test -r %s" (quoted path)
+
+    /// The checks as the arguments of the job program (`JobVerb.Check`): a letter for the
+    /// ask, then the path. The program asks what `probe` asks, with the same three shapes of
+    /// a writable path.
+    let private asked (ask: SandboxAsk) : string list =
+        match ask with
+        | SandboxAsk.Writable path -> [ "w"; path ]
+        | SandboxAsk.Readable path -> [ "r"; path ]
+
+    /// One job that runs the whole list and names the first thing that failed.
     ///
     /// ONE spawn, not one per check. A wrapped spawn costs tens of milliseconds and this runs
     /// on the path to every sandbox start, so a list of twenty checks is the difference
@@ -657,11 +771,14 @@ module SandboxVerification =
     ///
     /// Exits 0 when everything holds; otherwise prints the index of the first failure and
     /// exits non-zero, which is the only thing the caller has to parse.
-    let program (checks: SandboxCheck list) : string =
-        checks
-        |> List.mapi (fun index check ->
-            sprintf "if ! { %s; } >/dev/null 2>&1; then echo %d; exit 1; fi" check.Probe index)
-        |> String.concat "\n"
+    let job (checks: SandboxCheck list) : SandboxJob =
+        { Script =
+            checks
+            |> List.mapi (fun index check ->
+                sprintf "if ! { %s; } >/dev/null 2>&1; then echo %d; exit 1; fi" (probe check.Asks) index)
+            |> String.concat "\n"
+          Verb = JobVerb.Check
+          Arguments = checks |> List.collect (fun check -> asked check.Asks) }
 
     /// Whether the probe's output NAMES one of the checks — the difference between a
     /// verdict (a check ran and failed) and noise (the shell never ran the program:
@@ -716,6 +833,11 @@ type Sandbox =
       /// for the dialects it can instrument and says which it found. `None` is the host,
       /// srt and seatbelt backends — the session's own `/bin/sh` is the right answer there.
       Shell : TerminalShell option
+      /// How yession runs its own work in this sandbox (`SandboxJob`): the interpreter that
+      /// runs the session and the entry of the job program. The host, srt and seatbelt
+      /// backends give it, and each such sandbox can read both files. `None` is a
+      /// container, whose work runs under its shell.
+      Jobs : JobRunner option
       Dispose : unit -> Async<unit> }
 
 /// Create a sandbox under a policy. The policy is assembled fresh per creation —
