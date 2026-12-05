@@ -1548,6 +1548,49 @@ module JobProgram =
     /// How a sandbox on the host runs the job program.
     let runner () : JobRunner = { Interpreter = Node.Api.``process``.execPath; Entry = entry () }
 
+    /// The relative imports of a module, as Fable writes them: `from "./x.js"` and
+    /// `import "./x.js"`.
+    let private importsOf (text: string) : string list =
+        System.Text.RegularExpressions.Regex.Matches (text, """(?:\bfrom|\bimport)\s*["'](\.{1,2}/[^"']+)["']""")
+        |> Seq.map (fun found -> found.Groups.[1].Value)
+        |> List.ofSeq
+
+    /// The directories of the modules of the job program: the entry, each module that it
+    /// imports, and their imports in turn. `read` gives the text of a module, and `None`
+    /// for a file that is not there. A package bundles the program into one file, so there
+    /// it is the bin's own directory.
+    ///
+    /// Not the install prefix of the entry (`SrtSandbox.installPrefix`), and not a directory
+    /// above the modules. In a checkout, both hold the data of a session that runs in the
+    /// checkout. On Linux, bubblewrap mounts a read path over the write paths below it, so
+    /// the home of that session became read-only (measured in CI, on the Phase4 child
+    /// Session).
+    let directoriesOf (read: string -> string option) (entry: string) : string list =
+        let rec walk (seen: Set<string>) (pending: string list) =
+            match pending with
+            | [] -> seen
+            | file :: rest when seen.Contains file -> walk seen rest
+            | file :: rest ->
+                match read file with
+                | None -> walk seen rest
+                | Some text ->
+                    let imported =
+                        importsOf text
+                        |> List.map (fun relative -> Node.Api.path.resolve (Node.Api.path.dirname file, relative))
+                    walk (seen.Add file) (imported @ rest)
+        walk Set.empty [ entry ]
+        |> Seq.map Node.Api.path.dirname
+        |> Seq.distinct
+        |> Seq.sort
+        |> List.ofSeq
+
+    /// `directoriesOf` for this session's entry, read once.
+    let private walked : Lazy<string list> =
+        lazy (directoriesOf (fun file -> if Fs.exists file then Some (Fs.readText file) else None) (entry ()))
+
+    /// The directories that a sandbox reads the job program from (`directoriesOf`).
+    let directories () : string list = walked.Force ()
+
     /// The `package.json` that Node reads before it runs the entry: the nearest one in the
     /// directories above it. Without it, Node does not start the entry. `exists` says
     /// whether a file is there.
@@ -3018,10 +3061,12 @@ module SrtSandbox =
                       Runtime =
                         runtimeReadPaths
                             (platform ())
-                            ([ execPath (); srtPackage; JobProgram.entry () ]
+                            ([ execPath (); srtPackage ]
                              @ ([ "YESSION_BIN_CLAUDE"; "YESSION_BIN_GIT"; "YESSION_BIN_SETSID" ] |> List.choose named))
                             ambient
-                        @ Option.toList (JobProgram.manifest Fs.exists) })
+                        @ JobProgram.directories ()
+                        @ Option.toList (JobProgram.manifest Fs.exists)
+                        |> List.distinct })
 
     /// The config object srt itself reads.
     ///

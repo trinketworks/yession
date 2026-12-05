@@ -1179,6 +1179,22 @@ let private sandboxPolicyTests =
                 None
                 "and a one-segment prefix is dropped: /usr is the platform's to name, not an install's"
 
+        // A sandbox reads the job program from the directories of its modules, and from no
+        // directory above them. In a checkout, a directory above them holds the data of a
+        // session, and on Linux a read path over a write path makes the write path read-only.
+        testCase "the job program is read from the directories of its modules, and nothing above them" <| fun () ->
+            let modules =
+                Map.ofList
+                    [ "/work/out/app/SandboxJob.js", "import { run } from \"./SandboxJobs.js\";"
+                      "/work/out/app/SandboxJobs.js",
+                      "import { a } from \"../src/Domain/Sandbox.js\";\nimport { b } from \"../fable_modules/lib/List.js\";"
+                      "/work/out/src/Domain/Sandbox.js", "import { b } from \"../../fable_modules/lib/List.js\";"
+                      "/work/out/fable_modules/lib/List.js", "export const b = 1;" ]
+            Expect.equal
+                (Sandboxes.JobProgram.directoriesOf (fun file -> Map.tryFind file modules) "/work/out/app/SandboxJob.js")
+                [ "/work/out/app"; "/work/out/fable_modules/lib"; "/work/out/src/Domain" ]
+                "each directory that holds a module, and not /work/out, where the data of a session can be"
+
         // What an operator hands out is a RESOURCE somebody selects, and it arrives through
         // the policy. This list is only the platform's own and the runtimes this process
         // names — it used to fold the operator's `YESSION_SESSION_READ` in as well, which

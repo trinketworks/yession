@@ -547,11 +547,21 @@ let private macCases () =
         // refuses, so the command wrote two errors "couldn't create cache file". The policy
         // of a sandbox names a cache in its own temporary directory (`Sandboxes.policyFor`).
         // This asks the kernel's side: that xcrun, behind this profile, uses that name.
+        //
+        // The sandbox reads the active developer directory, as an operator grants it. On a
+        // runner that directory is an Xcode in `/Applications`, which no sandbox reads
+        // without a grant, and xcrun then said that it is missing.
         testCaseAsync "xcrun keeps its cache where its sandbox names it, and says no error" (async {
             let workspace = freshDir ()
             let policy = policyIn workspace
             let cache = workspace + "/xcrun_db"
-            let! sandbox = startSandbox { policy with Env = policy.Env |> Map.add "xcrun_db" cache }
+            let developer =
+                (SyncChildProcesses.execFileSync "/usr/bin/xcode-select" [ "-p" ] SyncOptions.none).Trim ()
+            let! sandbox =
+                startSandbox
+                    { policy with
+                        ReadPaths = policy.ReadPaths @ [ TestFiles.canonical developer ]
+                        Env = policy.Env |> Map.add "xcrun_db" cache }
             let! run, out, err = shell sandbox "/usr/bin/xcrun --find xcrun"
             do! sandbox.Dispose ()
             Expect.equal (exitCode run) 0 (sprintf "xcrun found a tool, and stderr said: %s" err)
