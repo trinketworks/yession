@@ -552,7 +552,9 @@ let private macCases () =
         // runner that directory is an Xcode in `/Applications`, which no sandbox reads
         // without a grant, and xcrun then said that it is missing. That Xcode is a symbolic
         // link, and the profile grants the path that the link names. So `DEVELOPER_DIR`
-        // names that path too, and xcrun does not go through the link.
+        // names that path too, and xcrun does not go through the link. xcrun also reads
+        // the `Info.plist` of the Xcode bundle, above the developer directory. So when the
+        // developer directory is in a bundle, the grant is the bundle.
         testCaseAsync "xcrun keeps its cache where its sandbox names it, and says no error" (async {
             let workspace = freshDir ()
             let policy = policyIn workspace
@@ -566,10 +568,14 @@ let private macCases () =
                         [ "-u"; "DEVELOPER_DIR"; "/usr/bin/xcode-select"; "-p" ]
                         SyncOptions.none)
                          .Trim ())
+            let bundled = "/Contents/Developer"
+            let granted =
+                if developer.EndsWith bundled then developer.Substring (0, developer.Length - bundled.Length)
+                else developer
             let! sandbox =
                 startSandbox
                     { policy with
-                        ReadPaths = policy.ReadPaths @ [ developer ]
+                        ReadPaths = policy.ReadPaths @ [ granted ]
                         Env = policy.Env |> Map.add "xcrun_db" cache |> Map.add "DEVELOPER_DIR" developer }
             let! run, out, err = shell sandbox "/usr/bin/xcrun --find xcrun"
             do! sandbox.Dispose ()
