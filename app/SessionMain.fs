@@ -564,8 +564,10 @@ let private diagnosticAgent : RunAgent =
             // agent terminal (which starts the environment), queues the command where every
             // peer can see it, drains it and waits for the exit code. That the whole path
             // collapses to this is the point of the merge, and driving the real one across
-            // process boundaries is what makes this a smoke test rather than a mock.
-            match! capabilities.Terminals.Execute (CommandRequest.ofCommand "node -e \"console.log('diagnostic-ok')\"") with
+            // process boundaries is what makes this a smoke test rather than a mock. The
+            // command is a shell builtin: a confined sandbox with no grant has no program on
+            // PATH, and the smoke test must pass in that sandbox too.
+            match! capabilities.Terminals.Execute (CommandRequest.ofCommand "echo diagnostic-ok") with
             | Error reason -> return AgentFailed (sprintf "diagnostic command failed: %s" reason, None)
             | Ok outcome ->
                 match outcome.Status with

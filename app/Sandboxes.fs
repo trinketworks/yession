@@ -988,6 +988,25 @@ let policyFor
               "GIT_CONFIG_COUNT", "1"
               "GIT_CONFIG_KEY_0", "safe.directory"
               "GIT_CONFIG_VALUE_0", "*" ]
+    // A confined sandbox on the host has on PATH only what it was granted: the directories
+    // of its `exec` grants and of the session's git, and what its spec says. It does not
+    // get the PATH of the Manager. On a Mac that PATH is the one of launchd
+    // (`/usr/bin:/bin:/usr/sbin:/sbin`), so `python3`, `git` and `make` were the shims of
+    // the developer tools of Apple, which an operator did not grant. The jobs of yession
+    // itself (the file tools, the start-up check) need nothing on PATH: they run as its own
+    // program (`SandboxJob.exec`). The `host` backend confines nothing, so it keeps the
+    // PATH of the Manager. A container has the PATH of its image.
+    let pathIsGrantsOnly =
+        match backend with
+        | SrtBackend
+        | SeatbeltBackend -> true
+        | HostBackend
+        | DockerBackend -> false
+    // The PATH of a confined sandbox with no grant: a directory that holds no program. An
+    // empty PATH is not "no directory": a shell reads an empty entry as the current
+    // directory. `/var/empty` is empty and owned by root on macOS and on most Linux
+    // systems, and a directory that does not exist gives the same result.
+    let noDirectory = "/var/empty"
     let env =
         // The sandbox's own home replaces the inherited one IN THE BASELINE, so a spec that
         // names `HOME` still wins — the rule that the spec beats the baseline is one rule,
@@ -1016,6 +1035,7 @@ let policyFor
                 localeForReadline (hostBaseline ambient)
                 |> Map.add "TMPDIR" tmp
                 |> Map.add "xcrun_db" (tmp + "/xcrun_db")
+                |> fun env -> if pathIsGrantsOnly then Map.remove "PATH" env else env
             match home with
             // The same home under a second name. A program built on CoreFoundation does
             // not read `HOME`: it takes the home from the account, and it reads
@@ -1066,6 +1086,7 @@ let policyFor
                     | _ -> None)
         let fromGrants =
             match grantedPath granted @ Option.toList namedGitDirectory |> List.distinct with
+            | [] when pathIsGrantsOnly -> Map.add "PATH" noDirectory grantedEnv
             | [] -> grantedEnv
             | directories ->
                 let combined =
@@ -3052,7 +3073,20 @@ module SrtSandbox =
                       Setsid =
                         match platform () with
                         | Node.Base.Platform.Darwin -> None
-                        | _ -> Some (named "YESSION_BIN_SETSID" |> Option.defaultValue "setsid")
+                        // By its path. A confined sandbox has only its grants on PATH
+                        // (`policyFor`), so the bare name finds nothing there. Without
+                        // the variable, the PATH of this process says where it is.
+                        | _ ->
+                            named "YESSION_BIN_SETSID"
+                            |> Option.orElse (
+                                named "PATH"
+                                |> Option.bind (fun path ->
+                                    path.Split ':'
+                                    |> Array.filter (fun directory -> directory <> "")
+                                    |> Array.map (fun directory -> directory.TrimEnd '/' + "/setsid")
+                                    |> Array.tryFind Fs.executable))
+                            |> Option.defaultValue "setsid"
+                            |> Some
                       Nesting = nesting
                       // The binaries a confined spawn execs but the platform list cannot
                       // know the location of: the claude CLI the AgentSandbox starts, the
