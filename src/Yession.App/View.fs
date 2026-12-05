@@ -5269,8 +5269,18 @@ module View =
         | ContentKind.Image _ ->
             html $"""
                 <section class="{Style.paneBody}" data-pane-content="{ContentRef.value ref}">
-                  <div class="{Style.contentImageBox}">
-                    <img class="{Style.contentImage}" src="{url}" alt="{name}" data-content-image="{ContentRef.value ref}">
+                  <div class="{Style.contentImageBox}" data-content-box
+                       @wheel={Ev(Events.wheel PaneZoom.wheeled)}
+                       @pointerdown={Ev(Events.pointer PaneZoom.pressed)} @pointermove={Ev(Events.pointer PaneZoom.dragged)}
+                       @pointerup={Ev(Events.pointer PaneZoom.released)} @pointercancel={Ev(Events.pointer PaneZoom.released)}
+                       @touchstart={Ev(Events.touch PaneZoom.touched)} @touchmove={Ev(Events.touch PaneZoom.touchMoved)}
+                       @touchend={Ev(Events.touch PaneZoom.touchEnded)} @touchcancel={Ev(Events.touch PaneZoom.touchEnded)}>
+                    <img class="{Style.contentImage}" src="{url}" alt="{name}" data-content-image="{ContentRef.value ref}"
+                         draggable="false" @load={Ev PaneZoom.loaded}>
+                  </div>
+                  <div class="{Style.contentZoomRow}">
+                    <input type="range" min="1" max="{string PaneZoom.maxScale}" step="0.01" value="1" class="{Style.contentZoomSlider}"
+                           aria-label="{Dom.Text.zoom}" data-content-zoom @input={Ev PaneZoom.slid}>
                   </div>
                 </section>"""
         // Formatted by the timeline's own renderer, so a README reads as a message does. A
