@@ -254,6 +254,18 @@ let private promiseAwaitTests =
 /// tool paths are what a darwin host has (none): nothing below turns on them.
 /// The policy of a sandbox to which a session gave a home, on a host whose operator has
 /// another.
+/// The policy of a sandbox on the host, of `backend`, with no spec, no workspace and
+/// the grants `leaves`.
+let private hostFamilyPolicy (backend: SandboxBackend) (ambient: Map<string, string>) (leaves: ResourceLeaf list) : SandboxPolicy =
+    Sandboxes.policyFor
+        backend (Sandboxes.limitsFor backend Node.Base.Platform.Darwin) ambient Map.empty None None None None
+        leaves
+        Set.empty
+        EnvironmentSpec.defaults
+    |> function
+        | Ok policy -> policy
+        | Error refusal -> failwithf "%A" refusal
+
 let private policyOfASandboxWithAHome () : SandboxPolicy =
     Sandboxes.policyFor
         SrtBackend
@@ -515,23 +527,26 @@ let private sandboxPolicyTests =
         // its own verbs; a terminal in the sandbox has to be able to find the same one.
         testCase "the git this session names is the first git on a confined terminal's PATH" <| fun () ->
             let ambient = Map.ofList [ "PATH", "/usr/bin:/bin"; "YESSION_BIN_GIT", "/nix/store/x-git/bin/git" ]
-            for backend in [ SrtBackend; HostBackend ] do
-                let policy =
-                    Sandboxes.policyFor
-                        backend (Sandboxes.limitsFor backend Node.Base.Platform.Darwin) ambient Map.empty None None None None
-                        []
-                        Set.empty
-                        EnvironmentSpec.defaults
-                    |> expect
-                Expect.equal (policy.Env |> Map.tryFind "PATH") (Some "/nix/store/x-git/bin:/usr/bin:/bin") (sprintf "%s: named git first, the rest kept" (SandboxBackend.describe backend))
-            let unnamed =
-                Sandboxes.policyFor
-                    SrtBackend (Sandboxes.limitsFor SrtBackend Node.Base.Platform.Darwin) (Map.ofList [ "PATH", "/usr/bin:/bin" ]) Map.empty None None None None
-                    []
-                    Set.empty
-                    EnvironmentSpec.defaults
-                |> expect
-            Expect.equal (unnamed.Env |> Map.tryFind "PATH") (Some "/usr/bin:/bin") "nothing named, nothing added"
+            for backend in [ SrtBackend; SeatbeltBackend ] do
+                let policy = hostFamilyPolicy backend ambient []
+                Expect.equal (policy.Env |> Map.tryFind "PATH") (Some "/nix/store/x-git/bin") (sprintf "%s: the named git, and not the Manager's PATH" (SandboxBackend.describe backend))
+
+        // The `host` backend confines nothing, so it keeps the PATH of the Manager behind
+        // the git that the session names.
+        testCase "a host terminal keeps the Manager's PATH behind the named git" <| fun () ->
+            let ambient = Map.ofList [ "PATH", "/usr/bin:/bin"; "YESSION_BIN_GIT", "/nix/store/x-git/bin/git" ]
+            let policy = hostFamilyPolicy HostBackend ambient []
+            Expect.equal (policy.Env |> Map.tryFind "PATH") (Some "/nix/store/x-git/bin:/usr/bin:/bin") "named git first, the rest kept"
+
+        // A confined sandbox has on PATH only what it was granted. On a Mac the Manager's
+        // PATH held Apple's shims of the developer tools, which no operator granted. With no
+        // grant, PATH names a directory that holds no program: an empty PATH is the
+        // current directory to a shell.
+        testCase "a confined sandbox with no grant has no program on PATH" <| fun () ->
+            let ambient = Map.ofList [ "PATH", "/usr/bin:/bin" ]
+            for backend in [ SrtBackend; SeatbeltBackend ] do
+                let policy = hostFamilyPolicy backend ambient []
+                Expect.equal (policy.Env |> Map.tryFind "PATH") (Some "/var/empty") (sprintf "%s: no directory of the Manager's PATH" (SandboxBackend.describe backend))
 
         // The container brings its own git on its own PATH, so the host's YESSION_BIN_GIT is
         // not added under docker — and MUST not be, because doing so made `fromGrants` set
@@ -1511,9 +1526,9 @@ let private sandboxPolicyTests =
                 Expect.isTrue (e.Contains "read or write") (sprintf "what to write instead, said: %s" e)
                 Expect.isFalse (e.Contains "was not realised") (sprintf "never the internal-bug sentence, said: %s" e)
 
-        // A toolchain the operator named is the one that answers, so its directory goes in
-        // FRONT. This is the first step away from the toolchain being present by accident.
-        testCase "a granted executable's directory leads PATH" <| fun () ->
+        // A toolchain the operator named is the one that answers, and the only one: a
+        // confined sandbox does not get the Manager's PATH behind it.
+        testCase "a confined sandbox's PATH is the directories of its grants" <| fun () ->
             let policy =
                 Sandboxes.policyFor
                     SrtBackend (Sandboxes.limitsFor SrtBackend Node.Base.Platform.Darwin) (Map.ofList [ "PATH", "/usr/bin" ]) Map.empty (Some "/ws") None None (Some "/ws/home")
@@ -1523,9 +1538,12 @@ let private sandboxPolicyTests =
                 |> expect
             Expect.equal
                 (Map.tryFind "PATH" policy.Env)
-                (Some "/nix/store/abc/bin:/usr/bin")
-                "in front of what was inherited, not behind it"
-            Expect.isTrue (List.contains "/nix/store/abc/bin/git" policy.ReadPaths) "and the binary is readable"
+                (Some "/nix/store/abc/bin")
+                "the granted directory, and nothing that was inherited"
+
+        testCase "a granted executable is readable in its sandbox" <| fun () ->
+            let policy = hostFamilyPolicy SrtBackend (Map.ofList [ "PATH", "/usr/bin" ]) [ Exec "/nix/store/abc/bin/git" ]
+            Expect.isTrue (List.contains "/nix/store/abc/bin/git" policy.ReadPaths) "the binary that PATH finds can be read"
 
         // A repo's `workdir` is validated in two places before it gets here — the decoder
         // refuses an absolute path, `toRequest` clamps it at the checkout — and for a while
