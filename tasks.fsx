@@ -1047,10 +1047,41 @@ let build () =
 // The resources profile a session this repository runs for itself is under — the suites'
 // and a local `start`/`dev`'s. A session's own sandboxes are the ones its operator declares,
 // so without one it would have no `default` to open a terminal in.
-let ownProfile = Path.Combine (repoRoot, "tests", "resources.yaml")
+//
+// That operator also grants the dev shell's coreutils to `default`. A confined sandbox has
+// only its grants on PATH (`policyFor` in `app/Sandboxes.fs`), and a terminal case runs
+// `sleep` and `seq` in it. The grant is a store path, which a file in the tree cannot name.
+// So the profile is `tests/resources.yaml` with that grant written in, under `tests/out`.
+let ownProfile () : string =
+    let source = Path.Combine (repoRoot, "tests", "resources.yaml")
+    let sleep =
+        (Environment.GetEnvironmentVariable "PATH" |> Option.ofObj |> Option.toList)
+        |> List.collect (fun path -> path.Split ':' |> List.ofArray)
+        |> List.map (fun dir -> Path.Combine (dir, "sleep"))
+        |> List.tryFind File.Exists
+    match sleep with
+    | None -> source
+    | Some found ->
+        // An exec grant names the file the kernel checks, never a link to it.
+        let leaf =
+            match (FileInfo found).ResolveLinkTarget true with
+            | null -> Path.GetFullPath found
+            | target -> target.FullName
+        let text = File.ReadAllText source
+        let granted =
+            text
+                .Replace("\nresources:\n", sprintf "\nresources:\n  coreutils:\n    exec: [ %s ]\n" leaf)
+                .Replace("wants: [ github-git ]", "wants: [ github-git, coreutils ]")
+        if granted.Contains "exec:" && granted.Contains "github-git, coreutils" then
+            let written = Path.Combine (repoRoot, "tests", "out", "resources.yaml")
+            Directory.CreateDirectory (Path.GetDirectoryName written) |> ignore
+            File.WriteAllText (written, granted)
+            written
+        else
+            failwithf "%s changed shape: it has no `resources:` line or no `wants: [ github-git ]` for the coreutils grant" source
 
 let private underOwnProfile () =
-    Environment.SetEnvironmentVariable ("YESSION_SESSION_RESOURCES", ownProfile)
+    Environment.SetEnvironmentVariable ("YESSION_SESSION_RESOURCES", ownProfile ())
 
 let dev () =
     make [ Target.Tools; Target.Packages ]
@@ -3809,7 +3840,7 @@ let frames (args: string list) =
             let manager, said =
                 booted
                     managerReady
-                    [ ("YESSION_SESSION_RESOURCES", ownProfile) ]
+                    [ ("YESSION_SESSION_RESOURCES", ownProfile ()) ]
                     "node"
                     ([ "app/out/Main.js"; "--auth"; "localhost" ] @ managerSmokeArgs dataDir)
             try
