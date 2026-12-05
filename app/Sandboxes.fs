@@ -851,6 +851,15 @@ let grantedPath (leaves: ResourceLeaf list) : string list =
     |> List.distinct
 
 
+/// The programs of `programs` that no directory of `directories` holds as a file that
+/// `executable` says can run. A program is a file of a directory of PATH, so this is what a
+/// sandbox whose PATH is `directories` cannot run.
+let unheld (executable: string -> bool) (directories: string list) (programs: string list) : string list =
+    programs
+    |> List.filter (fun program ->
+        directories |> List.forall (fun directory -> not (executable (directory.TrimEnd '/' + "/" + program))))
+
+
 let policyFor
     (backend: SandboxBackend)
     /// What this host can express — `limitsFor backend (platform ())` in production, and the

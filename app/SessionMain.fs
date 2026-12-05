@@ -245,6 +245,47 @@ do
     if agentBackend <> SrtBackend then
         eprintfn "agent network: the agent CLI runs unconfined under %A, so it reaches every host this machine reaches, whatever agent.network.allow lists" agentBackend
 
+// The programs that yession's own jobs run (`FileJobs.programs`, and those of the start-up
+// check), in each sandbox that the operator's profile declares. A sandbox on srt or seatbelt
+// has on PATH only the directories of its exec grants, the directory of the session's git,
+// and the PATH that its declaration sets (`Sandboxes.policyFor`). A sandbox without one of
+// these programs fails its start-up check, and every file tool in it fails. So a session
+// asks here, at boot, and does not start: the operator reads one list of what to grant, and
+// not a refusal for each sandbox when something first opens it. A container has the programs
+// of its image, which nothing here can read.
+do
+    match workBackend with
+    | SrtBackend
+    | SeatbeltBackend ->
+        let required = SandboxVerification.required FileJobs.programs
+        let gitDirectory =
+            match (Interop.envOr "YESSION_BIN_GIT" "").Trim () with
+            | path when path.LastIndexOf '/' > 0 -> [ path.Substring (0, path.LastIndexOf '/') ]
+            | _ -> []
+        let unheld =
+            resourceProfile
+            |> Option.map (fun profile -> Map.toList profile.Sandboxes)
+            |> Option.defaultValue []
+            |> List.choose (fun (name, decl) ->
+                // A selection that the profile cannot give is refused where the sandbox
+                // starts, in its own words. This asks only what a sandbox that starts holds.
+                match grantsFor decl.Uses decl.Wants with
+                | Error _ -> None
+                | Ok (leaves, _) ->
+                    let declared =
+                        match decl.EnvironmentVariables |> Map.tryFind "PATH" with
+                        | Some (PlainValue path) -> path.Split ':' |> List.ofArray |> List.filter (fun d -> d <> "")
+                        | _ -> []
+                    match Sandboxes.unheld Fs.executable (Sandboxes.grantedPath leaves @ gitDirectory @ declared) required with
+                    | [] -> None
+                    | missing -> Some (sprintf "  %s: %s" (SandboxName.value name) (String.concat ", " missing)))
+        if not (List.isEmpty unheld) then
+            failwithf
+                "a sandbox of the operator's profile (YESSION_SESSION_RESOURCES) has no program on its PATH that yession's file tools and its start-up check run:\n%s\n\nA sandbox on srt or seatbelt has on its PATH only the directories of its exec grants. Declare a resource with an exec leaf for each program, and select it in the sandbox with `uses:`. This session does not start without them, because each file tool would fail."
+                (String.concat "\n" unheld)
+    | HostBackend
+    | DockerBackend -> ()
+
 // The git sandbox's backend (`YESSION_SESSION_GIT_BACKEND`): where the session's own git
 // verbs run — clone, fetch, switch, status, log and diff. host or srt, default srt
 // (`SandboxBackend.parseGit` says why), parsed here at boot and fail closed like the two

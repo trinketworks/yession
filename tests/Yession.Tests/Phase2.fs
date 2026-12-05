@@ -1549,6 +1549,18 @@ let private sandboxPolicyTests =
 
         // A toolchain the operator named is the one that answers, and the only one: a
         // confined sandbox does not get the Manager's PATH behind it.
+        // What a session asks at boot of each sandbox of the operator's profile: a program is
+        // held when a directory of the sandbox's PATH has it.
+        testCase "a program that no directory of PATH holds is unheld" <| fun () ->
+            let files = set [ "/nix/coreutils/bin/cat"; "/nix/grep/bin/grep" ]
+            Expect.equal
+                (Sandboxes.unheld files.Contains [ "/nix/coreutils/bin"; "/nix/grep/bin/" ] [ "cat"; "grep"; "find" ])
+                [ "find" ]
+                "find, which neither directory has"
+
+        testCase "a sandbox with no directory on PATH holds no program" <| fun () ->
+            Expect.equal (Sandboxes.unheld (fun _ -> true) [] [ "cat" ]) [ "cat" ] "nothing to look in"
+
         testCase "a confined sandbox's PATH is the directories of its grants" <| fun () ->
             let policy =
                 Sandboxes.policyFor

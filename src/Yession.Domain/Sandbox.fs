@@ -643,6 +643,12 @@ module SandboxVerification =
     /// builtins of the shell.
     let private ownPrograms : string list = [ "mkdir"; "touch"; "rm" ]
 
+    /// Every program that a sandbox needs on PATH for yession's own work: the programs of
+    /// the checks, and `programs`, the programs of yession's jobs (`FileJobs.programs`).
+    /// The checks ask for each of them (`plan`), and a session asks for each of them in the
+    /// grants of the operator's sandboxes at boot.
+    let required (programs: string list) : string list = List.distinct (ownPrograms @ programs)
+
     /// The checks for this policy, in the order they should run.
     ///
     /// Pure, and that is the point: WHICH checks a policy deserves is decided here, where a
@@ -697,7 +703,7 @@ module SandboxVerification =
                   Asks = SandboxAsk.Program program
                   Because =
                     "yession's file tools and this check run it. On the host, an operator grants a program with an exec resource that names it. In a container, the image supplies it." }
-            [ for program in List.distinct (ownPrograms @ programs) do
+            [ for program in required programs do
                   yield onPath program
               match home with
               | Some path ->
