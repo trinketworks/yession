@@ -376,7 +376,7 @@ let
   #
   # `YESSION_BIN_DOCKER` names the CLI that builds a docker sandbox's image. nixpkgs'
   # docker-client carries the buildx plugin, which a docker CLI on PATH can lack.
-  srtToolFlags = lib.optionalString pkgs.stdenv.isLinux ''
+  srtToolFlags = lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
     \
         --set-default YESSION_BIN_BWRAP ${pkgs.bubblewrap}/bin/bwrap \
         --set-default YESSION_BIN_SOCAT ${pkgs.socat}/bin/socat \
