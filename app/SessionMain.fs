@@ -262,24 +262,28 @@ do
             match (Interop.envOr "YESSION_BIN_GIT" "").Trim () with
             | path when path.LastIndexOf '/' > 0 -> [ path.Substring (0, path.LastIndexOf '/') ]
             | _ -> []
-        let unheld =
+        // Each sandbox of the profile, applicatively: one refusal lists every sandbox that
+        // lacks a program, and every program that it lacks.
+        let held =
             resourceProfile
             |> Option.map (fun profile -> Map.toList profile.Sandboxes)
             |> Option.defaultValue []
-            |> List.choose (fun (name, decl) ->
+            |> Validation.traverse (fun (name, decl) ->
                 // A selection that the profile cannot give is refused where the sandbox
                 // starts, in its own words. This asks only what a sandbox that starts holds.
                 match grantsFor decl.Uses decl.Wants with
-                | Error _ -> None
+                | Error _ -> Validation.ok ()
                 | Ok (leaves, _) ->
                     let declared =
                         match decl.EnvironmentVariables |> Map.tryFind "PATH" with
                         | Some (PlainValue path) -> path.Split ':' |> List.ofArray |> List.filter (fun d -> d <> "")
                         | _ -> []
                     match Sandboxes.unheld Fs.executable (Sandboxes.grantedPath leaves @ gitDirectory @ declared) required with
-                    | [] -> None
-                    | missing -> Some (sprintf "  %s: %s" (SandboxName.value name) (String.concat ", " missing)))
-        if not (List.isEmpty unheld) then
+                    | [] -> Validation.ok ()
+                    | missing -> Validation.error (sprintf "  %s: %s" (SandboxName.value name) (String.concat ", " missing)))
+        match held with
+        | Ok _ -> ()
+        | Error unheld ->
             failwithf
                 "a sandbox of the operator's profile (YESSION_SESSION_RESOURCES) has no program on its PATH that yession's file tools and its start-up check run:\n%s\n\nA sandbox on srt or seatbelt has on its PATH only the directories of its exec grants. Declare a resource with an exec leaf for each program, and select it in the sandbox with `uses:`. This session does not start without them, because each file tool would fail."
                 (String.concat "\n" unheld)

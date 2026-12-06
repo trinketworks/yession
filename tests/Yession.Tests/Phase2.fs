@@ -883,15 +883,51 @@ let private sandboxPolicyTests =
         // What a person actually reads. The probe exits with a number and says nothing; the
         // sentence has to come from the plan, and it has to say that the rest went unchecked
         // or a reader assumes everything else passed.
-        testCase "the first failure is explained in the words of whoever has to fix it" <| fun () ->
+        testCase "a failure is explained in the words of whoever has to fix it" <| fun () ->
             let policy =
                 { Support.emptyPolicy with Env = Map.ofList [ "HOME", "/data/home" ] }
             let checks = SandboxVerification.plan [] policy
             let said = SandboxVerification.explain checks (string (homeCheckAt [] policy))
-            Expect.isTrue (said.Contains "/data/home") (sprintf "names the path, said: %s" said)
-            Expect.isTrue (said.Contains "$HOME") (sprintf "and why it matters, said: %s" said)
-            Expect.isTrue (said.Contains "Nothing after that was checked")
-                (sprintf "and does not let the rest read as passed, said: %s" said)
+            Expect.isTrue (said.Contains "/data/home" && said.Contains "$HOME") (sprintf "names the path and why it matters, said: %s" said)
+
+        // A person who fixes one fault sees every other fault in the same report, and not one
+        // more after each fix.
+        testCase "every failure is explained, not only the first" <| fun () ->
+            let policy =
+                { Support.emptyPolicy with Env = Map.ofList [ "HOME", "/data/home"; "TMPDIR", "/data/tmp" ] }
+            let checks = SandboxVerification.plan [] policy
+            let at path = checks |> List.findIndex (fun c -> match c.Asks with SandboxAsk.Writable p -> p = path | _ -> false)
+            let said = SandboxVerification.explain checks (sprintf "%d\n%d\n" (at "/data/home") (at "/data/tmp"))
+            Expect.isTrue (said.Contains "/data/home" && said.Contains "/data/tmp") (sprintf "both, said: %s" said)
+
+        // The checks of the places run mkdir, touch and rm. Without one of those, each place
+        // fails for the same reason, and a list of them hides that reason.
+        testCase "a missing program stops the checks of the places" <| fun () ->
+            let policy = { Support.emptyPolicy with Env = Map.ofList [ "HOME", "/data/home" ] }
+            let checks = SandboxVerification.plan [] policy
+            let script = (SandboxVerification.job checks).Script
+            let stop = script.IndexOf "|| exit 1"
+            let home = script.IndexOf "'/data/home'"
+            Expect.isTrue (stop > 0 && stop < home) (sprintf "the stop is before the check of HOME, script: %s" script)
+
+        testCase "a missing program says that the places were not checked" <| fun () ->
+            let policy = { Support.emptyPolicy with Env = Map.ofList [ "HOME", "/data/home" ] }
+            let checks = SandboxVerification.plan [] policy
+            let said = SandboxVerification.explain checks "0"
+            Expect.isTrue (said.Contains "were not checked") (sprintf "said: %s" said)
+
+        testCase "two validations keep the errors of both, in order" <| fun () ->
+            let combined : Validation<int * int> =
+                validation {
+                    let! a = Validation.error "first"
+                    and! b = Validation.error "second"
+                    return (a, b)
+                }
+            Expect.equal combined (Error [ "first"; "second" ]) "both errors"
+
+        testCase "a traverse keeps the error of each item that failed" <| fun () ->
+            let results = [ 1; 2; 3; 4 ] |> Validation.traverse (fun n -> if n % 2 = 0 then Validation.error (string n) else Validation.ok n)
+            Expect.equal results (Error [ "2"; "4" ]) "the even ones, in order"
 
         // A probe that failed in a way this code cannot place still has to produce a
         // sentence. Silence here would be a sandbox refusing to start for no stated reason,
@@ -916,6 +952,7 @@ let private sandboxPolicyTests =
                     Env = Map.ofList [ "HOME", "/data/home"; "TMPDIR", "/data/tmp" ] }
             let checks = SandboxVerification.plan [] policy
             let lines = (SandboxVerification.job checks).Script.Split '\n'
+            let lines = lines |> Array.filter (fun l -> l.Contains "then echo")
             Expect.equal (Array.length lines) (List.length checks) "one line per check"
             checks
             |> List.iter (fun check ->
