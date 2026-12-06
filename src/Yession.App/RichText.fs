@@ -109,16 +109,18 @@ module RichText =
     /// A picture, shown in the conversation rather than named. The link opens it in the pane
     /// like a chip does (`View.contentOpen` reads the hook), and is the picture's own download
     /// with no script.
-    let private pictureWith (count: string option) (ref: ContentRef) : TemplateResult =
+    let private pictureWith (together: ContentRef list) (count: string option) (ref: ContentRef) : TemplateResult =
         let url = RelativeUrl.inDocument DocumentBase.shell (SessionRoute.relative (SessionRoute.Content ref))
         let name = ContentName.ofRef ref
         let badge =
             match count with
             | Some text -> html $"""<span class="{Style.proseGalleryMore}">{text}</span>"""
             | None -> Lit.nothing
-        html $"""<a class="{Style.proseFigure}" href="{url}" download="{name}" data-content="{ContentRef.value ref}"><img class="{Style.proseFigureImage}" src="{url}" alt="{name}" loading="lazy">{badge}</a>"""
+        // The set the pane steps through when this one is opened; a lone picture has none.
+        let set = together |> List.map ContentRef.value |> String.concat " "
+        html $"""<a class="{Style.proseFigure}" href="{url}" download="{name}" data-content="{ContentRef.value ref}" data-gallery="{set}"><img class="{Style.proseFigureImage}" src="{url}" alt="{name}" loading="lazy">{badge}</a>"""
 
-    let private picture (ref: ContentRef) : TemplateResult = pictureWith None ref
+    let private picture (together: ContentRef list) (ref: ContentRef) : TemplateResult = pictureWith together None ref
 
     /// One inline node — a text run under its marks, or a hard break.
     let private inlineNode (chip: ContentRef -> TemplateResult) (node: Node) : TemplateResult =
@@ -163,7 +165,7 @@ module RichText =
         | "paragraph" ->
             match picturesOf node with
             | [] -> html $"""<p class="{Style.proseP}">{inlineContent node}</p>"""
-            | [ ref ] -> html $"""{picture ref}{tail}"""
+            | [ ref ] -> html $"""{picture [] ref}{tail}"""
             | refs ->
                 let shown = if List.length refs > Style.galleryTiles then List.take (Style.galleryTiles - 1) refs else refs
                 // The last tile of a long gallery is the first hidden picture under its count, and
@@ -171,8 +173,8 @@ module RichText =
                 let more =
                     match List.skip (List.length shown) refs with
                     | [] -> Lit.nothing
-                    | hidden -> pictureWith (Some $"+{List.length hidden}") (List.head hidden)
-                html $"""<div class="{Style.proseGallery}">{shown |> List.map picture}{more}</div>{tail}"""
+                    | hidden -> pictureWith refs (Some $"+{List.length hidden}") (List.head hidden)
+                html $"""<div class="{Style.proseGallery}">{shown |> List.map (picture refs)}{more}</div>{tail}"""
         | "heading" ->
             match headingLevel node with
             | 1 -> html $"""<h1 class="{Style.proseH1}">{inlineContent node}</h1>"""

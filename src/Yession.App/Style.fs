@@ -4904,6 +4904,14 @@ module Style =
     /// where the primary pointer is a finger.
     let contentZoomRow = "shrink-0 flex items-center px-3 py-2 " + Stroke.dividerTop + " [@media(pointer:coarse)]:hidden"
     let contentZoomSlider = "w-full accent-blue"
+    /// The file name and the step buttons over a gallery's strip.
+    let contentGalleryBar = "shrink-0 flex items-center gap-2 px-3 py-2 " + Stroke.dividerTop
+    let contentGalleryName = "min-w-0 flex-1 truncate text-center font-light text-small text-ink-dim"
+    /// The strip of thumbnails, scrolling sideways; the one showing is ringed.
+    let contentGalleryStrip = "shrink-0 flex gap-2 overflow-x-auto px-3 py-2 " + Stroke.dividerTop
+    let contentGalleryThumb =
+        "shrink-0 size-14 overflow-hidden rounded-sm opacity-60 aria-current:opacity-100 aria-current:ring-2 aria-current:ring-blue " + focusRingInset
+    let contentGalleryThumbImage = "size-full object-cover"
     /// A markdown file read formatted: the timeline's own prose (`messageBody` and the `prose*`
     /// elements `RichText` draws), in a scrolling box, held to the reading column.
     let contentMarkdown = "flex-1 min-h-0 overflow-auto px-4 py-3 text-body text-ink"

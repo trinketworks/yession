@@ -1909,6 +1909,9 @@ type ClientModel =
       /// The markdown files the reader chose to see as source rather than formatted. Formatted
       /// is the default, so the set holds the exceptions and a file nobody touched is formatted.
       PlainContent : Set<ContentRef>
+      /// The pictures that sat together where the reader last opened one, in order: the
+      /// pane steps through them. Empty when what was opened stood alone.
+      PaneGallery : ContentRef list
       /// The live SCREEN of each terminal, as this client has composed it (Plan 14, stage
       /// 6): the serialized output of an emulator fed the Process's snapshot and every
       /// record since.
@@ -2642,6 +2645,7 @@ type ClientMsg =
     | ContentTextMsg of ContentRef * string option
     /// Flip a markdown file between its source and its formatted read.
     | ToggleContentPlainMsg of ContentRef
+    | PaneGalleryMsg of ContentRef list
     /// The live screen, recomposed (Plan 14, stage 6). Dispatched by the platform half,
     /// which owns the emulator: a screen is a projection an emulator maintains, and the
     /// reducer is pure.
@@ -3235,6 +3239,7 @@ module ClientModel =
           KeyframesAsked = Set.empty
           ContentTexts = Map.empty
           PlainContent = Set.empty
+          PaneGallery = []
           TerminalScreens = Map.empty
           TerminalViewports = Map.empty
           Tabs = []
@@ -5989,6 +5994,7 @@ module ClientModel =
         | ContentTextMsg (file, text) ->
             let state = match text with | Some body -> ContentText.Loaded body | None -> ContentText.Failed
             { model with ContentTexts = Map.add file state model.ContentTexts }
+        | PaneGalleryMsg refs -> { model with PaneGallery = refs }
         | ToggleContentPlainMsg file ->
             { model with
                 PlainContent =

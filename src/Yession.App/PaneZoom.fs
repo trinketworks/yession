@@ -43,7 +43,17 @@ module PaneZoom =
         let hold size at = max (-(reach size)) (min (reach size) at)
         { view with X = hold width (view.X + dx); Y = hold height (view.Y + dy) }
 
+    /// Which way a one-finger swipe steps through a gallery: -1 for the previous picture, 1 for
+    /// the next, 0 for none. Only a swipe that is mostly sideways and long enough counts, and
+    /// only at fit: a zoomed picture's finger is panning it.
+    let swipeStep (view: View) (dx: float, dy: float) : int =
+        if view.Scale > 1. || abs dx < 60. || abs dx < 2. * abs dy then 0
+        elif dx < 0. then 1
+        else -1
+
     let mutable private view = fit
+    let mutable private swipeFrom : (float * float) option = None
+    let mutable private swipeTo = (0., 0.)
     // Where the last touch or drag stood, so a move is the difference. `Spread` is 0 for one
     // finger and for the mouse.
     let mutable private lastAt : (float * float) option = None
@@ -134,11 +144,16 @@ module PaneZoom =
         | 1 ->
             lastAt <- Some (touch.touches.[0].clientX, touch.touches.[0].clientY)
             lastSpread <- 0.
+            if swipeFrom.IsNone then
+                swipeFrom <- lastAt
+                swipeTo <- lastAt.Value
         | 2 ->
             let spread, at = spreadAndMidpoint touch.touches
             lastAt <- Some at
             lastSpread <- spread
-        | _ -> lastAt <- None
+        | _ ->
+            lastAt <- None
+            swipeFrom <- None
 
     /// The fingers moved. Two zoom about their midpoint and drag with it; one drags. The pane
     /// does not scroll under either.
@@ -156,10 +171,30 @@ module PaneZoom =
             | 1 when lastSpread = 0. ->
                 let t = touch.touches.[0]
                 pan box (t.clientX - x, t.clientY - y)
+                swipeTo <- (t.clientX, t.clientY)
                 lastAt <- Some (t.clientX, t.clientY)
             | _ -> ()
         | _ -> ()
 
     /// A finger left: those that remain are the new starting point, so a lifted finger does not
     /// make the picture jump to the other one.
-    let touchEnded (touch: TouchEvent) = touched touch
+    ///
+    /// The last finger leaving ends a swipe: at fit, a sideways one presses the pane's step
+    /// button, which is disabled at either end of the gallery, so nothing happens past it.
+    let touchEnded (touch: TouchEvent) =
+        if touch.touches.Length = 0 then
+            match swipeFrom, EventTargets.asElement touch.currentTarget with
+            | Some (x, y), Some box ->
+                let hook =
+                    match swipeStep view (fst swipeTo - x, snd swipeTo - y) with
+                    | -1 -> Some Dom.Hooks.galleryPrev
+                    | 1 -> Some Dom.Hooks.galleryNext
+                    | _ -> None
+                hook
+                |> Option.bind (fun h ->
+                    box.closest ("[" + Dom.Hooks.contentPane + "]")
+                    |> Option.bind (fun pane -> pane.querySelector ("[" + h + "]") |> Option.ofObj))
+                |> Option.iter (fun button -> (button :?> HTMLElement).click ())
+            | _ -> ()
+            swipeFrom <- None
+        touched touch
