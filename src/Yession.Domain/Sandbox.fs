@@ -629,9 +629,10 @@ type SandboxCheck =
 /// different cause arriving at the same place, turned into a sentence instead of a tool
 /// failing strangely an hour later.
 ///
-/// Ordered most-upstream first, and only the FIRST failure is reported, because the rest are
-/// usually its consequences. A HOME that cannot be written makes half the list fail, and a
-/// report naming all of them buries the one that explains the others.
+/// Ordered most-upstream first, and every failure is reported (`verdict`), so a person who
+/// fixes one sees the others in the same report. One exception: the checks of the programs
+/// come first, and when one fails, nothing after them runs. The checks of the places run
+/// those programs, so each of them would fail for the same reason.
 module SandboxVerification =
 
     /// Shell-quote for `/bin/sh`. Paths here come from an operator's file and a repo's
@@ -739,50 +740,96 @@ module SandboxVerification =
         | SandboxAsk.Readable path -> sprintf "test -r %s" (quoted path)
         | SandboxAsk.Program name -> sprintf "command -v %s" (quoted name)
 
-    /// One job that runs the whole list and names the first thing that failed.
+    /// One job that runs the whole list and names each thing that failed.
     ///
     /// ONE spawn, not one per check. A wrapped spawn costs tens of milliseconds and this runs
     /// on the path to every sandbox start, so a list of twenty checks is the difference
     /// between a rounding error and something a person notices.
     ///
-    /// Exits 0 when everything holds; otherwise prints the index of the first failure and
-    /// exits non-zero, which is the only thing the caller has to parse.
+    /// Exits 0 when everything holds. Otherwise it prints the index of each failure, one a
+    /// line, and exits 1, which is the only thing the caller has to parse. After the checks
+    /// of the programs, it stops when one of them failed (the module says why).
     let job (checks: SandboxCheck list) : SandboxJob =
+        let isProgram (check: SandboxCheck) = match check.Asks with SandboxAsk.Program _ -> true | _ -> false
+        let line index (check: SandboxCheck) =
+            sprintf "if ! { %s; } >/dev/null 2>&1; then echo %d; failed=1; fi" (probe check.Asks) index
+        let indexed = List.indexed checks
+        let programs = indexed |> List.filter (snd >> isProgram)
+        let places = indexed |> List.filter (snd >> isProgram >> not)
         { Script =
-            checks
-            |> List.mapi (fun index check ->
-                sprintf "if ! { %s; } >/dev/null 2>&1; then echo %d; exit 1; fi" (probe check.Asks) index)
+            [ yield "failed="
+              for index, check in programs do
+                  yield line index check
+              if not (List.isEmpty programs) then yield "[ -z \"$failed\" ] || exit 1"
+              for index, check in places do
+                  yield line index check
+              yield "[ -z \"$failed\" ]" ]
             |> String.concat "\n"
           // None: the checks ask for each program (`plan`), and a guard in front would
           // answer before the index that names the check.
           Programs = []
           Arguments = [] }
 
-    /// Whether the probe's output NAMES one of the checks — the difference between a
-    /// verdict (a check ran and failed) and noise (the shell never ran the program:
-    /// a daemon-level exec failure, an empty stream). A caller retries noise and
-    /// believes a verdict.
-    let named (checks: SandboxCheck list) (output: string) : bool =
-        match System.Int32.TryParse (output.Trim ()) with
-        | true, index -> index >= 0 && index < List.length checks
-        | _ -> false
+    /// The lines of the probe's output, each as the index of a check, or `None` for a line
+    /// that names no check.
+    let private indices (checks: SandboxCheck list) (output: string) : (string * int option) list =
+        output.Split '\n'
+        |> Array.map (fun line -> line.Trim ())
+        |> Array.filter (fun line -> line <> "")
+        |> Array.map (fun line ->
+            match System.Int32.TryParse line with
+            | true, index when index >= 0 && index < List.length checks -> line, Some index
+            | _ -> line, None)
+        |> List.ofArray
 
-    /// The sentence for a failure at `index`, or a fallback when the probe said something
-    /// this code cannot place.
-    ///
-    /// Says what nothing after it was checked, because that is true and because a person
-    /// reading one fault out of a list of twenty will otherwise assume the other nineteen
-    /// passed.
+    /// Whether the probe's output NAMES the checks — the difference between a verdict (a
+    /// check ran and failed) and noise (the shell never ran the program: a daemon-level exec
+    /// failure, an empty stream). A caller retries noise and believes a verdict.
+    let named (checks: SandboxCheck list) (output: string) : bool =
+        match indices checks output with
+        | [] -> false
+        | lines -> lines |> List.forall (snd >> Option.isSome)
+
+    /// Each check that the probe's output names as failed, as a sentence, and each line that
+    /// names no check. Every one, not the first: a check holds or it does not, independent of
+    /// the others, so they combine with `and!`.
+    let verdict (checks: SandboxCheck list) (output: string) : Validation<unit> =
+        let lines = indices checks output
+        let failed = lines |> List.choose snd |> Set.ofList
+        let stoppedAfterPrograms =
+            checks
+            |> List.indexed
+            |> List.exists (fun (index, check) ->
+                failed.Contains index && (match check.Asks with SandboxAsk.Program _ -> true | _ -> false))
+        validation {
+            let! _ =
+                checks
+                |> List.indexed
+                |> Validation.traverse (fun (index, check) ->
+                    if failed.Contains index then Validation.error (sprintf "%s. %s" check.What check.Because)
+                    else Validation.ok ())
+            and! _ =
+                lines
+                |> Validation.traverse (fun (line, index) ->
+                    match index with
+                    | Some _ -> Validation.ok ()
+                    | None -> Validation.error (sprintf "a start-up check failed without saying which: %s" line))
+            and! _ =
+                if List.isEmpty lines then Validation.error "a start-up check failed without saying which: it printed nothing"
+                else Validation.ok ()
+            and! _ =
+                if stoppedAfterPrograms then
+                    Validation.error "The places that this sandbox was granted were not checked, because their checks run these programs."
+                else Validation.ok ()
+            return ()
+        }
+
+    /// The sentences of `verdict`, as one refusal.
     let explain (checks: SandboxCheck list) (output: string) : string =
-        let said = output.Trim ()
-        match System.Int32.TryParse said with
-        | true, index when index >= 0 && index < List.length checks ->
-            let check = List.item index checks
-            sprintf "%s. %s Nothing after that was checked." check.What check.Because
-        | _ ->
-            sprintf
-                "a start-up check failed without saying which: %s"
-                (if said = "" then "it printed nothing" else said)
+        match verdict checks output with
+        | Ok () -> "a start-up check failed without saying which"
+        | Error [ one ] -> one
+        | Error many -> sprintf "the start-up check of this sandbox found these faults:\n%s" (many |> List.map (sprintf "- %s") |> String.concat "\n")
 
 /// One confined place to run processes. Created by, and dying with, its session.
 type Sandbox =

@@ -15,6 +15,8 @@
          a resource, used by the client's event-feed transport (and available to any other
          flaky port). -->
     <Compile Include="Resilience.fs" />
+    <!-- A result that keeps every error (`Validation`), and its `and!`. Depends on nothing. -->
+    <Compile Include="Validation.fs" />
     <!-- Time as a port: now, and waiting. Depends on nothing but System. -->
     <Compile Include="Clock.fs" />
     <Compile Include="Identity.fs" />
