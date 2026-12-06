@@ -33,12 +33,17 @@ let private sandboxAnswering (answer: (OutputStream * string -> unit) -> Async<R
       SpawnBytes = fun _ _ -> async { return Error "no byte spawn in this fixture" }
       SpawnPty = None
       Shell = None
-      Jobs = None
       Dispose = fun () -> async { return () } }
 
 /// A sandbox whose verification program reports the check at `index` as the first failure —
 /// which is what the real program prints, so the index this writes and the index `explain`
 /// reads have to agree or these tests go red.
+/// Where the check of HOME is in a session's plan: after the checks of the programs that
+/// yession's jobs run, which come first.
+let private homeCheckAt (programs: string list) (policy: SandboxPolicy) : int =
+    SandboxVerification.plan programs policy
+    |> List.findIndex (fun check -> match check.Asks with SandboxAsk.Writable path -> path.Contains "home" | _ -> false)
+
 let private failingAt (index: int) : Sandbox =
     sandboxAnswering (fun onChunk ->
         async {
@@ -807,13 +812,16 @@ let private sandboxPolicyTests =
         // The order is the whole design. A HOME that cannot be written makes half the list
         // fail, so it goes first and only the first failure is reported — a report naming all
         // twenty buries the one that explains the other nineteen.
-        testCase "the checks lead with the two places every toolchain writes" <| fun () ->
+        testCase "after the programs, the checks lead with the two places every toolchain writes" <| fun () ->
             let policy =
                 { Support.emptyPolicy with
                     WritePaths = [ "/data/workspace" ]
                     ReadPaths = [ "/opt/tools" ]
                     Env = Map.ofList [ "HOME", "/data/home"; "TMPDIR", "/data/tmp" ] }
-            match SandboxVerification.plan policy |> List.map (fun c -> c.What) with
+            let places =
+                SandboxVerification.plan [] policy
+                |> List.filter (fun c -> match c.Asks with SandboxAsk.Program _ -> false | _ -> true)
+            match places |> List.map (fun c -> c.What) with
             | first :: second :: rest ->
                 Expect.isTrue (first.Contains "/data/home") (sprintf "HOME first, said: %s" first)
                 Expect.isTrue (second.Contains "/data/tmp") (sprintf "then TMPDIR, said: %s" second)
@@ -831,8 +839,36 @@ let private sandboxPolicyTests =
                 { Support.emptyPolicy with
                     WritePaths = [ "/data/workspace" ]
                     ReadPaths = [ "/data/workspace"; "/opt/tools" ] }
-            let mentions = SandboxVerification.plan policy |> List.filter (fun c -> c.What.Contains "/data/workspace")
+            let mentions = SandboxVerification.plan [] policy |> List.filter (fun c -> c.What.Contains "/data/workspace")
             Expect.equal (List.length mentions) 1 "once, as a write"
+
+        // A sandbox on the host has on PATH only its grants. A program that yession's own jobs
+        // run and that the operator did not grant fails the sandbox's start, with its name,
+        // before any other check runs it.
+        testCase "the checks ask first for each program that yession's jobs run" <| fun () ->
+            let policy = { Support.emptyPolicy with WritePaths = [ "/data/workspace" ] }
+            let asked =
+                SandboxVerification.plan FileJobs.programs policy
+                |> List.takeWhile (fun c -> match c.Asks with SandboxAsk.Program _ -> true | _ -> false)
+                |> List.choose (fun c -> match c.Asks with SandboxAsk.Program name -> Some name | _ -> None)
+            Expect.isEmpty
+                (List.except asked FileJobs.programs)
+                (sprintf "each program of the file tools, before the places, asked: %A" asked)
+
+        // The programs of a job are read off the jobs, so a job that runs a new program is
+        // asked for at the start without a list to keep beside it.
+        testCase "the programs of the file tools are the programs their jobs run" <| fun () ->
+            let job = FileJobs.search "x" (PathOperand.ofPath "/w") None
+            Expect.isTrue (List.contains "grep" FileJobs.programs && List.contains "grep" job.Programs) "grep, from search"
+
+        // The job asks for its programs before its script runs. The answer for a missing one
+        // is a sentence that names it, for the agent to tell a person.
+        testCase "a job names a program that its sandbox does not have, and exits 127" <| fun () ->
+            let exec = SandboxJob.exec TerminalShell.posix None (FileJobs.read (PathOperand.ofPath "/w/f"))
+            let script = exec.Arguments |> List.find (fun a -> a.Contains "command -v")
+            Expect.isTrue
+                (script.Contains "command -v 'cat'" && script.Contains "exit 127" && script.Contains "this sandbox has no cat on its PATH")
+                (sprintf "asks for cat first, said: %s" script)
 
         // Nothing is enforced, so nothing can fail — and a check that always passes reads as
         // coverage while being none.
@@ -842,7 +878,7 @@ let private sandboxPolicyTests =
                     Filesystem = Unconfined
                     WritePaths = [ "/data/workspace" ]
                     Env = Map.ofList [ "HOME", "/data/home" ] }
-            Expect.equal (SandboxVerification.plan policy) [] "no confinement, no claim to check"
+            Expect.equal (SandboxVerification.plan [] policy) [] "no confinement, no claim to check"
 
         // What a person actually reads. The probe exits with a number and says nothing; the
         // sentence has to come from the plan, and it has to say that the rest went unchecked
@@ -850,8 +886,8 @@ let private sandboxPolicyTests =
         testCase "the first failure is explained in the words of whoever has to fix it" <| fun () ->
             let policy =
                 { Support.emptyPolicy with Env = Map.ofList [ "HOME", "/data/home" ] }
-            let checks = SandboxVerification.plan policy
-            let said = SandboxVerification.explain checks "0"
+            let checks = SandboxVerification.plan [] policy
+            let said = SandboxVerification.explain checks (string (homeCheckAt [] policy))
             Expect.isTrue (said.Contains "/data/home") (sprintf "names the path, said: %s" said)
             Expect.isTrue (said.Contains "$HOME") (sprintf "and why it matters, said: %s" said)
             Expect.isTrue (said.Contains "Nothing after that was checked")
@@ -861,7 +897,7 @@ let private sandboxPolicyTests =
         // sentence. Silence here would be a sandbox refusing to start for no stated reason,
         // which is the exact fault the whole check exists to remove.
         testCase "a failure it cannot place still says something" <| fun () ->
-            let checks = SandboxVerification.plan { Support.emptyPolicy with Env = Map.ofList [ "HOME", "/h" ] }
+            let checks = SandboxVerification.plan [] { Support.emptyPolicy with Env = Map.ofList [ "HOME", "/h" ] }
             let said = SandboxVerification.explain checks ""
             Expect.isTrue (said.Contains "without saying which") (sprintf "said: %s" said)
 
@@ -878,7 +914,7 @@ let private sandboxPolicyTests =
                     WritePaths = [ "/data/one"; "/data/two" ]
                     ReadPaths = [ "/opt/three" ]
                     Env = Map.ofList [ "HOME", "/data/home"; "TMPDIR", "/data/tmp" ] }
-            let checks = SandboxVerification.plan policy
+            let checks = SandboxVerification.plan [] policy
             let lines = (SandboxVerification.job checks).Script.Split '\n'
             Expect.equal (Array.length lines) (List.length checks) "one line per check"
             checks
@@ -886,7 +922,8 @@ let private sandboxPolicyTests =
                 let path =
                     match check.Asks with
                     | SandboxAsk.Writable path
-                    | SandboxAsk.Readable path -> path
+                    | SandboxAsk.Readable path
+                    | SandboxAsk.Program path -> path
                 let line = lines |> Array.find (fun l -> l.Contains (sprintf "'%s'" path))
                 let echoed = line.Substring(line.IndexOf "echo " + 5).Split ';' |> Array.head
                 let said = SandboxVerification.explain checks echoed
@@ -905,7 +942,7 @@ let private sandboxPolicyTests =
                         Env = Map.ofList [ "HOME", "/data/home" ] }
                 // A shell that fails the FIRST check and no other, which is what a real
                 // unwritable HOME does.
-                match! Yession.Session.SessionEnvironment.verify policy (failingAt 0) with
+                match! Yession.Session.SessionEnvironment.verify policy (failingAt (homeCheckAt FileJobs.programs policy)) with
                 | Ok () -> failwith "expected the sandbox to be refused"
                 | Error reason ->
                     Expect.isTrue (reason.Contains "/data/home")
@@ -1193,22 +1230,6 @@ let private sandboxPolicyTests =
                 (Sandboxes.SrtSandbox.installPrefix "/usr/bin/node")
                 None
                 "and a one-segment prefix is dropped: /usr is the platform's to name, not an install's"
-
-        // A sandbox reads the job program from the directories of its modules, and from no
-        // directory above them. In a checkout, a directory above them holds the data of a
-        // session, and on Linux a read path over a write path makes the write path read-only.
-        testCase "the job program is read from the directories of its modules, and nothing above them" <| fun () ->
-            let modules =
-                Map.ofList
-                    [ "/work/out/app/SandboxJob.js", "import { run } from \"./SandboxJobs.js\";"
-                      "/work/out/app/SandboxJobs.js",
-                      "import { a } from \"../src/Domain/Sandbox.js\";\nimport { b } from \"../fable_modules/lib/List.js\";"
-                      "/work/out/src/Domain/Sandbox.js", "import { b } from \"../../fable_modules/lib/List.js\";"
-                      "/work/out/fable_modules/lib/List.js", "export const b = 1;" ]
-            Expect.equal
-                (Sandboxes.JobProgram.directoriesOf (fun file -> Map.tryFind file modules) "/work/out/app/SandboxJob.js")
-                [ "/work/out/app"; "/work/out/fable_modules/lib"; "/work/out/src/Domain" ]
-                "each directory that holds a module, and not /work/out, where the data of a session can be"
 
         // What an operator hands out is a RESOURCE somebody selects, and it arrives through
         // the policy. This list is only the platform's own and the runtimes this process
@@ -1735,7 +1756,7 @@ let private environmentRecordingTests =
                 let sessionId = SessionId.create "unverified-1" |> expect
                 let log =
                     Yession.Session.InMemoryEventLog.create sessionId (fun () -> DateTimeOffset.UtcNow)
-                let creating : CreateSandbox = fun _ -> async { return Ok (failingAt 0) }
+                let creating : CreateSandbox = fun _ -> async { return Ok (failingAt (homeCheckAt FileJobs.programs { Support.emptyPolicy with Env = Map.ofList [ "HOME", "/data/home" ] })) }
                 let environment =
                     Yession.Session.SessionEnvironment.create
                         log creating policyWithAHome None "scripted" "env-unverified-1"

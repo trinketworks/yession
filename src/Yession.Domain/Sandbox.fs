@@ -549,89 +549,48 @@ type PtyHandle =
       Exited : Async<SandboxRun> }
 
 /// A piece of yession's own work inside a sandbox, such as a read of a file or a start-up
-/// check. It runs in one of two forms: as a script for a shell, or as a verb of yession's
-/// own job program (`SandboxJobs` in the host, run by its entry `SandboxJob.js`).
+/// check: a script for `/bin/sh`, and the programs that the script runs from PATH.
 ///
-/// The job program is for a sandbox on the host. Such a sandbox has on PATH only what an
-/// operator grants, and yession needs no grant for its own work: the interpreter and the
-/// job program are files that each such sandbox can read and run by their paths
-/// (`Sandbox.Jobs`). So the work uses no `cat`, `mkdir` or `find` of the host, and none of
-/// the shims of the developer tools of Apple. The script is for a container. A container
-/// has the shell and the tools of its image, and its image has no program of yession.
-///
-/// The two forms do the same work and answer in the same way: the same exit codes, the
-/// same text on stdout, and an error on stderr in the form `<path>: <reason>`. A caller
-/// reads one answer and does not know which form ran.
+/// A sandbox on the host (srt, seatbelt) has on PATH only what an operator grants. So the
+/// programs of a job are a demand on the operator, and the job names them: the start-up
+/// check asks for each one (`SandboxVerification.plan`), and the job asks again before its
+/// script runs (`SandboxJob.exec`). A container has the programs of its image.
 type SandboxJob =
     { /// The job as a `/bin/sh` script. Its arguments are `$1`, `$2` and so on.
       Script : string
-      /// The job as a verb of the job program.
-      Verb : JobVerb
-      /// The arguments, as the argv elements that the two forms receive.
+      /// The programs that the script runs from PATH. A builtin of the shell is not one.
+      Programs : string list
+      /// The arguments of the script.
       Arguments : string list }
-
-/// The verbs of yession's job program, one for each job. The program reads its first
-/// argument as one of them (`JobVerb.parse`).
-and [<RequireQualifiedAccess>] JobVerb =
-    | Read
-    | ReadBase64
-    | Write
-    | Variable
-    | Search
-    | Find
-    | Weigh
-    | Copy
-    | Check
-
-/// How a sandbox on the host runs yession's job program: the interpreter, and the entry of
-/// the program, each by its absolute path.
-type JobRunner = { Interpreter : string; Entry : string }
-
-[<RequireQualifiedAccess>]
-module JobVerb =
-
-    let all =
-        [ JobVerb.Read; JobVerb.ReadBase64; JobVerb.Write; JobVerb.Variable; JobVerb.Search
-          JobVerb.Find; JobVerb.Weigh; JobVerb.Copy; JobVerb.Check ]
-
-    /// The verb as the argument that names it.
-    let word (verb: JobVerb) : string =
-        match verb with
-        | JobVerb.Read -> "read"
-        | JobVerb.ReadBase64 -> "read-base64"
-        | JobVerb.Write -> "write"
-        | JobVerb.Variable -> "variable"
-        | JobVerb.Search -> "search"
-        | JobVerb.Find -> "find"
-        | JobVerb.Weigh -> "weigh"
-        | JobVerb.Copy -> "copy"
-        | JobVerb.Check -> "check"
-
-    /// The verb that an argument names, if it names one.
-    let parse (text: string) : JobVerb option = all |> List.tryFind (fun verb -> word verb = text)
 
 [<RequireQualifiedAccess>]
 module SandboxJob =
 
-    /// The process that runs `job` in a sandbox, bare (`Direct`): the job program under
-    /// `jobs` when the sandbox has one, and the script under `shell` when it has none.
+    /// Shell-quote for `/bin/sh`.
+    let private quoted (value: string) : string = "'" + value.Replace ("'", "'\\''") + "'"
+
+    /// What a job says when its sandbox has no `program` on PATH. It names the program and
+    /// who supplies it, because an agent reads it and tells a person.
+    let missing (program: string) : string =
+        sprintf
+            "this sandbox has no %s on its PATH, and yession's file tools run it. On the host, an operator grants a program with an exec resource that names it. In a container, the image supplies it."
+            program
+
+    /// The process that runs `job` in a sandbox, bare (`Direct`), under `shell`.
     ///
-    /// `NODE_OPTIONS` is empty, so a value of the sandbox (a repo can set it) adds no module
-    /// and no flag to yession's own program.
-    let exec (jobs: JobRunner option) (shell: TerminalShell) (workingDirectory: string option) (job: SandboxJob) : SandboxExec =
-        match jobs with
-        | Some runner ->
-            { Executable = runner.Interpreter
-              Arguments = [ runner.Entry; JobVerb.word job.Verb ] @ job.Arguments
-              Env = Map.ofList [ "NODE_OPTIONS", "" ]
-              WorkingDirectory = workingDirectory
-              Via = Direct }
-        | None ->
-            { Executable = shell.Executable
-              Arguments = shell.Arguments @ [ job.Script; "sh" ] @ job.Arguments
-              Env = Map.empty
-              WorkingDirectory = workingDirectory
-              Via = Direct }
+    /// Before the script, the job asks `command -v` (a builtin) for each of its programs. A
+    /// program that is not there ends the job with exit 127 and `missing` on stderr, so the
+    /// reason is one sentence and not the error of whichever program failed first.
+    let exec (shell: TerminalShell) (workingDirectory: string option) (job: SandboxJob) : SandboxExec =
+        let guards =
+            job.Programs
+            |> List.map (fun program ->
+                sprintf "command -v %s >/dev/null 2>&1 || { echo %s >&2; exit 127; }" (quoted program) (quoted (missing program)))
+        { Executable = shell.Executable
+          Arguments = shell.Arguments @ [ String.concat "\n" (guards @ [ job.Script ]); "sh" ] @ job.Arguments
+          Env = Map.empty
+          WorkingDirectory = workingDirectory
+          Via = Direct }
 
 /// What a start-up check asks of one path.
 [<RequireQualifiedAccess>]
@@ -642,6 +601,8 @@ type SandboxAsk =
     | Writable of path: string
     /// The path can be read.
     | Readable of path: string
+    /// The program is on PATH (`command -v`).
+    | Program of name: string
 
 /// One thing that has to be true before a sandbox is worth handing to anybody.
 ///
@@ -676,7 +637,11 @@ module SandboxVerification =
     /// Shell-quote for `/bin/sh`. Paths here come from an operator's file and a repo's
     /// selection, so they are not trusted to be free of spaces — or of quotes.
     let private quoted (value: string) : string =
-        "'" + value.Replace ("'", "'\''") + "'"
+        "'" + value.Replace ("'", "'\\''") + "'"
+
+    /// The programs that the checks run from PATH (`probe`). `test`, `[` and `:` are
+    /// builtins of the shell.
+    let private ownPrograms : string list = [ "mkdir"; "touch"; "rm" ]
 
     /// The checks for this policy, in the order they should run.
     ///
@@ -686,7 +651,12 @@ module SandboxVerification =
     /// Deliberately not checked: whether an endpoint answers. That is seconds per host, and
     /// it turns a registry having a bad minute into a sandbox that refuses to start — a check
     /// that fails when the thing checked is fine is worse than no check at all.
-    let plan (policy: SandboxPolicy) : SandboxCheck list =
+    ///
+    /// `programs` are the programs that yession's own jobs run (`FileJobs.programs`). The
+    /// check asks for each of them first, with the programs of the check itself
+    /// (`programs` here), because a sandbox without them fails every other check and
+    /// every file tool.
+    let plan (programs: string list) (policy: SandboxPolicy) : SandboxCheck list =
         match policy.Filesystem with
         // Nothing to verify where nothing is enforced. A check that always passes reads as
         // coverage and is not.
@@ -722,7 +692,14 @@ module SandboxVerification =
                 { What = sprintf "%s cannot be read" path
                   Asks = SandboxAsk.Readable path
                   Because = "It was granted to this sandbox. A grant that is not held is the fault this check exists for." }
-            [ match home with
+            let onPath (program: string) =
+                { What = sprintf "the sandbox has no %s on its PATH" program
+                  Asks = SandboxAsk.Program program
+                  Because =
+                    "yession's file tools and this check run it. On the host, an operator grants a program with an exec resource that names it. In a container, the image supplies it." }
+            [ for program in List.distinct (ownPrograms @ programs) do
+                  yield onPath program
+              match home with
               | Some path ->
                   yield writable "the sandbox's home" path
                             "Every toolchain keeps state under $HOME. A tool given a home it cannot touch fails where a tool given none would have fallen back."
@@ -754,14 +731,7 @@ module SandboxVerification =
                 "d=%s; if [ -d \"$d\" ] || [ ! -e \"$d\" ]; then mkdir -p \"$d\" && touch \"$d/.yession-check\" && rm -f \"$d/.yession-check\"; elif [ -f \"$d\" ]; then : >> \"$d\"; else test -e \"$d\"; fi"
                 (quoted path)
         | SandboxAsk.Readable path -> sprintf "test -r %s" (quoted path)
-
-    /// The checks as the arguments of the job program (`JobVerb.Check`): a letter for the
-    /// ask, then the path. The program asks what `probe` asks, with the same three shapes of
-    /// a writable path.
-    let private asked (ask: SandboxAsk) : string list =
-        match ask with
-        | SandboxAsk.Writable path -> [ "w"; path ]
-        | SandboxAsk.Readable path -> [ "r"; path ]
+        | SandboxAsk.Program name -> sprintf "command -v %s" (quoted name)
 
     /// One job that runs the whole list and names the first thing that failed.
     ///
@@ -777,8 +747,10 @@ module SandboxVerification =
             |> List.mapi (fun index check ->
                 sprintf "if ! { %s; } >/dev/null 2>&1; then echo %d; exit 1; fi" (probe check.Asks) index)
             |> String.concat "\n"
-          Verb = JobVerb.Check
-          Arguments = checks |> List.collect (fun check -> asked check.Asks) }
+          // None: the checks ask for each program (`plan`), and a guard in front would
+          // answer before the index that names the check.
+          Programs = []
+          Arguments = [] }
 
     /// Whether the probe's output NAMES one of the checks — the difference between a
     /// verdict (a check ran and failed) and noise (the shell never ran the program:
@@ -833,11 +805,6 @@ type Sandbox =
       /// for the dialects it can instrument and says which it found. `None` is the host,
       /// srt and seatbelt backends — the session's own `/bin/sh` is the right answer there.
       Shell : TerminalShell option
-      /// How yession runs its own work in this sandbox (`SandboxJob`): the interpreter that
-      /// runs the session and the entry of the job program. The host, srt and seatbelt
-      /// backends give it, and each such sandbox can read both files. `None` is a
-      /// container, whose work runs under its shell.
-      Jobs : JobRunner option
       Dispose : unit -> Async<unit> }
 
 /// Create a sandbox under a policy. The policy is assembled fresh per creation —

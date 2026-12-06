@@ -658,7 +658,7 @@ let private packageJson (version: string) =
   "bin": {
 %s
   },
-  "files": ["bin/", "manager.js", "session.js", "enter.js", "SandboxHost.js", "SandboxSupervisor.js", "SandboxJob.js", "assets/", "README.md", "npm-shrinkwrap.json"],
+  "files": ["bin/", "manager.js", "session.js", "enter.js", "SandboxHost.js", "SandboxSupervisor.js", "assets/", "README.md", "npm-shrinkwrap.json"],
   "engines": { "node": ">=24.14" },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "%s",
@@ -691,7 +691,7 @@ let private assemble (version: string) =
         failwith "stage: no version (pass one, or set YESSION_VERSION)"
 
     // The entries of the bins. The asset set checks itself, in `buildAssets`, against its declaration.
-    for required in [ "app/out/Main.js"; "app/SessionMain.js"; "app/Enter.js"; "app/SandboxHost.js"; "app/SandboxSupervisor.js"; "app/SandboxJob.js" ] do
+    for required in [ "app/out/Main.js"; "app/SessionMain.js"; "app/Enter.js"; "app/SandboxHost.js"; "app/SandboxSupervisor.js" ] do
         if not (File.Exists (Path.Combine (repoRoot, required))) then
             failwithf "missing %s after compile" required
 
@@ -712,9 +712,6 @@ let private assemble (version: string) =
     // The supervisor of a seatbelt sandbox, one process inside each such sandbox. Not a bin
     // either, and found beside the session's own file in the same way.
     bundle version "app/SandboxSupervisor.js" "SandboxSupervisor.js"
-    // The job program of a sandbox on the host: yession's own work inside it, such as a read
-    // of a file. Not a bin either, and found beside the session's own file in the same way.
-    bundle version "app/SandboxJob.js" "SandboxJob.js"
 
     // The asset set, copied whole (read package-relative at runtime by `Assets.load`). A
     // directory rather than a list of files, because which files a build ships is the BUILD's
@@ -1048,37 +1045,38 @@ let build () =
 // and a local `start`/`dev`'s. A session's own sandboxes are the ones its operator declares,
 // so without one it would have no `default` to open a terminal in.
 //
-// That operator also grants the dev shell's coreutils to `default`. A confined sandbox has
-// only its grants on PATH (`policyFor` in `app/Sandboxes.fs`), and a terminal case runs
-// `sleep` and `seq` in it. The grant is a store path, which a file in the tree cannot name.
-// So the profile is `tests/resources.yaml` with that grant written in, under `tests/out`.
+// That operator also grants the dev shell's base tools to `default`, as `tools`. A confined
+// sandbox has only its grants on PATH (`policyFor` in `app/Sandboxes.fs`). yession's file
+// tools run coreutils, grep and find there (`FileJobs.programs`), and terminal cases run
+// `sleep` and `seq`. A grant is a store path, which a file in the tree cannot name. So the
+// profile is `tests/resources.yaml` with that grant written in, under `tests/out`.
 let ownProfile () : string =
     let source = Path.Combine (repoRoot, "tests", "resources.yaml")
-    let sleep =
+    let directories =
         (Environment.GetEnvironmentVariable "PATH" |> Option.ofObj |> Option.toList)
         |> List.collect (fun path -> path.Split ':' |> List.ofArray)
-        |> List.map (fun dir -> Path.Combine (dir, "sleep"))
-        |> List.tryFind File.Exists
-    match sleep with
-    | None -> source
-    | Some found ->
-        // An exec grant names the file the kernel checks, never a link to it.
-        let leaf =
+    // One leaf for each package: its directory goes on PATH, and every program beside it.
+    // An exec grant names the file the kernel checks, never a link to it.
+    let leaf (program: string) =
+        match directories |> List.map (fun dir -> Path.Combine (dir, program)) |> List.tryFind File.Exists with
+        | None -> failwithf "no %s on PATH, and the suites' profile grants it to `default`" program
+        | Some found ->
             match (FileInfo found).ResolveLinkTarget true with
             | null -> Path.GetFullPath found
             | target -> target.FullName
-        let text = File.ReadAllText source
-        let granted =
-            text
-                .Replace("\nresources:\n", sprintf "\nresources:\n  coreutils:\n    exec: [ %s ]\n" leaf)
-                .Replace("wants: [ github-git ]", "wants: [ github-git, coreutils ]")
-        if granted.Contains "exec:" && granted.Contains "github-git, coreutils" then
-            let written = Path.Combine (repoRoot, "tests", "out", "resources.yaml")
-            Directory.CreateDirectory (Path.GetDirectoryName written) |> ignore
-            File.WriteAllText (written, granted)
-            written
-        else
-            failwithf "%s changed shape: it has no `resources:` line or no `wants: [ github-git ]` for the coreutils grant" source
+    let leaves = [ "sleep"; "grep"; "find" ] |> List.map leaf |> List.distinct |> String.concat ", "
+    let text = File.ReadAllText source
+    let granted =
+        text
+            .Replace("\nresources:\n", sprintf "\nresources:\n  tools:\n    exec: [ %s ]\n" leaves)
+            .Replace("wants: [ github-git ]", "uses: [ tools ]\n    wants: [ github-git ]")
+    if granted.Contains "exec:" && granted.Contains "uses: [ tools ]" then
+        let written = Path.Combine (repoRoot, "tests", "out", "resources.yaml")
+        Directory.CreateDirectory (Path.GetDirectoryName written) |> ignore
+        File.WriteAllText (written, granted)
+        written
+    else
+        failwithf "%s changed shape: it has no `resources:` line or no `wants: [ github-git ]` for the tools grant" source
 
 let private underOwnProfile () =
     Environment.SetEnvironmentVariable ("YESSION_SESSION_RESOURCES", ownProfile ())
