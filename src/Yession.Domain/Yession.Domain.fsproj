@@ -49,6 +49,7 @@
     <Compile Include="FilesFacts.fs" />
     <!-- An artifact version shared into the session: the act, and what the log keeps of it. -->
     <Compile Include="ArtifactFacts.fs" />
+    <Compile Include="GalleryFacts.fs" />
     <!-- A button pressed on an agent's surface: the act, and the answer it carried. -->
     <Compile Include="SurfaceFacts.fs" />
     <!-- The agent asking a person to let it use their own connection while they are away,

@@ -165,6 +165,10 @@ type SessionEvent =
     // distinguishes them (`ArtifactShared`) and the bytes are immutable once written — so there
     // is no later event about this version to reconcile with this one.
     | ArtifactShared of ArtifactShared
+    // Artifacts put into a named gallery, or taken out of one. Like a tab, it is a thing laid
+    // out for the readers and not a thing said, so it folds into the timeline's gallery
+    // state and not into the conversation the agent is fed (`Galleries`).
+    | GalleryEdited of GalleryEdited
     // What the agent put in front of the people here, and took back (Plan 20). The log rather
     // than the sync doc, because this is a thing that HAPPENED and the log is what every
     // client already folds: a tab opened before somebody arrived is in their strip when they

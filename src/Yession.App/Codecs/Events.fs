@@ -1590,6 +1590,21 @@ module Events =
                   ArtifactShared.Digest = get.Required.Field "digest" (Codec.viaSmartCtor ContentDigest.create Decode.string)
                   ArtifactShared.Actor = get.Required.Field "actor" Codec.actor.Decode }) }
 
+    let private galleryEdited : Codec<GalleryEdited> =
+        let items = Decode.list (Codec.viaSmartCtor ContentRef.create Decode.string)
+        let itemsOut (refs: ContentRef list) = refs |> List.map (ContentRef.value >> Encode.string) |> Encode.list
+        { Encode =
+            fun (g: GalleryEdited) ->
+                Encode.object
+                    [ "name", Encode.string (GalleryName.value g.Name)
+                      "added", itemsOut g.Added
+                      "removed", itemsOut g.Removed ]
+          Decode =
+            Decode.object (fun get ->
+                { GalleryEdited.Name = get.Required.Field "name" (Codec.viaSmartCtor GalleryName.create Decode.string)
+                  GalleryEdited.Added = get.Optional.Field "added" items |> Option.defaultValue []
+                  GalleryEdited.Removed = get.Optional.Field "removed" items |> Option.defaultValue [] }) }
+
     let private surfaceActionTaken : Codec<Yession.Domain.Surfaces.SurfaceActionTaken> =
         { Encode =
             fun (a: Yession.Domain.Surfaces.SurfaceActionTaken) ->
@@ -1947,6 +1962,8 @@ module Events =
                     Encode.object [ "type", Encode.string "fileChanged"; "payload", fileChanged.Encode p ]
                 | SessionEvent.ArtifactShared p ->
                     Encode.object [ "type", Encode.string "artifactShared"; "payload", artifactShared.Encode p ]
+                | SessionEvent.GalleryEdited p ->
+                    Encode.object [ "type", Encode.string "galleryEdited"; "payload", galleryEdited.Encode p ]
                 | SessionEvent.TabOpened p ->
                     Encode.object [ "type", Encode.string "tabOpened"; "payload", tabOpened.Encode p ]
                 | SessionEvent.TabClosed p ->
@@ -2057,6 +2074,7 @@ module Events =
                     Decode.field "payload" sandboxWayWithdrawn.Decode |> Decode.map SessionEvent.SandboxWayWithdrawn
                 | "shellProfileSet" -> Decode.field "payload" shellProfileSet.Decode |> Decode.map ShellProfileSet
                 | "fileChanged" -> Decode.field "payload" fileChanged.Decode |> Decode.map SessionEvent.FileChanged
+                | "galleryEdited" -> Decode.field "payload" galleryEdited.Decode |> Decode.map SessionEvent.GalleryEdited
                 | "tabOpened" -> Decode.field "payload" tabOpened.Decode |> Decode.map SessionEvent.TabOpened
                 | "tabClosed" -> Decode.field "payload" tabClosed.Decode |> Decode.map SessionEvent.TabClosed
                 | "artifactShared" ->

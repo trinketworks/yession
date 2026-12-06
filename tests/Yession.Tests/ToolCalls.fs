@@ -191,7 +191,8 @@ let private servicesOver (service: Repos.ReposService) : Commands.CommandService
       NoteSetup = fun _ _ _ _ -> async { return () }
       Refold = fun _ _ -> async { return () }
       NoteTabOpened = fun _ _ _ -> async { return () }
-      NoteTabClosed = fun _ _ -> async { return () } }
+      NoteTabClosed = fun _ _ -> async { return () }
+      NoteGalleryEdited = fun _ _ -> async { return () } }
 
 /// The same, with a shell profile already set for the default sandbox — a session where
 /// somebody has already said where terminals start.
@@ -1313,6 +1314,36 @@ let private paneTests =
                 Expect.equal view (ViewingFile (Content.ContentRef.create "artifacts/chart.png" |> expect)) "the file asked for"
                 Expect.isFalse focus "opening is not showing"
                 Expect.stringContains (answered answer) "file:///artifacts/chart.png" "the address it opened"
+            }
+
+          testCaseAsync "edit_gallery records what was added and removed, by artifact address" <|
+            async {
+                let edits = ResizeArray<GalleryEdited> ()
+                let services =
+                    { servicesOver (reposAnswering (fun _ -> async { return Error "not part of this test" })) with
+                        NoteGalleryEdited = fun edit _ -> async { edits.Add edit } }
+                let session = openToolSession services
+                let! answer =
+                    session.Call
+                        "edit_gallery"
+                        """{"name":"trip","add":["file:///artifacts/a.png","artifacts/b.png/0001-ab12cd"],"remove":["file:///artifacts/c.png"]}"""
+                let edit = Seq.exactlyOne edits
+                Expect.equal (GalleryName.value edit.Name) "trip" "the gallery"
+                Expect.equal (edit.Added |> List.map Content.ContentRef.value) [ "artifacts/a.png"; "artifacts/b.png/0001-ab12cd" ] "in the order given"
+                Expect.equal (edit.Removed |> List.map Content.ContentRef.value) [ "artifacts/c.png" ] "and what went out"
+                Expect.stringContains (answered answer) "added 2, removed 1" "what was asked"
+            }
+
+          testCaseAsync "edit_gallery refuses what is not an artifact, and records nothing" <|
+            async {
+                let edits = ResizeArray<GalleryEdited> ()
+                let services =
+                    { servicesOver (reposAnswering (fun _ -> async { return Error "not part of this test" })) with
+                        NoteGalleryEdited = fun edit _ -> async { edits.Add edit } }
+                let session = openToolSession services
+                let! answer = session.Call "edit_gallery" """{"name":"trip","add":["file:///repos/x/README.md"]}"""
+                Expect.isEmpty edits "nothing reached the log"
+                Expect.stringContains (answered answer) "is not an artifact" "said why"
             }
 
           testCaseAsync "focus_tab is the same act, asked to take the screen" <|

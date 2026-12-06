@@ -1014,6 +1014,15 @@ let private commandServices : Commands.CommandServices =
                 | Some log ->
                     let! _ = log.Append actor (SessionEvent.TabClosed { TabClosed.Ref = view })
                     return ()
+            }
+      NoteGalleryEdited =
+        fun edit actor ->
+            async {
+                match openedLog with
+                | None -> return ()
+                | Some log ->
+                    let! _ = log.Append actor (SessionEvent.GalleryEdited edit)
+                    return ()
             } }
 
 /// The credential a party's calls on the provider run on (Plan 08): the session's own
