@@ -3773,7 +3773,13 @@ module Style =
     /// fill, so pictures of any aspect line up, and the pane shows the whole one on a press.
     let proseGallery =
         "grid grid-cols-2 md:grid-cols-3 gap-1 [&:not(:first-child)]:mt-2 "
-        + "[&>a]:w-full [&>a:not(:first-child)]:mt-0 [&_img]:h-32 [&_img]:w-full [&_img]:object-cover"
+        + "[&>a]:relative [&>a]:w-full [&>a:not(:first-child)]:mt-0 [&_img]:h-32 [&_img]:w-full [&_img]:object-cover"
+    /// The most tiles a gallery draws. A longer one draws one fewer picture and ends in a tile
+    /// that counts the rest.
+    let galleryTiles = 8
+    /// The count over the last tile: the picture behind it is dimmed so the number reads.
+    let proseGalleryMore =
+        "absolute inset-0 flex items-center justify-center bg-surface-2/70 text-ink text-lg font-semibold"
     /// A GFM table (`RichText`). The wrapper carries the horizontal scroll — WCAG 1.4.10's own
     /// exemption from reflow is two-dimensional content such as a table, so a wide one scrolls
     /// rather than shrinking its cells past reading — and the `[&:not(:first-child)]:mt-2`
