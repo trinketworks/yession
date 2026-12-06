@@ -916,6 +916,27 @@ let private sandboxPolicyTests =
             let said = SandboxVerification.explain checks "0"
             Expect.isTrue (said.Contains "were not checked") (sprintf "said: %s" said)
 
+        // Each missing program has the same cause and the same remedy. A sentence for each
+        // repeated the remedy once for each program (eleven times, in session
+        // F3BTA7BN056TKEDQ0K7B9EZT0R).
+        testCase "the programs that are missing share one remedy" <| fun () ->
+            let checks = SandboxVerification.plan [ "cat"; "grep" ] Support.emptyPolicy
+            let said = SandboxVerification.explain checks "0\n1\n2\n3\n4\n"
+            let times = said.Split "exec resource" |> Array.length |> fun parts -> parts - 1
+            Expect.equal times 1 (sprintf "said: %s" said)
+
+        testCase "the programs that are missing are each named" <| fun () ->
+            let checks = SandboxVerification.plan [ "cat"; "grep" ] Support.emptyPolicy
+            let said = SandboxVerification.explain checks "0\n1\n2\n3\n4\n"
+            Expect.isTrue ([ "mkdir"; "touch"; "rm"; "cat"; "grep" ] |> List.forall said.Contains) (sprintf "said: %s" said)
+
+        // The PATH shows what the sandbox holds. With it, a sandbox that selected no grant
+        // of the tools is plain from the refusal alone.
+        testCase "a missing program names the PATH that was searched" <| fun () ->
+            let policy = { Support.emptyPolicy with Env = Map.ofList [ "PATH", "/nix/store/x-nix/bin" ] }
+            let said = SandboxVerification.explain (SandboxVerification.plan [] policy) "0"
+            Expect.isTrue (said.Contains "/nix/store/x-nix/bin") (sprintf "said: %s" said)
+
         testCase "two validations keep the errors of both, in order" <| fun () ->
             let combined : Validation<int * int> =
                 validation {

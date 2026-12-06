@@ -538,7 +538,7 @@ let private macCases () =
             do! host.Stop ()
             match wrote with
             | Ok () -> failwith "a sandbox with no program on PATH wrote a file"
-            | Error reason -> Expect.stringContains reason "the sandbox has no mkdir on its PATH" "the first program, by name"
+            | Error reason -> Expect.stringContains reason "the sandbox has no mkdir, " "the first program, by name"
         })
 
         // A Mac has two ways to ask for a home. A program built on CoreFoundation does not
