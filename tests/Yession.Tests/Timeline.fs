@@ -5587,6 +5587,15 @@ let private contentChipTests =
             Expect.equal (rendered.Split("<img").Length - 1) 2 "both drawn"
             Expect.isTrue (rendered.Contains (Style.proseGallery.Substring(0, 20))) "in one grid"
 
+        testCase "a gallery of more than eight ends in a tile that counts the rest" <| fun () ->
+            let lines n = [ for i in 1 .. n -> $"file:///artifacts/p{i}.png/0000-aaaaaa" ] |> String.concat "\n"
+            let eight = Support.renderTemplate (RichText.render markerChip (lines 8))
+            Expect.equal (eight.Split("<img").Length - 1) 8 "eight are all drawn"
+            Expect.isFalse (eight.Contains "+") "and none is counted"
+            let eleven = Support.renderTemplate (RichText.render markerChip (lines 11))
+            Expect.equal (eleven.Split("<img").Length - 1) 8 "eleven draw eight tiles"
+            Expect.isTrue (eleven.Contains "+4") "the last counts the four past the seven shown"
+
         testCase "a pinch holds the point under the fingers and never shrinks the picture" <| fun () ->
             // Fingers 100px apart about (200, 300) spread to 200px about the same point: twice
             // the size, and the picture's corner at (100, 250) moves to (0, 200) so the point

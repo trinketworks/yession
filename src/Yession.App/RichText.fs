@@ -109,10 +109,16 @@ module RichText =
     /// A picture, shown in the conversation rather than named. The link opens it in the pane
     /// like a chip does (`View.contentOpen` reads the hook), and is the picture's own download
     /// with no script.
-    let private picture (ref: ContentRef) : TemplateResult =
+    let private pictureWith (count: string option) (ref: ContentRef) : TemplateResult =
         let url = RelativeUrl.inDocument DocumentBase.shell (SessionRoute.relative (SessionRoute.Content ref))
         let name = ContentName.ofRef ref
-        html $"""<a class="{Style.proseFigure}" href="{url}" download="{name}" data-content="{ContentRef.value ref}"><img class="{Style.proseFigureImage}" src="{url}" alt="{name}" loading="lazy"></a>"""
+        let badge =
+            match count with
+            | Some text -> html $"""<span class="{Style.proseGalleryMore}">{text}</span>"""
+            | None -> Lit.nothing
+        html $"""<a class="{Style.proseFigure}" href="{url}" download="{name}" data-content="{ContentRef.value ref}"><img class="{Style.proseFigureImage}" src="{url}" alt="{name}" loading="lazy">{badge}</a>"""
+
+    let private picture (ref: ContentRef) : TemplateResult = pictureWith None ref
 
     /// One inline node — a text run under its marks, or a hard break.
     let private inlineNode (chip: ContentRef -> TemplateResult) (node: Node) : TemplateResult =
@@ -158,7 +164,15 @@ module RichText =
             match picturesOf node with
             | [] -> html $"""<p class="{Style.proseP}">{inlineContent node}</p>"""
             | [ ref ] -> html $"""{picture ref}{tail}"""
-            | refs -> html $"""<div class="{Style.proseGallery}">{refs |> List.map picture}</div>{tail}"""
+            | refs ->
+                let shown = if List.length refs > Style.galleryTiles then List.take (Style.galleryTiles - 1) refs else refs
+                // The last tile of a long gallery is the first hidden picture under its count, and
+                // pressing it opens that picture in the pane.
+                let more =
+                    match List.skip (List.length shown) refs with
+                    | [] -> Lit.nothing
+                    | hidden -> pictureWith (Some $"+{List.length hidden}") (List.head hidden)
+                html $"""<div class="{Style.proseGallery}">{shown |> List.map picture}{more}</div>{tail}"""
         | "heading" ->
             match headingLevel node with
             | 1 -> html $"""<h1 class="{Style.proseH1}">{inlineContent node}</h1>"""
