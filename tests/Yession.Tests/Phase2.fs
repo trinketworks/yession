@@ -1578,6 +1578,12 @@ let private sandboxPolicyTests =
             let policy = hostFamilyPolicy SrtBackend (Map.ofList [ "PATH", "/usr/bin" ]) [ Exec "/nix/store/abc/bin/git" ]
             Expect.isTrue (List.contains "/nix/store/abc/bin/git" policy.ReadPaths) "the binary that PATH finds can be read"
 
+        // Its directory goes on PATH, so each program beside it is found there. A program
+        // that PATH finds and the sandbox cannot read is a program that is not there.
+        testCase "the directory of a granted executable is readable in its sandbox" <| fun () ->
+            let policy = hostFamilyPolicy SrtBackend Map.empty [ Exec "/nix/store/abc/bin/coreutils" ]
+            Expect.isTrue (List.contains "/nix/store/abc/bin" policy.ReadPaths) "the links beside the binary can be read"
+
         // A repo's `workdir` is validated in two places before it gets here — the decoder
         // refuses an absolute path, `toRequest` clamps it at the checkout — and for a while
         // the policy then dropped it, so all that validation guarded a key with no effect.

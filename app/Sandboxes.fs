@@ -808,7 +808,16 @@ let grantsFrom (leaves: ResourceLeaf list) : Result<GrantedLeaves, string> =
             // sandbox through its declaration, provided and lent there (`SelectionGrant`).
             | Variable (_, VariableValue.Composed _)
             | Variable (_, VariableValue.Token _) -> fold acc rest
-            | Exec path -> fold { acc with Reads = path :: acc.Reads } rest
+            // The file, and its directory. The directory goes on PATH (`grantedPath`), so a
+            // program beside the file is found there, and the sandbox must read it to run it.
+            // A package of coreutils is one binary with a link for each program: measured on
+            // seatbelt, a grant of the binary alone left `mkdir`, a link beside it, not found.
+            | Exec path ->
+                let directory =
+                    match path.LastIndexOf '/' with
+                    | index when index > 0 -> [ path.Substring (0, index) ]
+                    | _ -> []
+                fold { acc with Reads = directory @ path :: acc.Reads } rest
             // Only the container backend can hold one — everywhere else the realisation
             // withheld it before this fold ran — so this channel is filled exactly where
             // it can be consumed.

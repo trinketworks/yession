@@ -575,6 +575,31 @@ let private macCases () =
         // names that path too, and xcrun does not go through the link. xcrun also reads
         // the `Info.plist` of the Xcode bundle, above the developer directory. So when the
         // developer directory is in a bundle, the grant is the bundle.
+        // An exec grant reads the file and its directory (`Sandboxes.policyFor`), and the
+        // directory goes on PATH. A package of coreutils is one binary with a link for each
+        // program, and the links are what PATH finds. This asks the kernel's side: that a
+        // link beside the binary runs, behind this profile, when the directory is granted.
+        testCaseAsync "a program that is a link beside a granted binary runs" (async {
+            let workspace = freshDir ()
+            let directory = workspace + "/tools/bin"
+            TestFiles.ensureDir directory
+            // A script, not a copy of a binary of the system: macOS ends a copy of one of
+            // its own binaries with SIGKILL.
+            TestFiles.write (directory + "/tool") "#!/bin/sh\necho \"$@\"\n"
+            TestFiles.makeExecutable (directory + "/tool")
+            TestFiles.symlink "tool" (directory + "/beside")
+            let policy = policyIn (workspace + "/work")
+            TestFiles.ensureDir (workspace + "/work")
+            let! sandbox =
+                startSandbox
+                    { policy with
+                        ReadPaths = policy.ReadPaths @ [ directory; directory + "/tool" ]
+                        Env = policy.Env |> Map.add "PATH" directory }
+            let! run, out, err = shell sandbox "beside found"
+            do! sandbox.Dispose ()
+            Expect.equal (exitCode run, out.Trim ()) (0, "found") (sprintf "the link ran the binary, and stderr said: %s" err)
+        })
+
         testCaseAsync "xcrun keeps its cache where its sandbox names it, and says no error" (async {
             let workspace = freshDir ()
             let policy = policyIn workspace
