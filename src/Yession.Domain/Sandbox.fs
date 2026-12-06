@@ -699,11 +699,17 @@ module SandboxVerification =
                 { What = sprintf "%s cannot be read" path
                   Asks = SandboxAsk.Readable path
                   Because = "It was granted to this sandbox. A grant that is not held is the fault this check exists for." }
+            // The PATH goes in the sentence. A session once lacked every program because its
+            // checkout predated the line that selected the grant: the PATH (the nix profile,
+            // nix and git, and no tools) said so at once, and nothing else in the refusal did.
+            let path = policy.Env |> Map.tryFind "PATH" |> Option.defaultValue "(not set)"
             let onPath (program: string) =
                 { What = sprintf "the sandbox has no %s on its PATH" program
                   Asks = SandboxAsk.Program program
                   Because =
-                    "yession's file tools and this check run it. On the host, an operator grants a program with an exec resource that names it. In a container, the image supplies it." }
+                    sprintf
+                        "Its PATH is %s. yession's file tools and this check run these programs. On the host, an operator grants a program with an exec resource that names it, and the sandbox selects that resource with `uses:` or `wants:`. In a container, the image supplies them."
+                        path }
             [ for program in required programs do
                   yield onPath program
               match home with
@@ -790,24 +796,36 @@ module SandboxVerification =
         | [] -> false
         | lines -> lines |> List.forall (snd >> Option.isSome)
 
-    /// Each check that the probe's output names as failed, as a sentence, and each line that
-    /// names no check. Every one, not the first: a check holds or it does not, independent of
-    /// the others, so they combine with `and!`.
+    /// Each fault that the probe's output names, as a sentence, and each line that names no
+    /// check. Every one, not the first: a check holds or it does not, independent of the
+    /// others, so they combine with `and!`.
+    ///
+    /// The programs that are missing make ONE sentence. Each has the same cause and the same
+    /// remedy, and a sentence for each repeated the remedy eleven times when a sandbox held
+    /// none of them.
     let verdict (checks: SandboxCheck list) (output: string) : Validation<unit> =
         let lines = indices checks output
         let failed = lines |> List.choose snd |> Set.ofList
-        let stoppedAfterPrograms =
-            checks
-            |> List.indexed
-            |> List.exists (fun (index, check) ->
-                failed.Contains index && (match check.Asks with SandboxAsk.Program _ -> true | _ -> false))
+        let failedChecks = checks |> List.indexed |> List.filter (fst >> failed.Contains) |> List.map snd
+        let missing =
+            failedChecks |> List.choose (fun check -> match check.Asks with SandboxAsk.Program name -> Some (name, check) | _ -> None)
+        let places = failedChecks |> List.filter (fun check -> match check.Asks with SandboxAsk.Program _ -> false | _ -> true)
+        let named (names: string list) =
+            match List.rev names with
+            | [] -> ""
+            | [ one ] -> one
+            | last :: before -> sprintf "%s and %s" (before |> List.rev |> String.concat ", ") last
         validation {
             let! _ =
-                checks
-                |> List.indexed
-                |> Validation.traverse (fun (index, check) ->
-                    if failed.Contains index then Validation.error (sprintf "%s. %s" check.What check.Because)
-                    else Validation.ok ())
+                match missing with
+                | [] -> Validation.ok ()
+                | (_, first) :: _ ->
+                    Validation.error (
+                        sprintf
+                            "the sandbox has no %s on its PATH. %s The places that this sandbox was granted were not checked, because their checks run these programs."
+                            (named (List.map fst missing))
+                            first.Because)
+            and! _ = places |> Validation.traverse (fun check -> Validation.error (sprintf "%s. %s" check.What check.Because))
             and! _ =
                 lines
                 |> Validation.traverse (fun (line, index) ->
@@ -816,10 +834,6 @@ module SandboxVerification =
                     | None -> Validation.error (sprintf "a start-up check failed without saying which: %s" line))
             and! _ =
                 if List.isEmpty lines then Validation.error "a start-up check failed without saying which: it printed nothing"
-                else Validation.ok ()
-            and! _ =
-                if stoppedAfterPrograms then
-                    Validation.error "The places that this sandbox was granted were not checked, because their checks run these programs."
                 else Validation.ok ()
             return ()
         }
