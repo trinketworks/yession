@@ -4365,10 +4365,12 @@ module View =
                     | ContentKind.Markdown ->
                         mouse.preventDefault ()
                         let together =
-                            (el.getAttribute Dom.Hooks.gallery |> Option.ofObj |> Option.defaultValue "")
-                                .Split ([| ' ' |], System.StringSplitOptions.RemoveEmptyEntries)
-                            |> Array.choose (fun path -> ContentRef.create path |> Result.toOption)
-                            |> List.ofArray
+                            match el.getAttribute Dom.Hooks.gallery |> Option.ofObj with
+                            | None -> []
+                            | Some paths ->
+                                paths.Split ([| ' ' |], System.StringSplitOptions.RemoveEmptyEntries)
+                                |> Array.choose (fun path -> ContentRef.create path |> Result.toOption)
+                                |> List.ofArray
                         dispatch (PaneGalleryMsg together)
                         dispatch (OpenPreviewMsg (Preview.ofSubject (PreviewSubject.Content ref)))
         // `tabindex="-1"`: never a Tab stop, but somewhere for focus to land when the jump
