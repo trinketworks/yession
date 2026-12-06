@@ -616,6 +616,12 @@ module Dom =
         let content = "data-content"
         /// The picture itself, when the pane can draw the file. Its value is the content path.
         let contentImage = "data-content-image"
+        /// On a picture in a conversation's gallery: the paths of all of them, space apart, so
+        /// the pane can step through the set the reader opened one of.
+        let gallery = "data-gallery"
+        /// The pane's step to the previous and next picture; a swipe presses them.
+        let galleryPrev = "data-gallery-prev"
+        let galleryNext = "data-gallery-next"
         /// The box the pane's picture is shown in, which the zoom gestures are heard on.
         let contentBox = "data-content-box"
         /// The pane's zoom slider.
@@ -1086,6 +1092,8 @@ module Dom =
         /// for a kind this build cannot draw.
         let download = "Download"
         let zoom = "Zoom"
+        let previousPicture = "Previous picture"
+        let nextPicture = "Next picture"
         /// The action that shows a markdown file as its source instead of formatted.
         let contentPlain = "Plain text"
         /// What a markdown file's pane says while its text is on its way, and when it is not

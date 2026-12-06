@@ -5616,6 +5616,20 @@ let private contentChipTests =
             Expect.equal (PaneZoom.panBy size PaneZoom.fit (30., 30.)) PaneZoom.fit "fit has nowhere to pan"
             Expect.equal (PaneZoom.panBy size doubled (500., -500.)) { Scale = 2.; X = 100.; Y = -50. } "pan held in the box"
 
+        testCase "a swipe steps through the gallery only at fit and only when mostly sideways" <| fun () ->
+            let zoomed = { PaneZoom.fit with Scale = 2. }
+            Expect.equal (PaneZoom.swipeStep PaneZoom.fit (-100., 10.)) 1 "left goes to the next"
+            Expect.equal (PaneZoom.swipeStep PaneZoom.fit (100., 10.)) -1 "right goes back"
+            Expect.equal (PaneZoom.swipeStep PaneZoom.fit (30., 0.)) 0 "too short"
+            Expect.equal (PaneZoom.swipeStep PaneZoom.fit (100., 80.)) 0 "too diagonal"
+            Expect.equal (PaneZoom.swipeStep zoomed (-100., 0.)) 0 "zoomed pans instead"
+
+        testCase "pictures of a gallery carry the set the pane steps through" <| fun () ->
+            let rendered = Support.renderTemplate (RichText.render markerChip "file:///artifacts/a.png/0000-aaaaaa\nfile:///artifacts/b.png/0000-bbbbbb")
+            Expect.stringContains rendered "data-gallery=\"artifacts/a.png/0000-aaaaaa artifacts/b.png/0000-bbbbbb\"" "each tile names both"
+            let alone = Support.renderTemplate (RichText.render markerChip "file:///artifacts/a.png/0000-aaaaaa")
+            Expect.stringContains alone "data-gallery=\"\"" "a lone picture has no set"
+
         testCase "an image address next to a sentence line is not a gallery" <| fun () ->
             let rendered = Support.renderTemplate (RichText.render markerChip "look:\nfile:///artifacts/a.png/0000-aaaaaa")
             Expect.isFalse (rendered.Contains "<img") "a paragraph with words stays a paragraph"

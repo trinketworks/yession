@@ -4364,6 +4364,14 @@ module View =
                     | ContentKind.Image _
                     | ContentKind.Markdown ->
                         mouse.preventDefault ()
+                        let together =
+                            match el.getAttribute Dom.Hooks.gallery |> Option.ofObj with
+                            | None -> []
+                            | Some paths ->
+                                paths.Split ([| ' ' |], System.StringSplitOptions.RemoveEmptyEntries)
+                                |> Array.choose (fun path -> ContentRef.create path |> Result.toOption)
+                                |> List.ofArray
+                        dispatch (PaneGalleryMsg together)
                         dispatch (OpenPreviewMsg (Preview.ofSubject (PreviewSubject.Content ref)))
         // `tabindex="-1"`: never a Tab stop, but somewhere for focus to land when the jump
         // control that brought the reader here goes away under their hand (`composerTray`).
@@ -5259,7 +5267,7 @@ module View =
             <a class="{Style.paneToolbarAct}" href="{url}" download="{ContentName.ofRef ref}" target="_blank"
                data-content-download="{ContentRef.value ref}">{Dom.Text.download}</a>"""
 
-    let private paneContentView (model: ClientModel) (ref: ContentRef) : TemplateResult =
+    let private paneContentView (dispatch: ClientMsg -> unit) (model: ClientModel) (ref: ContentRef) : TemplateResult =
         let url = RelativeUrl.inDocument DocumentBase.shell (SessionRoute.relative (SessionRoute.Content ref))
         let name = ContentName.ofRef ref
         // The download is NOT here: it is a verb about the thing on screen, and those are the
@@ -5267,6 +5275,32 @@ module View =
         // carried its own copy would be the one kind whose verbs moved when you opened it.
         match ContentName.kind ref with
         | ContentKind.Image _ ->
+            let thumbUrl (r: ContentRef) = RelativeUrl.inDocument DocumentBase.shell (SessionRoute.relative (SessionRoute.Content r))
+            let open' (r: ContentRef) = dispatch (OpenPreviewMsg (Preview.ofSubject (PreviewSubject.Content r)))
+            // Stepping stops at the ends: a swipe past the last picture goes nowhere.
+            let gallery =
+                match List.tryFindIndex ((=) ref) model.PaneGallery with
+                | Some at when List.length model.PaneGallery > 1 ->
+                    let all = model.PaneGallery
+                    let step offset = List.tryItem (at + offset) all
+                    let previous (target: ContentRef option) =
+                        match target with
+                        | Some r -> html $"""<button type="button" class="{Style.paneToolbarAct}" data-gallery-prev aria-label="{Dom.Text.previousPicture}" @click={Ev(fun _ -> open' r)}>‹</button>"""
+                        | None -> html $"""<button type="button" class="{Style.paneToolbarAct}" data-gallery-prev aria-label="{Dom.Text.previousPicture}" disabled>‹</button>"""
+                    let next (target: ContentRef option) =
+                        match target with
+                        | Some r -> html $"""<button type="button" class="{Style.paneToolbarAct}" data-gallery-next aria-label="{Dom.Text.nextPicture}" @click={Ev(fun _ -> open' r)}>›</button>"""
+                        | None -> html $"""<button type="button" class="{Style.paneToolbarAct}" data-gallery-next aria-label="{Dom.Text.nextPicture}" disabled>›</button>"""
+                    let thumb (r: ContentRef) =
+                        html $"""<button type="button" class="{Style.contentGalleryThumb}" aria-current="{if r = ref then "true" else "false"}" aria-label="{ContentName.ofRef r}" data-gallery-thumb="{ContentRef.value r}" @click={Ev(fun _ -> open' r)}><img class="{Style.contentGalleryThumbImage}" src="{thumbUrl r}" alt="" loading="lazy"></button>"""
+                    html $"""
+                        <div class="{Style.contentGalleryBar}">
+                          {previous (step -1)}
+                          <span class="{Style.contentGalleryName}" data-gallery-name>{name}</span>
+                          {next (step 1)}
+                        </div>
+                        <div class="{Style.contentGalleryStrip}">{all |> List.map thumb}</div>"""
+                | _ -> Lit.nothing
             html $"""
                 <section class="{Style.paneBody}" data-pane-content="{ContentRef.value ref}">
                   <div class="{Style.contentImageBox}" data-content-box
@@ -5282,6 +5316,7 @@ module View =
                     <input type="range" min="1" max="{string PaneZoom.maxScale}" step="0.01" value="1" class="{Style.contentZoomSlider}"
                            aria-label="{Dom.Text.zoom}" data-content-zoom @input={Ev PaneZoom.slid}>
                   </div>
+                  {gallery}
                 </section>"""
         // Formatted by the timeline's own renderer, so a README reads as a message does. A
         // reference inside it is the chip a message would draw; pressing one downloads, since
@@ -6022,7 +6057,7 @@ module View =
             match preview.Subject with
             | PreviewSubject.Block (terminalId, blockId) -> paneBlockView model preview terminalId blockId
             | PreviewSubject.Stretch stretch -> paneStretchView model preview stretch
-            | PreviewSubject.Content ref -> paneContentView model ref
+            | PreviewSubject.Content ref -> paneContentView dispatch model ref
         // The way back to a terminal's newest output, for a reader who scrolled up through
         // it: the chat's float, over the scroller it brings back. On screen while that reader
         // is far back from the end (`ClientModel.offersLatest`).
