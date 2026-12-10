@@ -71,7 +71,7 @@ jobs:
     timeout-minutes: 48
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31.11.3
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
         with:
           extra_nix_config: |
             experimental-features = nix-command flakes
@@ -97,7 +97,7 @@ jobs:
       # own copy of this file. So the token is a secret of the `cache` environment, whose
       # deployment branches are master alone, and every job that pushes declares it. A branch
       # cannot reach an environment secret that only master may use.
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         continue-on-error: true
         with:
           name: yession
@@ -207,7 +207,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31.11.3
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
         with:
           extra_nix_config: |
             experimental-features = nix-command flakes
@@ -218,7 +218,7 @@ jobs:
       # exactly as many as a cold one, while Linux went 99 -> 0. Two jobs sharing one repository's
       # Actions cache is what provoked it, and no amount of retrying fixes a rate limit.
       # Read-only, as the Linux job's step says; release.yml's `package-nix` darwin leg fills it.
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         continue-on-error: true
         with:
           name: yession
