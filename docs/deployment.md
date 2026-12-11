@@ -740,9 +740,10 @@ What each part gives:
   host, so such a peer proves no name.
 - **`serve --for --trusted`** lets that login in with no key, because the host already
   proved the name. The policy of the tailnet for the ports is thus the full list of who can
-  enter. `--trusted` needs a sandbox that runs as root. With no `--trusted`, `serve --for`
-  lets the login in only with a key from its own file. The keys are on a read-only mount,
-  so the sandbox cannot add one.
+  enter. `--trusted` needs a sandbox that runs as root, or a user whose password field in
+  `/etc/passwd` the image left empty. With no `--trusted`, `serve --for` lets the login in
+  only with a key from its own file. The keys are on a read-only mount, so the sandbox
+  cannot add one.
 - **The session** records `sandboxEntered` and `sandboxLeft` for each connection, and the
   list of places on its page says who is in a sandbox now.
 - **`--address`** puts the command line on the page of the session, on the sandbox, so a

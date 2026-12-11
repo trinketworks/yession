@@ -12,7 +12,8 @@
 #                     `authorized_keys.d` is beside this script, only the keys in the file
 #                     `authorized_keys.d/LOGIN` can log in. See "the keys of one person".
 #   --trusted         the host proved who the person is, so the person logs in with no key.
-#                     Needs `--for`. See "a login with no key".
+#                     Needs `--for`, and root or an account with no password. See "a login
+#                     with no key".
 #   --prepare         make the host key and keep the PATH of this run, then stop. See "a
 #                     sandbox with a slow entrypoint".
 #   --prepared        use the PATH that `--prepare` kept, and not the PATH of this run.
@@ -114,16 +115,41 @@ keys=${1:-${YESSION_SSH_AUTHORIZED_KEYS:-$here/authorized_keys}}
 # enters with a name of its choice and no key. docs/deployment.md says what the host must
 # then do.
 #
-# sshd accepts `none` only for an account whose password is empty, so this script empties
-# the password of root. It can do that only in a sandbox that runs as root.
+# sshd accepts `none` only for an account whose password is empty. In a sandbox that runs
+# as root, this script empties the password of root (see "a sandbox that runs as root").
+# A sandbox that runs as another user can not change a password, and its sshd can not read
+# /etc/shadow, so sshd reads the password field of /etc/passwd. The image empties that field
+# when it is built, for example:
+#
+#   RUN useradd -m dev && sed -i 's/^dev:x:/dev::/' /etc/passwd
+#
+# The account then has no password in each program that reads /etc/passwd. The sandbox is
+# the account's own, so this gives nobody a way in that the door does not give.
 if [ "$trusted" = yes ]; then
     if [ -z "$login" ]; then
         say '--trusted needs --for, the name that the host proved.'
         exit 64
     fi
     if [ "$(id -u)" != 0 ]; then
-        say '--trusted needs a sandbox that runs as root. This sandbox does not.'
-        exit 78
+        user=$(id -un 2>/dev/null || true)
+        field=unknown
+        if [ -n "$user" ] && [ -r /etc/passwd ]; then
+            while IFS=: read -r name password _; do
+                if [ "$name" = "$user" ]; then
+                    field=$password
+                    break
+                fi
+            done < /etc/passwd
+        fi
+        if [ "$field" = unknown ]; then
+            say "--trusted as the user $(id -u) needs its entry in /etc/passwd, and this sandbox has none."
+            exit 78
+        fi
+        if [ -n "$field" ]; then
+            say "--trusted as $user needs an account with no password: sshd accepts a login with no key only for an empty password field."
+            say "The field of $user in /etc/passwd is not empty. The image empties it when it is built, or the sandbox runs as root."
+            exit 78
+        fi
     fi
     keys=none
 elif [ -n "$login" ] && [ -d "$here/authorized_keys.d" ]; then
