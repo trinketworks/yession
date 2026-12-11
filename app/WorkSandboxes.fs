@@ -321,7 +321,8 @@ let private missing (reason: string) : SessionEnvironment.SessionEnvironment =
       Stop = fun () -> async { return () }
       CurrentRef = fun () -> None
       Shell = fun () -> None
-      Realisation = fun () -> [] }
+      Realisation = fun () -> []
+      WriteScope = fun () -> None }
 
 let create (config: WorkSandboxesConfig) : Async<WorkSandboxes> =
     async {

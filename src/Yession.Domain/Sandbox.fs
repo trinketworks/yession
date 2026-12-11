@@ -872,6 +872,13 @@ type Sandbox =
       /// for the dialects it can instrument and says which it found. `None` is the host,
       /// srt and seatbelt backends — the session's own `/bin/sh` is the right answer there.
       Shell : TerminalShell option
+      /// The directories where a write outlives the process that made it, when this
+      /// backend keeps a write anywhere else only until that process exits instead of
+      /// refusing it: srt on Linux mounts a tmpfs of the process's own over each
+      /// directory the policy does not grant. Each is a real path, as `pwd -P` in the
+      /// sandbox prints it. `None` is a backend that refuses such a write (seatbelt, srt on
+      /// macOS) or keeps it (a container, the host).
+      WriteScope : string list option
       Dispose : unit -> Async<unit> }
 
 /// Create a sandbox under a policy. The policy is assembled fresh per creation —

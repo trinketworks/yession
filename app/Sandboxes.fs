@@ -1617,6 +1617,7 @@ module HostSandbox =
                                         return Pty.spawn executable arguments cwd env cols rows onOutput
                                     })
                           Shell = None
+                          WriteScope = None
                           Dispose = fun () -> async { children.KillAll () } }
             }
 
@@ -2647,6 +2648,7 @@ module DockerSandbox =
                                   SpawnBytes = spawnBytes
                                   SpawnPty = Some spawnPty
                                   Shell = Some shell
+                                  WriteScope = None
                                   Dispose = dispose }
                 with ex -> return Error (sprintf "docker sandbox failed: %s" ex.Message)
             }
@@ -3614,6 +3616,15 @@ module SrtSandbox =
                                                 with ex -> return Error ex.Message
                                             })
                                   Shell = None
+                                  // srt's read-deny tmpfs over `/`'s children is writable on
+                                  // Linux. Seatbelt refuses the same write on macOS.
+                                  WriteScope =
+                                    if platform () = Node.Base.Platform.Darwin then None
+                                    else
+                                        policy.WritePaths @ [ SessionLayout.tmpDir () ]
+                                        |> List.map (fun path -> Fs.canonical path |> Option.defaultValue path)
+                                        |> List.distinct
+                                        |> Some
                                   // The host goes with the sandbox: its manager — the proxies
                                   // and bridges every command here reached the network through
                                   // — confined this sandbox and nothing else.
@@ -4167,6 +4178,7 @@ module SeatbeltSandbox =
                                           SpawnBytes = spawnBytes
                                           SpawnPty = None
                                           Shell = None
+                                          WriteScope = None
                                           // The stop is the end of the supervisor's input: the
                                           // supervisor ends each process of the sandbox, and
                                           // leaves. The registry then holds a supervisor only if
