@@ -393,16 +393,15 @@ module Marks =
     /// nothing for expansion to do. First, because expansion happens as each line is
     /// READ: the line that turns it off is the one line it still applies to.
     ///
-    /// bash and zsh number their primary prompts (`MarkPromptStart`), each where a redraw
+    /// Every dialect numbers its primary prompts (`MarkPromptStart`), each where a redraw
     /// does not move the number. bash counts in `PS1` itself: readline redraws the prompt
     /// it already expanded, and a line refused for a `!` event is answered by a prompt
     /// expanded again WITHOUT `PROMPT_COMMAND` running. zsh counts in `precmd` and reads
     /// the count through `psvar`, because zle expands the prompt again to redraw it, and
     /// `%v` needs no `PROMPT_SUBST`. Index 99 keeps clear of the low slots themes use.
-    /// The `sh` dialect has no count: its prompt runs in a command substitution, where
-    /// nothing it adds to survives. dash does not redraw; bash running as `sh` does.
+    /// The `sh` dialect counts in `PS1` too, between its two command substitutions: a
+    /// count inside one does not persist. dash does not redraw; bash running as `sh` does.
     let rcFor (shell: string) (nonce: string) : ShellInstrumentation option =
-        let promptStart = emit nonce "A"
         // Armed BEFORE `PS1` in every dialect, so it adds no prompt cycle after the first
         // `A`: the prompts the bootstrap still owes once the terminal is ready are counted
         // from the `PS1` line on (`promptsOwedBy`), and a line ahead of it costs that count
@@ -467,7 +466,7 @@ module Marks =
             // is no `preexec` to hang `C` on at all — and it is exactly why the probe decides
             // by observation rather than by shell name.
             //
-            // BOTH marks go through `printf`, in one command substitution, and that is the
+            // BOTH marks go through `printf`, never as literal `\033` text, and that is the
             // whole of what makes this dialect work anywhere. PS1 is expanded by the SHELL,
             // and interpreting a `\033` written into a prompt is a bash extension: dash does
             // not have it, and dash is `/bin/sh` on Debian and Ubuntu. So an `A` left as
@@ -508,7 +507,9 @@ module Marks =
                           " __y_c() { __y_r=$?; command -p printf '" + commandStart + "'; return $__y_r; }"
                           " " + envFunction
                           " PS2='$(command -p printf \"\\001" + continuation + "\\002\")'\"$PS2\""
-                          " PS1='$(command -p printf \"\\001" + commandDone + promptStart + "\\002\" $?)'" ] }
+                          " PS1='$(command -p printf \"\\001" + commandDone
+                            + emit nonce "A;n=\" $?)$((__y_p+=1))$(command -p printf \""
+                            + "\\002\")'" ] }
         | _ -> None
 
     /// The line typed at an instrumented shell to run `command` as a block, with its stdin
