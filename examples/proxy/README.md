@@ -81,6 +81,9 @@ Last, make the ingress once, as root. The `serve` config persists in tailscaled'
 
 ```sh
 sudo tailscale serve --bg --https=8321 unix:/var/lib/yession/proxy.sock
+# or, to pass the caller's app capabilities on as the claims (Tailscale 1.92 and later):
+sudo tailscale serve --bg --https=8321 --accept-app-caps=example.com/cap/yession \
+  unix:/var/lib/yession/proxy.sock
 ```
 
 Tailscale 1.98.9 and later run a socket target only from a root `serve`, and the sandboxed

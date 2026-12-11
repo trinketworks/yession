@@ -113,6 +113,11 @@ The last section holds trust boundaries as sharp as the first section's.
     connection's peer, so the subject comes from the connection and not from a header. The
     recorded alternative is a signed-JWT header strategy against an operator JWKS
     (`Fable.Jose.jwtVerify` is already bound).
+  - **The claims on the HTTP door are recorded, not policy.** The example proxy forwards
+    Tailscale's app capabilities as `x-yession-user-claims`, and the Manager keeps them in
+    `UserClaims.Extra`. No rule reads them, while the session's door admits an entry by a grant
+    in the same object (`YESSION_SESSION_GRANT_CLAIM`). Tailscale encodes a value that is not
+    ASCII as RFC 2047 words, and the Manager records the claims as they arrive, not decoded.
 - **No `nonce` in ID tokens yet, and the flow makes that tolerable.** The ID token never passes
   through the browser. The confidential RP redeems the code over its own back channel, with its
   client secret plus the PKCE verifier, so no injected-token path exists for a nonce to close. A
