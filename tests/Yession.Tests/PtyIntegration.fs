@@ -474,7 +474,7 @@ let private refusedLineTests =
         // the shell redraws its idle prompt for the SIGWINCH after the line is on its way.
         // The first block takes the bootstrap's leftover prompts, so the second block's
         // line is the only one owed a prompt when the redraw arrives.
-        for shell, label in [ TerminalShell.bash, "bash"; TerminalShell.zsh, "zsh" ] do
+        for shell, label in [ TerminalShell.bash, "bash"; TerminalShell.zsh, "zsh"; TerminalShell.posix, "sh" ] do
             testCaseAsync (sprintf "%s: a block typed straight after a resize runs, though the shell redraws its prompt" label) <|
                 withShellTerminal shell SessionTerminals.BlockLoans.none (fun _ -> async { return () }) (label + "-redraw") (fun terminals id _ log _ _ ->
                     async {

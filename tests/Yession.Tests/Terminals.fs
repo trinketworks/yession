@@ -887,7 +887,11 @@ let private markTests =
                 (Marks.rcFor "sh" nonce |> Option.get).Rc.Split '\n'
                 |> Array.find (fun line -> line.StartsWith " PS1=")
             Expect.isFalse (prompt.Contains "\\007'") "no mark is left outside the printf for the shell to expand"
-            Expect.equal (prompt.Split("printf").Length - 1) 1 "and both ride in the one command substitution"
+            let outside =
+                match List.ofArray (prompt.Split "$(command -p printf ") with
+                | head :: substitutions -> head + String.concat "" (substitutions |> List.map (fun s -> s.Substring (s.IndexOf ')' + 1)))
+                | [] -> prompt
+            Expect.isFalse (outside.Contains "\\0") "and no escape is outside a printf substitution"
 
         testCase "a POSIX sh brackets its prompt marks so readline gives them no width" <| fun () ->
             // The failure this pins was invisible to every fixture with a short nonce.
