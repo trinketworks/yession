@@ -29,6 +29,13 @@
 // program never starts an entry for a person that it could not name when it was told to
 // name each person.
 //
+// WHAT the person may enter is the session's decision. The answer of `--whois` can carry
+// claims beside the name: `CapMap` in the answer of `tailscale whois --json`, which holds the
+// app capabilities that the tailnet policy grants the peer, or `claims` in the answer of
+// another command. This program passes them, unchanged, as `yession-enter --claims`. A
+// session whose operator set `YESSION_SESSION_GRANT_CLAIM` admits the entry only by a grant
+// in them (docs/deployment.md, "Who may enter"). An answer with neither gives no claims.
+//
 // Node only, no dependencies.
 
 import { spawn, execFile } from 'node:child_process'
@@ -37,7 +44,8 @@ import { unlinkSync } from 'node:fs'
 import { networkInterfaces } from 'node:os'
 
 const usage = `usage: node listen.mjs --listen ADDRESS [--door PATH] [--sandbox NAME] [--via LABEL]
-                      [--as SUBJECT] [--proxy-protocol] [--whois COMMAND] [--enter PATH]
+                      [--as SUBJECT] [--claims JSON] [--proxy-protocol] [--whois COMMAND]
+                      [--enter PATH]
                       [--bare] [--prepare COMMAND] [--address TEXT]
                       -- COMMAND [ARGUMENT ...]
 
@@ -46,9 +54,12 @@ const usage = `usage: node listen.mjs --listen ADDRESS [--door PATH] [--sandbox 
   --sandbox NAME     the sandbox (default $YESSION_ANNOUNCEMENT_NAME)
   --via LABEL        the label of each entry (default ssh)
   --as SUBJECT       the subject of an entry that --whois did not name (default remote)
+  --claims JSON      the claims of an entry that --whois did not name, and of --prepare: a
+                     JSON object, for a session with a grant policy (default none)
   --proxy-protocol   each connection starts with a PROXY protocol header, version 1 or 2
   --whois COMMAND    a command that gets the address of the peer as its last argument and
                      prints JSON with UserProfile.LoginName (tailscale whois --json) or login.
+                     Its CapMap, or claims, are the claims of the entry.
                      With --proxy-protocol the address is the one in the header. With no
                      --proxy-protocol it is the address of the connection, and a peer on
                      this host is closed.
@@ -90,6 +101,7 @@ const options = {
   sandbox: process.env.YESSION_ANNOUNCEMENT_NAME ?? null,
   via: 'ssh',
   as: 'remote',
+  claims: null,
   'proxy-protocol': false,
   whois: null,
   enter: 'yession-enter',
@@ -112,6 +124,20 @@ if (!options.sandbox) fail('--sandbox is required (or YESSION_ANNOUNCEMENT_NAME)
 if (options.whois && !options['proxy-protocol'] && options.listen.startsWith('unix:'))
   fail('--whois with a UNIX socket needs --proxy-protocol, because the socket gives no address of the peer')
 const whois = options.whois ? options.whois.split(/\s+/).filter(Boolean) : null
+if (options.claims !== null) {
+  let parsed
+  try {
+    parsed = JSON.parse(options.claims)
+  } catch {
+    fail('--claims is not JSON')
+  }
+  if (!isObject(parsed)) fail('--claims is not a JSON object')
+}
+
+/** True for a JSON object that is not an array and not null. */
+function isObject(value) {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
 
 // --- the PROXY protocol ------------------------------------------------------------------
 //
@@ -163,36 +189,48 @@ function readProxyHeader(bytes) {
   return { peer: words[2], rest }
 }
 
-/** Ask the host who has this address. Rejects when the host does not know. */
+/**
+ * Ask the host who has this address. Resolves to { subject, claims }, where claims is the
+ * JSON text of the answer's CapMap (or claims) object, or null when it has none. Rejects
+ * when the host does not know.
+ */
 function loginOf(peer) {
   return new Promise((resolve, reject) => {
-    execFile(whois[0], [...whois.slice(1), peer], { timeout: 10000 }, (error, stdout) => {
+    execFile(whois[0], [...whois.slice(1), peer], { timeout: 10000, maxBuffer: 1 << 20 }, (error, stdout) => {
       if (error) return reject(new Error(`${whois[0]} did not name ${peer}: ${error.message.trim()}`))
+      let answer
       try {
-        const answer = JSON.parse(stdout)
-        const login = answer?.UserProfile?.LoginName ?? answer?.login
-        if (typeof login === 'string' && login !== '') return resolve(login)
-        reject(new Error(`${whois[0]} gave no login for ${peer}`))
+        answer = JSON.parse(stdout)
       } catch {
-        reject(new Error(`${whois[0]} did not print JSON for ${peer}`))
+        return reject(new Error(`${whois[0]} did not print JSON for ${peer}`))
       }
+      const login = answer?.UserProfile?.LoginName ?? answer?.login
+      if (typeof login !== 'string' || login === '') return reject(new Error(`${whois[0]} gave no login for ${peer}`))
+      // Unchanged: the session reads the grants, and this program reads nothing in them.
+      const capabilities = answer?.CapMap ?? answer?.claims
+      resolve({ subject: login, claims: isObject(capabilities) ? JSON.stringify(capabilities) : null })
     })
   })
 }
+
+/** Who an entry is when --whois did not name it. */
+const unnamed = { subject: options.as, claims: options.claims }
 
 // --- one connection, one entry -----------------------------------------------------------
 
 const headerWaitMs = 10000
 let entries = 0
 
-function enter(socket, subject, first) {
+function enter(socket, who, first) {
   const number = ++entries
+  const subject = who.subject
   const child = spawn(
     options.enter,
     // The command can take the name that the host found, as the argument {subject}. A whole
     // argument and not a part of one: the name is never text in a longer word.
     [
-      '--door', options.door, '--as', subject, '--via', options.via, ...(options.bare ? ['--bare'] : []), options.sandbox, '--',
+      '--door', options.door, '--as', subject, ...(who.claims !== null ? ['--claims', who.claims] : []),
+      '--via', options.via, ...(options.bare ? ['--bare'] : []), options.sandbox, '--',
       ...command.map((word) => (word === '{subject}' ? subject : word)),
     ],
     { stdio: ['pipe', 'pipe', 'inherit'] },
@@ -247,7 +285,7 @@ function accept(socket) {
     socket.destroy()
   }
   if (!options['proxy-protocol']) {
-    if (!whois) return enter(socket, options.as, Buffer.alloc(0))
+    if (!whois) return enter(socket, unnamed, Buffer.alloc(0))
     // The name comes from the address of the connection. This program reads nothing before
     // it has the name, so the first bytes of the person wait in the socket.
     socket.on('error', () => {})
@@ -256,7 +294,7 @@ function accept(socket) {
     if (peer === null) return refuse('the connection has no address of the peer')
     if (isThisHost(peer)) return refuse(`the peer ${peer} is this host, which proves no name`)
     return loginOf(peer).then(
-      (login) => (socket.destroyed ? undefined : enter(socket, login, Buffer.alloc(0))),
+      (who) => (socket.destroyed ? undefined : enter(socket, who, Buffer.alloc(0))),
       (error) => refuse(error.message),
     )
   }
@@ -272,10 +310,10 @@ function accept(socket) {
     socket.off('data', onData)
     socket.pause()
     if (header.bad) return refuse(header.bad)
-    if (!whois) return enter(socket, options.as, header.rest)
+    if (!whois) return enter(socket, unnamed, header.rest)
     if (header.peer === null) return refuse('the PROXY header names no peer')
     loginOf(header.peer).then(
-      (login) => (socket.destroyed ? undefined : enter(socket, login, header.rest)),
+      (who) => (socket.destroyed ? undefined : enter(socket, who, header.rest)),
       (error) => refuse(error.message),
     )
   }
@@ -294,7 +332,10 @@ function prepare() {
   return new Promise((resolve) => {
     const child = spawn(
       options.enter,
-      ['--door', options.door, '--as', options.as, '--via', options.via, options.sandbox, '--', ...words],
+      [
+        '--door', options.door, '--as', options.as, ...(options.claims !== null ? ['--claims', options.claims] : []),
+        '--via', options.via, options.sandbox, '--', ...words,
+      ],
       { stdio: ['ignore', 'ignore', 'inherit'] },
     )
     child.on('error', (error) => {

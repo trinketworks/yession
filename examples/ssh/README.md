@@ -229,11 +229,70 @@ A person must know the port. `listen.mjs --address "ssh -p $port root@host"` tel
 session, and the page of the session shows that text on the sandbox, in its sidebar under
 the environment (`yession-enter --offer`). A person unfolds the sandbox and copies the text. The address goes from the page when the listener stops.
 
+## Recipe C: the tailnet policy is the whole access list
+
+Recipe B with no keys, where the tailnet policy says who can enter which sandbox. The
+operator writes a grant in the policy. The tailnet gives it to the host as an app capability
+of the peer, `listen.mjs --whois` passes it on, and the session admits an entry only by it
+([deployment.md](../../docs/deployment.md#who-may-enter-grants-in-the-claims)).
+
+The policy of the tailnet:
+
+```json
+{ "grants": [
+  { "src": ["group:platform"], "dst": ["tag:delivery-host"], "ip": ["tcp:22000-22015"],
+    "app": { "example.com/cap/yession": [{ "enter": ["*"], "via": ["ssh"] }] } }
+] }
+```
+
+The Manager names the key of the grants:
+
+```sh
+YESSION_SESSION_DOORS=/var/lib/yession/doors \
+YESSION_SESSION_GRANT_CLAIM=example.com/cap/yession yession-manager …
+```
+
+The script of each sandbox is Recipe B's, with `--trusted` and a grant of its own for the
+one entry of `--prepare`:
+
+```sh
+#!/bin/sh
+set -eu
+port=$(/etc/yession-ssh/port-for "$YESSION_SESSION_ID" "$YESSION_ANNOUNCEMENT_NAME")
+
+exec node listen.mjs --listen "$(tailscale ip -4):$port" \
+  --whois 'tailscale whois --json' \
+  --as ssh-prepare --claims '{"example.com/cap/yession":[{"enter":["*"],"via":["ssh"]}]}' \
+  --address "ssh -p $port root@host" \
+  --prepare '/run/yession-ssh/serve --prepare' --bare \
+  -- /run/yession-ssh/serve --prepared --for '{subject}' --trusted
+```
+
+- `tailscale whois --json` answers with `CapMap`: the app capabilities that the policy grants
+  the peer toward this node. `listen.mjs` passes it, unchanged, as `yession-enter --claims`.
+  A peer with no grant has no capability, and the session refuses the entry (exit 126). A
+  peer outside `src` does not reach the port.
+- `enter` is a list of patterns: `*`, `owner/repo:*` or one sandbox (`owner/repo:dev`). `via`
+  is a list of labels (`listen.mjs --via`, `ssh` by default). Give a group `octo/hello:*` to
+  let it into the sandboxes of one repository.
+- `--as` and `--claims` are the subject and the claims of the entry that `--prepare` makes,
+  which no peer makes. `listen.mjs` is part of the deployment, as is each process that can
+  dial the door, so it can grant itself.
+- `serve --trusted` asks for no key, because the tailnet proved the name and the session
+  checked the grant. The operator keeps no file of keys. The share of the resource holds
+  only `serve`.
+- The session records the claims and the grant that admitted each entry in
+  `SandboxEntered`.
+- `tailscale whois` gives `CapMap` on each version that this recipe needs. The `app` field of
+  a grant is Tailscale's.
+
 ## Who entered
 
 The session records two events for each connection: `SandboxEntered` and `SandboxLeft`. The
 first event has the subject and the label that `yession-enter` got as `--as` and `--via`.
 
+- The claims are the word of the caller too. With `--whois`, `listen.mjs` takes them from
+  the same answer as the name (Recipe C).
 - The subject is the word of the caller. Yession does not check it. Each process that can
   dial the door can claim each name, so the permissions of the door directory are the trust.
 - `sshd` runs in the sandbox, and the sandbox can lie. The name thus comes from the host.
