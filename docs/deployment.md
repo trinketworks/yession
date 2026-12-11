@@ -1000,6 +1000,17 @@ Tailscale-User-Name         display name
 Tailscale-User-Profile-Pic  avatar URL (empty where the account has none)
 ```
 
+With `--accept-app-caps=<name>[,<name>…]` (Tailscale 1.92 and later), `serve` also sends the
+caller's app capabilities from the tailnet policy, as a JSON object of each named capability
+that the caller holds:
+
+```
+Tailscale-App-Capabilities  {"example.com/cap/yession":[{"enter":["*"],"via":["ssh"]}]}
+```
+
+It deletes any such header that a client sent, and sends none for a caller that holds none of
+the names. The value is RFC 2047 encoded when it has a character that is not ASCII.
+
 `serve` does not touch `x-yession-*`, so a forged `x-yession-user` reaches the proxy intact.
 The translation below is therefore also the strip. `serve` cannot rename headers, so the proxy
 does it on the Manager's route. The Caddy form, with its reasons, is the `handle` block in
@@ -1010,11 +1021,15 @@ does it on the Manager's route. The Caddy form, with its reasons, is the `handle
 | `x-yession-user` | sets it from `Tailscale-User-Login` |
 | `x-yession-user-name` | sets it from `Tailscale-User-Name` |
 | `x-yession-user-picture` | sets it from `Tailscale-User-Profile-Pic` |
-| `x-yession-user-email`, `x-yession-user-claims` | deletes it |
+| `x-yession-user-claims` | sets it from `Tailscale-App-Capabilities` |
+| `x-yession-user-email` | deletes it |
 | `tailscale-*` | deletes it |
 
 - **Set what `serve` asserts, delete what it does not** — a set replaces the client's value.
-  Delete email and claims by name, or a client chooses its own.
+  Delete email by name, or a client chooses its own. The claims are `serve`'s or empty: with
+  no `--accept-app-caps`, or a caller with none of the names, the header is empty. The
+  Manager records the claims and does not enforce them
+  ([§The header scheme](#the-header-scheme)).
 - **Delete by name, not `-x-yession-*`** — Caddy applies deletions after sets, so the wildcard
   strips what was just asserted. The fronted browser case in `tests/Yession.Tests/Browser.fs`
   measures this.
@@ -1029,6 +1044,9 @@ The mapping is a socket target, run as root:
 
 ```sh
 sudo tailscale serve --bg --https=8321 unix:/var/lib/yession/proxy.sock
+# with the claims: the app capabilities of the caller that the policy grants
+sudo tailscale serve --bg --https=8321 --accept-app-caps=example.com/cap/yession \
+  unix:/var/lib/yession/proxy.sock
 ```
 
 Two constraints decide whether that works on a host:
