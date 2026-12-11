@@ -2,13 +2,17 @@ module Yession.Host.Enter
 
 // The `yession-enter` bin: run one command in one sandbox of one session, from the host.
 //
-//     yession-enter --door <socket> --as <subject> --via <label> [--bare] <sandbox> -- <command> [argument ...]
+//     yession-enter --door <socket> --as <subject> [--claims <json>] --via <label> [--bare] <sandbox> -- <command> [argument ...]
 //
 // The input, the output and the error output of this process are those of the command, and
 // no byte changes on the way. This process ends with the exit code of the command. It dials
 // the door of the session (`EntryDoor`), which starts the command behind the entrypoint of
 // the sandbox, or with no entrypoint for `--bare`. When this process ends, the session ends
 // the command.
+//
+// `--claims` carries what the deployment's authenticator asserts about the subject, a JSON
+// object. The session records it, and admits the entry by a grant in it when the operator set
+// a grant policy (docs/decisions/2026-12-11-an-entry-is-admitted-by-a-grant-in-its-claims.md).
 //
 // With `--offer <address>` this bin runs no command. It tells the session the address that
 // a person uses to come into the sandbox, and stays until something ends it. The session

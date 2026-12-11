@@ -39,7 +39,13 @@ type SandboxEntered =
       /// shows the label and gives it no meaning.
       ViaLabel : string
       /// The command and its arguments.
-      EnteredCommand : string list }
+      EnteredCommand : string list
+      /// The claims that the caller asserted beside the subject (`yession-enter --claims`):
+      /// the text of a JSON object, as the caller gave it. `None` for a caller that gave
+      /// none. The session records them and reads only the key of its grant policy.
+      EnteredClaims : string option
+      /// Why the session admitted the entry: the grant, or no policy.
+      AllowedBy : EntryAllowance }
 
 /// The command of an entry ended, or the session stopped following it.
 type SandboxLeft =

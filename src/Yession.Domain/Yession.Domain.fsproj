@@ -44,6 +44,9 @@
     <Compile Include="SandboxesFacts.fs" />
     <!-- A command that a program on the host runs in a sandbox, through the door of the
          session: the start and the end. After SandboxesFacts.fs, beside the facts of a sandbox. -->
+    <!-- The grants that admit an entry through the door, and the rule. Before EntryFacts.fs,
+         whose start of an entry records the grant. -->
+    <Compile Include="EntryGrants.fs" />
     <Compile Include="EntryFacts.fs" />
     <!-- A file changed through the file verbs: the act, its phrase and its diff excerpt. -->
     <Compile Include="FilesFacts.fs" />

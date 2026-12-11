@@ -1433,22 +1433,58 @@ module Events =
         { Encode = EntryId.value >> Encode.string
           Decode = Codec.viaSmartCtor EntryId.create Decode.string }
 
+    let private sandboxPattern : Codec<SandboxPattern> =
+        { Encode = SandboxPattern.render >> Encode.string
+          Decode = Codec.viaSmartCtor SandboxPattern.parse Decode.string }
+
+    let private entryGrant : Codec<EntryGrant> =
+        { Encode =
+            fun (g: EntryGrant) ->
+                Encode.object (
+                    [ "enter", g.Enter |> List.map sandboxPattern.Encode |> Encode.list ]
+                    @ (match g.Via with
+                       | Some labels -> [ "via", labels |> List.map Encode.string |> Encode.list ]
+                       | None -> [])
+                )
+          Decode =
+            Decode.object (fun get ->
+                { EntryGrant.Enter = get.Required.Field "enter" (Decode.list sandboxPattern.Decode)
+                  EntryGrant.Via = get.Optional.Field "via" (Decode.list Decode.string) }) }
+
+    /// `{ "claim": …, "grant": … }` for a grant. No policy is written as no field, which is
+    /// also how each build before grants wrote each entry: those entries were admitted with
+    /// no policy, so the absent field reads back as the truth and not as a default.
+    let private entryAllowance : Decoder<EntryAllowance> =
+        Decode.object (fun get ->
+            EntryAllowance.Granted (get.Required.Field "claim" Decode.string, get.Required.Field "grant" entryGrant.Decode))
+
     let private sandboxEntered : Codec<SandboxEntered> =
         { Encode =
             fun (p: SandboxEntered) ->
-                Encode.object
+                Encode.object (
                     [ "entry", entryId.Encode p.Entry
                       "sandbox", Codec.sandboxRef.Encode p.EnteredSandbox
                       "as", Encode.string p.EnteredAs
                       "via", Encode.string p.ViaLabel
                       "command", p.EnteredCommand |> List.map Encode.string |> Encode.list ]
+                    @ (match p.EnteredClaims with
+                       | Some claims -> [ "claims", Encode.string claims ]
+                       | None -> [])
+                    @ (match p.AllowedBy with
+                       | EntryAllowance.Granted (claim, grant) ->
+                           [ "allowedBy", Encode.object [ "claim", Encode.string claim; "grant", entryGrant.Encode grant ] ]
+                       | EntryAllowance.NoPolicy -> [])
+                )
           Decode =
             Decode.object (fun get ->
                 { SandboxEntered.Entry = get.Required.Field "entry" entryId.Decode
                   SandboxEntered.EnteredSandbox = get.Required.Field "sandbox" Codec.sandboxRef.Decode
                   SandboxEntered.EnteredAs = get.Required.Field "as" Decode.string
                   SandboxEntered.ViaLabel = get.Required.Field "via" Decode.string
-                  SandboxEntered.EnteredCommand = get.Required.Field "command" (Decode.list Decode.string) }) }
+                  SandboxEntered.EnteredCommand = get.Required.Field "command" (Decode.list Decode.string)
+                  SandboxEntered.EnteredClaims = get.Optional.Field "claims" Decode.string
+                  SandboxEntered.AllowedBy =
+                    get.Optional.Field "allowedBy" entryAllowance |> Option.defaultValue EntryAllowance.NoPolicy }) }
 
     let private sandboxLeft : Codec<SandboxLeft> =
         { Encode =
