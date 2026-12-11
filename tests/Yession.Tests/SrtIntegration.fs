@@ -751,6 +751,36 @@ let fileOperands =
             | Error reason -> failwithf "the share was refused: %s" reason
             | Ok fact -> Expect.equal fact.Bytes 5L "the five bytes of the file named -"
         })
+
+        // On Linux srt mounts a tmpfs of the job's own over a directory the policy does not
+        // grant, so `cat > "$1"` there exits 0 and the file is gone with the job.
+        testCaseAsync "write_file outside the policy's paths answers an error" (async {
+            let outside = TestFiles.canonical (TestFiles.tempDir "yession-operands-")
+            do!
+                withFiles "operands-write-outside" ignore (fun files _ ->
+                    async {
+                        let! written = files.Write ActorRef.Agent SandboxRef.defaultRef (outside + "/lost.txt") "lost\n"
+                        Expect.isError written "a write the sandbox does not keep is not reported as written"
+                    })
+        })
+
+        // Linux only: srt sets $TMPDIR to a directory under /tmp, and on macOS Seatbelt
+        // refuses `mkdir -p` at /tmp itself.
+        (if platform () = Node.Base.Platform.Darwin then
+            ptestCase "write_file under $TMPDIR writes the file (Linux only)" (fun () -> ())
+         else
+         testCaseAsync "write_file under $TMPDIR writes the file" (async {
+            do!
+                withFiles "operands-write-tmpdir" ignore (fun files _ ->
+                    async {
+                        match! files.Write ActorRef.Agent SandboxRef.defaultRef "$TMPDIR/kept.txt" "kept\n" with
+                        | Error reason -> failwithf "the write was refused: %s" reason
+                        | Ok () ->
+                            match! files.Read SandboxRef.defaultRef "$TMPDIR/kept.txt" with
+                            | Error reason -> failwithf "a second job did not find the file: %s" reason
+                            | Ok text -> Expect.equal text (FileContent.Text "kept\n") "a second job reads what the first wrote"
+                    })
+         }))
     ]
 
 // --- [Srt, Pty]: a terminal under srt, as a person drives one -------------------------------

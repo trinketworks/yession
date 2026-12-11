@@ -2786,7 +2786,8 @@ let private scriptedEnvironment (script: string -> (OutputStream * string) list 
           Stop = fun () -> async { return () }
           CurrentRef = fun () -> Some "scripted"
           Shell = fun () -> None
-          Realisation = fun () -> [] }
+          Realisation = fun () -> []
+          WriteScope = fun () -> None }
     environment, spawned
 
 /// An in-memory transcript, a reader for what it holds, and a reader for the keyframes the
@@ -4750,7 +4751,8 @@ let private profileEnvironment (present: unit -> Set<string>) =
           Stop = fun () -> async { return () }
           CurrentRef = fun () -> Some "scripted"
           Shell = fun () -> None
-          Realisation = fun () -> [] }
+          Realisation = fun () -> []
+          WriteScope = fun () -> None }
     environment, ptySpawned, typed
 
 /// A sandbox whose BLOCKS do not finish until the test says so — the only way to hold a
@@ -4782,7 +4784,8 @@ let private blockingEnvironment () =
           Stop = fun () -> async { return () }
           CurrentRef = fun () -> Some "scripted"
           Shell = fun () -> None
-          Realisation = fun () -> [] }
+          Realisation = fun () -> []
+          WriteScope = fun () -> None }
     environment, spawned, release
 
 /// A terminal's shell is the sandbox's own when its backend found one, and a block that

@@ -33,6 +33,7 @@ let private sandboxAnswering (answer: (OutputStream * string -> unit) -> Async<R
       SpawnBytes = fun _ _ -> async { return Error "no byte spawn in this fixture" }
       SpawnPty = None
       Shell = None
+      WriteScope = None
       Dispose = fun () -> async { return () } }
 
 /// A sandbox whose verification program reports the check at `index` as the first failure —

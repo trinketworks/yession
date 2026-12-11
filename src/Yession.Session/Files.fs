@@ -81,7 +81,9 @@ module SessionFiles =
         /// here is this and a reading of the answer — so the parts that must be right once
         /// (the path never in the job, the output cap, `Direct` past the entrypoint) are
         /// right once.
-        let run (sandbox: SandboxRef) (reason: string) (job: SandboxJob) (stdin: string option) : Async<Result<Said, string>> =
+        /// `jobFor` is handed the running sandbox's `WriteScope`, which is known only once
+        /// `Ensure` has started it.
+        let runScoped (sandbox: SandboxRef) (reason: string) (jobFor: string list option -> SandboxJob) (stdin: string option) : Async<Result<Said, string>> =
             async {
                 match! (environmentFor sandbox).Ensure None reason with
                 | EnvironmentUnavailable reason -> return Error reason
@@ -91,6 +93,7 @@ module SessionFiles =
                     let mutable overflowed = false
                     let mutable handle : SandboxProcessHandle option = None
                     let environment = environmentFor sandbox
+                    let job = jobFor (environment.WriteScope ())
                     let! spawned =
                         environment.Spawn
                             (SandboxJob.exec shell (workingDirectoryFor sandbox) job)
@@ -127,6 +130,9 @@ module SessionFiles =
                         | SandboxRunFailed reason -> return Error reason
                         | SandboxKilledForMemory kill -> return Error (sprintf "it was %s" (MemoryKill.described kill))
             }
+
+        let run (sandbox: SandboxRef) (reason: string) (job: SandboxJob) (stdin: string option) : Async<Result<Said, string>> =
+            runScoped sandbox reason (fun _ -> job) stdin
 
         /// The tool's own words for its failure — minus its own name, which says nothing to
         /// a caller who asked about a file — or a sentence when it said nothing.
@@ -169,9 +175,16 @@ module SessionFiles =
         /// new file in a new directory is one call rather than a refused one and a `mkdir`.
         let put (sandbox: SandboxRef) (path: PathOperand) (content: string) : Async<Result<unit, string>> =
             async {
-                match! run sandbox "a file was written" (FileJobs.write path) (Some content) with
+                match! runScoped sandbox "a file was written" (fun scope -> FileJobs.write scope path) (Some content) with
                 | Error reason -> return Error reason
                 | Ok said when said.Code = 0 -> return Ok ()
+                | Ok said when said.Code = 3 ->
+                    return
+                        Error (
+                            sprintf
+                                "%s is outside the directories the %s sandbox keeps: a file written there is gone when the command that wrote it ends. Nothing was written. Write it under $TMPDIR or the workspace"
+                                (PathOperand.given path)
+                                (SandboxRef.render sandbox))
                 | Ok said -> return Error (complaint "cat" sandbox said)
             }
 

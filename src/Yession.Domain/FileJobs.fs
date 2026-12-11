@@ -32,11 +32,27 @@ module FileJobs =
 
     /// stdin, whole, into the file at the path, with the directories to it made. In place:
     /// the file keeps its inode and its mode, so an executable stays executable.
-    let write (path: PathOperand) : SandboxJob =
-        job
-            "mkdir -p -- \"$(dirname -- \"$1\")\" && cat > \"$1\""
-            [ "mkdir"; "dirname"; "cat" ]
-            [ ScriptArg.Path path ]
+    ///
+    /// With a `scope` (`Sandbox.WriteScope`), exit 3 and write nothing when the file's
+    /// directory, as `pwd -P` prints it, is under none of the scope's directories. The
+    /// sandbox would keep that write only until this job exits.
+    let write (scope: string list option) (path: PathOperand) : SandboxJob =
+        let roots = scope |> Option.map (List.map (fun root -> root.TrimEnd '/'))
+        match roots with
+        | Some roots when not (List.contains "" roots) ->
+            job
+                "mkdir -p -- \"$(dirname -- \"$1\")\" && here=$(CDPATH= cd -- \"$(dirname -- \"$1\")\" && pwd -P) || exit
+target=$1
+shift
+for root; do case $here/ in \"$root\"/*) exec cat > \"$target\";; esac; done
+exit 3"
+                [ "mkdir"; "dirname"; "cat" ]
+                (ScriptArg.Path path :: (roots |> List.map (PathOperand.ofPath >> ScriptArg.Path)))
+        | _ ->
+            job
+                "mkdir -p -- \"$(dirname -- \"$1\")\" && cat > \"$1\""
+                [ "mkdir"; "dirname"; "cat" ]
+                [ ScriptArg.Path path ]
 
     /// The value of a variable of the sandbox, and a newline. Exit 1 when it is not set.
     let variable (name: string) : SandboxJob =
@@ -106,7 +122,7 @@ module FileJobs =
     /// Read off the jobs themselves, so a job that runs a new program adds it here.
     let programs : string list =
         let any = PathOperand.ofPath "/"
-        [ read any; readBase64 any; write any; variable "HOME"; search "" any None
+        [ read any; readBase64 any; write None any; write (Some [ "/w" ]) any; variable "HOME"; search "" any None
           find any "-name" "*"; weigh any; copy any any ]
         |> List.collect (fun job -> job.Programs)
         |> List.distinct
