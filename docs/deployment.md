@@ -700,15 +700,15 @@ resources:
 
 ```
 /var/lib/yession-ssh/share/
-  serve                      # from examples/ssh
-  authorized_keys.d/
-    ada@example.com          # the public keys of one tailnet login
+  serve                      # from examples/ssh. No keys: the tailnet policy is the list.
 ```
 
-The Manager gives each session a door, and one service follows the registry stream:
+The Manager gives each session a door and names the key of the grants, and one service
+follows the registry stream:
 
 ```sh
-YESSION_SESSION_DOORS=/var/lib/yession/doors yession-manager …
+YESSION_SESSION_DOORS=/var/lib/yession/doors \
+YESSION_SESSION_GRANT_CLAIM=example.com/cap/yession yession-manager …
 
 node follow.mjs --manager unix:/var/lib/yession/manager.sock --as ssh-follow \
   --kind sandbox --where state=running --where resources~remote-ssh \
@@ -724,6 +724,7 @@ set -eu
 port=$(/etc/yession-ssh/port-for "$YESSION_SESSION_ID" "$YESSION_ANNOUNCEMENT_NAME")
 exec node listen.mjs --listen "$(tailscale ip -4):$port" \
   --whois 'tailscale whois --json' --via ssh \
+  --as ssh-prepare --claims '{"example.com/cap/yession":[{"enter":["*"],"via":["ssh"]}]}' \
   --address "ssh -p $port root@host" \
   --prepare '/run/yession-ssh/serve --prepare' --bare \
   -- /run/yession-ssh/serve --prepared --for '{subject}' --trusted
@@ -734,8 +735,19 @@ What each part gives:
 - **The tailnet** decides who can reach a port, and proves the address of each peer. The
   listener is on the tailnet address and not on loopback, so no ingress is between the two
   and the system gives the listener the address of the peer.
+- **The tailnet policy** is the access list. A grant gives a group the ports and an app
+  capability that says which sandboxes it may enter:
+
+  ```json
+  { "src": ["group:platform"], "dst": ["tag:delivery-host"], "ip": ["tcp:22000-22015"],
+    "app": { "example.com/cap/yession": [{ "enter": ["*"], "via": ["ssh"] }] } }
+  ```
+
 - **`listen.mjs`** asks `tailscale whois` for the login of that address. That login is the
-  subject that the session records. A peer that the tailnet does not know gets no entry. A
+  subject that the session records, and the `CapMap` of the same answer is the claims
+  (`yession-enter --claims`). The session admits the entry only by a grant in them
+  ([§Who may enter](#who-may-enter-grants-in-the-claims)). `--as` and `--claims` are the
+  subject and the grant of the one entry of `--prepare`, which no peer makes. A peer that the tailnet does not know gets no entry. A
   peer on the host itself gets no entry: each process of the host has the addresses of the
   host, so such a peer proves no name.
 - **`serve --for --trusted`** lets that login in with no key, because the host already
