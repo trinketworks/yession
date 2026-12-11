@@ -76,7 +76,7 @@ examples use the prefix too (`YESSION_PROXY_PORT`, `YESSION_SERIAL_PORT`).
 | an option | you, the operator, for this Manager | `--port`, `--idle-timeout`, `--data-dir` |
 | `YESSION_MANAGER_URL` / `YESSION_SESSION_URL` | you, and every session reads them too | see §Addressing |
 | `YESSION_BIN_*` | you or the package. It names an executable a session runs | `YESSION_BIN_GIT`, `YESSION_BIN_BWRAP` |
-| `YESSION_SESSION_*` | you. It is per-session policy, today set once per host | `YESSION_SESSION_WORK_BACKEND`, `YESSION_SESSION_GIT_BACKEND`, `YESSION_SESSION_RESOURCES`, `YESSION_SESSION_DOORS` |
+| `YESSION_SESSION_*` | you. It is per-session policy, today set once per host | `YESSION_SESSION_WORK_BACKEND`, `YESSION_SESSION_GIT_BACKEND`, `YESSION_SESSION_RESOURCES`, `YESSION_SESSION_DOORS`, `YESSION_SESSION_GRANT_CLAIM` |
 | `YESSION_LAUNCH` | nobody — the Manager mints it per launch | — |
 
 The Manager **refuses** a variable that moved onto the command line. The boot stops and names
@@ -549,6 +549,10 @@ x-yession-user-claims     optional JSON object of additional claims, carried opa
                           — recorded, not yet policy
 ```
 
+The claims object is the same one that `yession-enter --claims` gives the door of a session.
+There, one key of it can hold grants that the session enforces
+([§Who may enter](#who-may-enter-grants-in-the-claims)). On the HTTP door it is only recorded.
+
 ### Session lifetime
 
 ```sh
@@ -597,7 +601,7 @@ YESSION_SESSION_DOORS=/run/yession/doors yession-manager …
 `yession-enter` dials the door:
 
 ```sh
-yession-enter --door <socket> --as <subject> --via <label> [--bare] <sandbox> -- <command> [argument ...]
+yession-enter --door <socket> --as <subject> [--claims <json>] --via <label> [--bare] <sandbox> -- <command> [argument ...]
 yession-enter --door <socket> --as <subject> --via <label> --offer <address> <sandbox>
 ```
 
@@ -610,6 +614,11 @@ yession-enter --door <socket> --as <subject> --via <label> --offer <address> <sa
 - `--as` names who enters, and `--via` says how they came (`ssh`, for example). The session
   records the two words (`sandboxEntered` and `sandboxLeft` in its log) and does not check
   them. Take the subject from a source that the sandbox cannot write.
+- `--claims` is a JSON object that the authenticator of the deployment asserts about the
+  subject, the same object as `x-yession-user-claims`. The session records it in
+  `sandboxEntered`. With `YESSION_SESSION_GRANT_CLAIM` set, one key of it decides the entry
+  (below). `yession-enter` refuses claims that are not a JSON object (exit 2). A session of a
+  build before this option ignores it.
 - `--bare` starts the command with no entrypoint before it. The command then has the
   environment of the sandbox and not what the entrypoint adds, for example the `PATH` of a
   development shell. Use it for a command that starts many times and finds its tools by
@@ -633,6 +642,41 @@ yession-enter --door <socket> --as <subject> --via <label> --offer <address> <sa
 | 255 | The command ended with no exit code: a signal ended it, or it could not run. |
 
 The session does not record the bytes of an entry (docs/GAPS.md).
+
+#### Who may enter: grants in the claims
+
+```sh
+YESSION_SESSION_GRANT_CLAIM=example.com/cap/yession yession-manager …
+```
+
+With this variable, a session admits an entry only by a grant in its claims
+([decision](decisions/2026-12-11-an-entry-is-admitted-by-a-grant-in-its-claims.md)). The
+variable names the key of the claims object that holds the grants. Its value is a list of
+grant objects:
+
+```json
+{ "example.com/cap/yession": [ { "enter": ["*"], "via": ["ssh"] },
+                               { "enter": ["octo/hello:*", "default"] } ] }
+```
+
+- `enter` is a list of patterns: `*` names each sandbox, `owner/repo:*` each sandbox of that
+  repo, and a name (`default`, `owner/repo:dev`) one sandbox. A star anywhere else is refused.
+- `via` is optional. With it, the grant opens only these labels (`--via`). An empty list opens
+  none.
+- An entry is admitted when one grant names its sandbox and, if the grant has `via`, its label.
+  The session records that grant in `sandboxEntered` (`allowedBy`).
+- An entry with no claims, no grant at the key, or no grant that admits it, is refused: exit
+  126, and the reason on the error output.
+- A value at the key that is not a list of grants is refused, and so is the entry. So is a
+  grant with no `enter`, a pattern of another form, or a field other than `enter` and `via`: a
+  build that ignored such a field could admit more than the policy meant.
+- `--offer` is not an entry, and needs no grant.
+- Unset, nothing changes: the claims are recorded and decide nothing.
+
+The grant is only as true as the claims, and the claims are only as true as the part of the
+deployment that dials the door. The trust is still the permissions of the socket. With
+Tailscale, the grant is an app capability in the tailnet policy, and the deployment passes the
+peer's `CapMap` (`tailscale whois --json`) through as the claims.
 
 [`examples/ssh`](../examples/ssh/) composes the door, the `sandbox` announcement and `sshd -i`
 into SSH access to a sandbox. It has a follower that keeps one process for each announcement,

@@ -52,7 +52,7 @@ let private someFrames : EntryWire.Frame list =
       EntryWire.Frame.Exited 7 ]
 
 let private aHello : EntryWire.Hello =
-    { ToSandbox = "octo/hello:dev"; AsSubject = "ada"; Label = "ssh"; Argv = [ "/run/yession-ssh/serve"; "-e" ]; Bare = false; Offer = None }
+    { ToSandbox = "octo/hello:dev"; AsSubject = "ada"; Claims = None; Label = "ssh"; Argv = [ "/run/yession-ssh/serve"; "-e" ]; Bare = false; Offer = None }
 
 let private parsedOptions (options: string list) : Cli.Parsed =
     match Cli.outcome EntryWire.enterSpec "test" (Array.ofList options) with
@@ -72,7 +72,9 @@ let private entered (name: string) (sandbox: SandboxRef) : SessionEvent =
           SandboxEntered.EnteredSandbox = sandbox
           SandboxEntered.EnteredAs = "ada"
           SandboxEntered.ViaLabel = "ssh"
-          SandboxEntered.EnteredCommand = [ "/run/yession-ssh/serve" ] }
+          SandboxEntered.EnteredCommand = [ "/run/yession-ssh/serve" ]
+          SandboxEntered.EnteredClaims = None
+          SandboxEntered.AllowedBy = EntryAllowance.NoPolicy }
 
 let private left (name: string) : SessionEvent =
     SessionEvent.SandboxLeft
@@ -372,6 +374,175 @@ let wireTests =
             Expect.equal (Codec.fromString Events.sessionEventEnvelope json) (Ok original) "a round trip"
     ]
 
+// --- the grants that admit an entry -------------------------------------------------------------
+
+let private pattern (raw: string) : SandboxPattern = SandboxPattern.parse raw |> expect
+
+let private defaultSandbox : SandboxRef = SandboxRef.defaultRef
+
+let private otherRepoDev : SandboxRef = SandboxRef.parse "octo/other:dev" |> expect
+
+let private key = "example.com/cap/yession"
+
+/// The claims that hold these grants, written as JSON, at the key of the policy.
+let private grantsJson (grants: string) : string option = Some (sprintf "{\"%s\":[%s]}" key grants)
+
+/// Decide an entry into `sandbox` through `label` under the policy at `key`.
+let private decide (claims: string option) (sandbox: SandboxRef) (label: string) : Result<EntryAllowance, string> =
+    EntryClaims.admit (EntryPolicy.GrantsAt key) claims sandbox label
+
+let private isRefused (result: Result<'a, string>) : bool =
+    match result with
+    | Error _ -> true
+    | Ok _ -> false
+
+let grantTests =
+    testList "The grants that admit an entry" [
+
+        testCase "the pattern * names each sandbox" <| fun () ->
+            Expect.isTrue ([ defaultSandbox; dev; otherRepoDev ] |> List.forall (fun one -> SandboxPattern.matches one (pattern "*"))) "each"
+
+        testCase "the pattern owner/repo:* names a sandbox of that repo" <| fun () ->
+            Expect.isTrue (SandboxPattern.matches dev (pattern "octo/hello:*")) "octo/hello:dev"
+
+        testCase "the pattern owner/repo:* does not name a sandbox of another repo" <| fun () ->
+            Expect.isFalse (SandboxPattern.matches otherRepoDev (pattern "octo/hello:*")) "octo/other:dev"
+
+        testCase "the pattern owner/repo:* does not name the session's own sandbox" <| fun () ->
+            Expect.isFalse (SandboxPattern.matches defaultSandbox (pattern "octo/hello:*")) "default"
+
+        testCase "the name of one sandbox names that sandbox" <| fun () ->
+            Expect.isTrue (SandboxPattern.matches dev (pattern "octo/hello:dev")) "octo/hello:dev"
+
+        testCase "the name of one sandbox does not name another" <| fun () ->
+            Expect.isFalse (SandboxPattern.matches defaultSandbox (pattern "octo/hello:dev")) "default"
+
+        testCase "a star that is not a whole pattern or a whole sandbox name is refused" <| fun () ->
+            Expect.isTrue ([ "octo/*:dev"; "octo/hello:d*"; "de*"; "**" ] |> List.forall (SandboxPattern.parse >> isRefused)) "each form that is not one of the three"
+
+        testCase "each pattern reads back from its rendering" <| fun () ->
+            let patterns = [ pattern "*"; pattern "octo/hello:*"; pattern "octo/hello:dev"; pattern "default" ]
+            Expect.equal (patterns |> List.map (SandboxPattern.render >> SandboxPattern.parse)) (patterns |> List.map Ok) "a round trip"
+
+        testCase "with no policy, an entry with no claims is admitted with no policy" <| fun () ->
+            Expect.equal (EntryClaims.admit EntryPolicy.NoPolicy None dev "ssh") (Ok EntryAllowance.NoPolicy) "no policy"
+
+        testCase "with no policy, claims that hold no grant decide nothing" <| fun () ->
+            Expect.equal (EntryClaims.admit EntryPolicy.NoPolicy (Some "{}") dev "ssh") (Ok EntryAllowance.NoPolicy) "no policy"
+
+        testCase "under a policy, an entry with no claims is refused" <| fun () ->
+            Expect.isTrue (isRefused (decide None dev "ssh")) "no claims, no grant"
+
+        testCase "under a policy, claims with no grant at the key are refused" <| fun () ->
+            Expect.isTrue (isRefused (decide (Some "{\"other.com/cap/x\":[{\"enter\":[\"*\"]}]}") dev "ssh")) "a grant at another key"
+
+        testCase "a grant whose pattern names the sandbox admits the entry, and is the allowance" <| fun () ->
+            Expect.equal
+                (decide (grantsJson "{\"enter\":[\"octo/hello:*\"]}") dev "ssh")
+                (Ok (EntryAllowance.Granted (key, { Enter = [ pattern "octo/hello:*" ]; Via = None })))
+                "the grant at the key"
+
+        testCase "a grant whose patterns do not name the sandbox is refused" <| fun () ->
+            Expect.isTrue (isRefused (decide (grantsJson "{\"enter\":[\"octo/other:*\"]}") dev "ssh")) "another repo"
+
+        testCase "a grant with an empty enter list opens no sandbox" <| fun () ->
+            Expect.isTrue (isRefused (decide (grantsJson "{\"enter\":[]}") dev "ssh")) "no pattern"
+
+        testCase "a grant with a via list admits a label in it" <| fun () ->
+            Expect.isFalse (isRefused (decide (grantsJson "{\"enter\":[\"*\"],\"via\":[\"vscode\",\"ssh\"]}") dev "ssh")) "ssh is in the list"
+
+        testCase "a grant with a via list refuses a label that is not in it" <| fun () ->
+            Expect.isTrue (isRefused (decide (grantsJson "{\"enter\":[\"*\"],\"via\":[\"ssh\"]}") dev "vscode")) "vscode is not in the list"
+
+        testCase "a grant with an empty via list opens no label" <| fun () ->
+            Expect.isTrue (isRefused (decide (grantsJson "{\"enter\":[\"*\"],\"via\":[]}") dev "ssh")) "no label"
+
+        testCase "of several grants, the one that admits the entry is the allowance" <| fun () ->
+            Expect.equal
+                (decide (grantsJson "{\"enter\":[\"*\"],\"via\":[\"vscode\"]},{\"enter\":[\"octo/hello:dev\"]}") dev "ssh")
+                (Ok (EntryAllowance.Granted (key, { Enter = [ pattern "octo/hello:dev" ]; Via = None })))
+                "the second grant"
+
+        testCase "claims whose value at the key is not a list are refused" <| fun () ->
+            Expect.isTrue (isRefused (decide (Some (sprintf "{\"%s\":{\"enter\":[\"*\"]}}" key)) dev "ssh")) "an object, not a list"
+
+        testCase "a grant that is not an object is refused" <| fun () ->
+            Expect.isTrue (isRefused (decide (grantsJson "\"*\"") dev "ssh")) "a string"
+
+        testCase "a grant with no enter list is refused" <| fun () ->
+            Expect.isTrue (isRefused (decide (grantsJson "{\"via\":[\"ssh\"]}") dev "ssh")) "no enter"
+
+        testCase "a grant with a field that this build does not know is refused" <| fun () ->
+            Expect.isTrue (isRefused (decide (grantsJson "{\"enter\":[\"*\"],\"until\":\"2026-12-31\"}") dev "ssh")) "until"
+
+        testCase "a grant with a pattern that is not one of the three forms is refused" <| fun () ->
+            Expect.isTrue (isRefused (decide (grantsJson "{\"enter\":[\"octo/*\"]}") dev "ssh")) "octo/*"
+
+        testCase "a malformed grant refuses the entry even when another grant would admit it" <| fun () ->
+            Expect.isTrue (isRefused (decide (grantsJson "{\"enter\":[\"*\"]},{\"enter\":\"*\"}") dev "ssh")) "the policy says what the session cannot read"
+
+        testCase "claims that are not a JSON object are refused at the door" <| fun () ->
+            Expect.isTrue ([ "[]"; "\"x\""; "{"; "null" ] |> List.forall (EntryClaims.check >> isRefused)) "each"
+
+        testCase "claims past the limit are refused at the door" <| fun () ->
+            Expect.isTrue (isRefused (EntryClaims.check (sprintf "{\"k\":\"%s\"}" (String ('x', EntryClaims.longest))))) "too long"
+
+        testCase "a command line with --claims carries the claims" <| fun () ->
+            let parsed = parsedOptions [ "--door"; "/run/d.sock"; "--as"; "ada"; "--claims"; "{\"a\":1}"; "--via"; "ssh" ]
+            Expect.equal
+                (EntryWire.enterRequest parsed (Some "octo/hello:dev") [ "/run/yession-ssh/serve"; "-e" ] |> Result.map (fun request -> request.Request.Claims))
+                (Ok (Some "{\"a\":1}"))
+                "the claims, as the caller gave them"
+
+        testCase "a command line with claims that are not a JSON object is refused" <| fun () ->
+            let parsed = parsedOptions [ "--door"; "/run/d.sock"; "--as"; "ada"; "--claims"; "[1]"; "--via"; "ssh" ]
+            Expect.isTrue (isRefused (EntryWire.enterRequest parsed (Some "octo/hello:dev") [ "cat" ])) "an array"
+
+        testCase "the value of --claims is not the sandbox" <| fun () ->
+            Expect.equal
+                (EntryWire.words [ "--door"; "/run/d.sock"; "--as"; "ada"; "--claims"; "{}"; "--"; "cat" ])
+                ([ "--door"; "/run/d.sock"; "--as"; "ada"; "--claims"; "{}" ], None, [ "cat" ])
+                "no sandbox"
+
+        testCase "a first line with claims reads back as it was written" <| fun () ->
+            let claimed = { aHello with Claims = Some "{\"k\":[{\"enter\":[\"*\"]}]}" }
+            Expect.equal (EntryWire.readHello (EntryWire.hello claimed)) (Ok claimed) "a round trip"
+
+        testCase "a first line with no claims is the line of an earlier build" <| fun () ->
+            Expect.isFalse ((EntryWire.hello aHello).Contains "claims") "no field"
+
+        testCase "an empty setting is no grant policy" <| fun () ->
+            Expect.equal (EntryPolicy.ofSetting "") (Ok EntryPolicy.NoPolicy) "no policy"
+
+        testCase "a setting names the key of the grants" <| fun () ->
+            Expect.equal (EntryPolicy.ofSetting key) (Ok (EntryPolicy.GrantsAt key)) "the key"
+
+        testCase "a setting with a blank in it is refused" <| fun () ->
+            Expect.isTrue (isRefused (EntryPolicy.ofSetting (key + " "))) "a trailing blank"
+
+        testCase "the start of an entry that a grant admitted reads back from the log" <| fun () ->
+            let original =
+                match entered "e1" dev with
+                | SessionEvent.SandboxEntered started ->
+                    envelopeOf (
+                        SessionEvent.SandboxEntered
+                            { started with
+                                EnteredClaims = Some "{\"k\":[]}"
+                                AllowedBy = EntryAllowance.Granted (key, { Enter = [ pattern "*"; pattern "octo/hello:*" ]; Via = Some [ "ssh" ] }) })
+                | other -> envelopeOf other
+            let json = Codec.toString Events.sessionEventEnvelope original
+            Expect.equal (Codec.fromString Events.sessionEventEnvelope json) (Ok original) "a round trip"
+
+        testCase "the start of an entry that an earlier build wrote reads back as admitted with no policy" <| fun () ->
+            let line =
+                """{"type":"sandboxEntered","payload":{"entry":"e1","sandbox":"default","as":"ada","via":"ssh","command":["serve"]}}"""
+            let read = Codec.fromString Events.sessionEvent line
+            Expect.equal
+                (read |> Result.map (fun event -> match event with SessionEvent.SandboxEntered started -> Some started.AllowedBy | _ -> None))
+                (Ok (Some EntryAllowance.NoPolicy))
+                "no policy"
+    ]
+
 // --- the door, the bin and real commands -------------------------------------------------------
 
 let private policy : SandboxPolicy =
@@ -438,7 +609,7 @@ let private ended (caller: Caller) : Async<int option> =
 
 /// A door on a real socket, over one sandbox of the host backend that has the name
 /// `default`. The body gets the path of the socket and the events that the door recorded.
-let private withDoor (limit: int) (body: string -> ResizeArray<SessionEvent> -> Async<unit>) : Async<unit> =
+let private withDoorUnder (entryPolicy: EntryPolicy) (limit: int) (body: string -> ResizeArray<SessionEvent> -> Async<unit>) : Async<unit> =
     async {
         let! sandbox =
             async {
@@ -457,6 +628,7 @@ let private withDoor (limit: int) (body: string -> ResizeArray<SessionEvent> -> 
         let config : EntryDoor.Config =
             { SocketPath = TestFiles.tempDir "yd-" + "/d.sock"
               Limit = limit
+              Policy = entryPolicy
               SpawnIn = spawnIn
               Record = fun event -> async { recorded.Add event }
               MintEntry = mint }
@@ -467,6 +639,17 @@ let private withDoor (limit: int) (body: string -> ResizeArray<SessionEvent> -> 
             door.Close ()
         do! sandbox.Dispose ()
     }
+
+/// A door with no grant policy.
+let private withDoor (limit: int) (body: string -> ResizeArray<SessionEvent> -> Async<unit>) : Async<unit> =
+    withDoorUnder EntryPolicy.NoPolicy limit body
+
+/// The key of the claims that holds the grants, in the door cases that have a policy.
+let private capKey = "example.com/cap/yession"
+
+/// The arguments that enter `sandbox` through `socket` as ada over ssh, with these claims.
+let private claiming (socket: string) (claims: string) (sandbox: string) (command: string list) : string list =
+    [ "--door"; socket; "--as"; "ada"; "--claims"; claims; "--via"; "ssh"; sandbox; "--" ] @ command
 
 let doorTests =
     testList "The door of a session" [
@@ -502,7 +685,9 @@ let doorTests =
                             SandboxEntered.EnteredSandbox = SandboxRef.defaultRef
                             SandboxEntered.EnteredAs = "ada"
                             SandboxEntered.ViaLabel = "ssh"
-                            SandboxEntered.EnteredCommand = [ "/bin/sh"; "-c"; "exit 7" ] }
+                            SandboxEntered.EnteredCommand = [ "/bin/sh"; "-c"; "exit 7" ]
+                            SandboxEntered.EnteredClaims = None
+                            SandboxEntered.AllowedBy = EntryAllowance.NoPolicy }
                       SessionEvent.SandboxLeft
                           { SandboxLeft.LeftEntry = entry "entry-1"
                             SandboxLeft.ExitCode = Some 7
@@ -606,6 +791,7 @@ let doorTests =
             let config : EntryDoor.Config =
                 { SocketPath = socket
                   Limit = 1
+                  Policy = EntryPolicy.NoPolicy
                   SpawnIn = fun _ _ _ -> async { return Error "no sandbox" }
                   Record = fun _ -> async { return () }
                   MintEntry = fun () -> entry "entry-1" }
@@ -613,4 +799,84 @@ let doorTests =
             | Error reason -> failwithf "the door did not open: %s" reason
             | Ok door -> door.Close ()
         })
+    
+        testCaseAsync "under a grant policy, an entry with no grant is refused with the code of a refusal" (withDoorUnder (EntryPolicy.GrantsAt capKey) 16 (fun socket _ ->
+            async {
+                let! code = ended (call (claiming socket (sprintf "{\"%s\":[{\"enter\":[\"other\"]}]}" capKey) "default" [ "/bin/cat" ]) [])
+                Expect.equal code (Some EntryWire.ExitCode.refused) "126"
+            }))
+
+        testCaseAsync "under a grant policy, a refusal names the key of the grants" (withDoorUnder (EntryPolicy.GrantsAt capKey) 16 (fun socket _ ->
+            async {
+                let caller = call (through socket "default" [ "/bin/cat" ]) []
+                let! _ = ended caller
+                Expect.stringContains (caller.Err.ToString ()) capKey "the reason names where the session looked"
+            }))
+
+        testCaseAsync "under a grant policy, an entry that no grant admits records no entry" (withDoorUnder (EntryPolicy.GrantsAt capKey) 16 (fun socket recorded ->
+            async {
+                let! _ = ended (call (through socket "default" [ "/bin/cat" ]) [])
+                Expect.equal recorded.Count 0 "no event"
+            }))
+
+        testCaseAsync "under a grant policy, an entry that a grant admits runs its command" (withDoorUnder (EntryPolicy.GrantsAt capKey) 16 (fun socket _ ->
+            async {
+                let claims = sprintf "{\"%s\":[{\"enter\":[\"*\"],\"via\":[\"ssh\"]}]}" capKey
+                let! code = ended (call (claiming socket claims "default" [ "/bin/sh"; "-c"; "exit 7" ]) [])
+                Expect.equal code (Some 7) "the code of the command"
+            }))
+
+        testCaseAsync "the session records the grant that admitted an entry, and the claims" (withDoorUnder (EntryPolicy.GrantsAt capKey) 16 (fun socket recorded ->
+            async {
+                let claims = sprintf "{\"%s\":[{\"enter\":[\"*\"],\"via\":[\"ssh\"]}]}" capKey
+                let! _ = ended (call (claiming socket claims "default" [ "/bin/true" ]) [])
+                do! waitUntil "the start of the entry to be recorded" (fun () -> recorded.Count >= 1)
+                let grant : EntryGrant = { Enter = [ SandboxPattern.Any ]; Via = Some [ "ssh" ] }
+                match recorded.[0] with
+                | SessionEvent.SandboxEntered started ->
+                    Expect.equal
+                        (started.AllowedBy, started.EnteredClaims)
+                        (EntryAllowance.Granted (capKey, grant), Some claims)
+                        "the grant and the claims, as the caller gave them"
+                | other -> failwithf "the first event is not the start of an entry: %A" other
+            }))
+
+        testCaseAsync "under a grant policy, an offer of a way needs no grant" (withDoorUnder (EntryPolicy.GrantsAt capKey) 16 (fun socket recorded ->
+            async {
+                let caller = call [ "--door"; socket; "--as"; "follow"; "--via"; "ssh"; "--offer"; "ssh -p 22005 root@host"; "default" ] []
+                do! waitUntil "the offer to be recorded" (fun () -> recorded.Count = 1)
+                let offered = match recorded.[0] with SessionEvent.SandboxWayOffered _ -> true | _ -> false
+                ChildProcesses.signal caller.Process "SIGKILL" |> ignore
+                let! _ = ended caller
+                Expect.isTrue offered "the way was offered, with no claims and no grant"
+            }))
+    ]
+
+// --- a real session process ---------------------------------------------------------------------
+
+/// The grant policy reaches the door of a real session through the operator's setting. Only
+/// a session process reads `YESSION_SESSION_GRANT_CLAIM`, so only one shows the wiring.
+let sessionTests =
+    testList "The door of a session process" [
+
+        testCaseAsync "a session under a grant policy refuses an entry with no grant, with the code of a refusal" <|
+            async {
+                let dataDir =
+                    sprintf "tests/Yession.Tests/out/.data/grant-%d" (int (DateTimeOffset.UtcNow.ToUnixTimeMilliseconds ()) % 1000000)
+                let! pm =
+                    ProcessManager.create
+                        { ProcessManager.Options.defaults dataDir node [ "app/SessionMain.js" ] with
+                            Strategy = Some Yession.Oidc.Strategy.localhost }
+                let doors = TestFiles.tempDir "yd-"
+                let record = pm.CreateSession "door-grant" "Door" |> expect
+                let! launched =
+                    withEnv
+                        [ "YESSION_SESSION_DOORS", Some doors; "YESSION_SESSION_GRANT_CLAIM", Some capKey ]
+                        (fun () -> pm.Launch record.SessionId)
+                launched |> expect |> ignore
+                let caller = call (through (doors + "/door-grant.sock") "default" [ "/bin/true" ]) []
+                let! code = ended caller
+                do! pm.StopAll ()
+                Expect.equal (code, caller.Err.ToString().Contains capKey) (Some EntryWire.ExitCode.refused, true) "126, and the reason names the key"
+            }
     ]

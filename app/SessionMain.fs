@@ -170,6 +170,14 @@ let private doorSocket : string option =
         | Ok path -> Some path
         | Error reason -> failwith reason
 
+// Who may enter through the door (`YESSION_SESSION_GRANT_CLAIM`): the key of an entry's
+// claims that holds its grants. No variable is no policy. A value that names no key that a
+// person could write stops the session, as a door that cannot listen does.
+let private entryPolicy : EntryPolicy =
+    match EntryPolicy.ofSetting (Interop.envOr "YESSION_SESSION_GRANT_CLAIM" "") with
+    | Ok policy -> policy
+    | Error reason -> failwith reason
+
 /// The socket of the door, from the moment the door listens. The `sandbox` announcements
 /// carry it.
 let mutable private doorListensAt : string option = None
@@ -1818,6 +1826,7 @@ Async.StartImmediate (
             let config : EntryDoor.Config =
                 { SocketPath = socket
                   Limit = EntryDoor.entryLimit
+                  Policy = entryPolicy
                   SpawnIn = EntryDoor.spawnIn (fun () -> workSandboxes)
                   Record = recordEntry
                   MintEntry =

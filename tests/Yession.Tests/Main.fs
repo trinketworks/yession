@@ -169,7 +169,9 @@ let all =
         // The door of a session. The first list starts nothing. The second listens on a real
         // socket and runs the `yession-enter` bin and real commands.
         Tag.needs "The entry wire" [] (fun () -> EntryDoors.wireTests)
+        Tag.needs "The grants that admit an entry" [] (fun () -> EntryDoors.grantTests)
         Tag.needs "The door of a session" [ Tag.Ports ] (fun () -> EntryDoors.doorTests)
+        Tag.needs "The door of a session process" [ Tag.Ports; Tag.Native ] (fun () -> EntryDoors.sessionTests)
         // The entries of one person that are open at the same time, as one visit.
         Tag.needs "The visits to a sandbox" [] (fun () -> Visits.tests)
         Tag.needs "Volume leases" [] (fun () -> VolumeLeases.tests)

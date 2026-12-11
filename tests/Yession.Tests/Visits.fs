@@ -26,7 +26,9 @@ let private enteredAs (subject: string) (label: string) (name: string) (sandbox:
           SandboxEntered.EnteredSandbox = sandbox
           SandboxEntered.EnteredAs = subject
           SandboxEntered.ViaLabel = label
-          SandboxEntered.EnteredCommand = [ "/run/yession-ssh/serve" ] }
+          SandboxEntered.EnteredCommand = [ "/run/yession-ssh/serve" ]
+          SandboxEntered.EnteredClaims = None
+          SandboxEntered.AllowedBy = EntryAllowance.NoPolicy }
 
 let private entered (name: string) (sandbox: SandboxRef) : SessionEvent = enteredAs "ada" "ssh" name sandbox
 

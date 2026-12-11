@@ -1,12 +1,95 @@
 namespace Yession.Session
 
 open Yession.Domain
+open Yession.Domain.Sandboxes
 
 #if FABLE_COMPILER
 open Thoth.Json
 #else
 open Thoth.Json.Net
 #endif
+
+/// The claims of an entry: a JSON object that the deployment's authenticator asserts about
+/// the subject (`yession-enter --claims`), and the grants that one key of it holds.
+///
+/// The object is opaque but for one key, which the operator names
+/// (`YESSION_SESSION_GRANT_CLAIM`). The value there is a list of grants, one JSON object
+/// each, with `enter` (a list of patterns, `SandboxPattern`) and an optional `via` (a list
+/// of labels). This is the shape of a Tailscale app capability, and yession knows only the
+/// shape. See docs/decisions/2026-12-11-an-entry-is-admitted-by-a-grant-in-its-claims.md.
+module EntryClaims =
+
+    /// The longest claims, in characters. The session records them in its durable log.
+    let longest = 16384
+
+    /// The text of a JSON object, unchanged, or the reason it is not one, for the caller.
+    let check (text: string) : Result<string, string> =
+        if isNull text || text.Length > longest then
+            Error (sprintf "The claims must be a JSON object of %d characters at most." longest)
+        else
+            match Decode.fromString (Decode.keyValuePairs Decode.value) text with
+            | Ok _ -> Ok text
+            | Error _ -> Error "The claims are not a JSON object."
+
+    /// The fields that a grant can have. A grant with another field is refused: a field can
+    /// narrow a grant, and a build that ignored it would admit more than its writer meant.
+    let private grantFields = [ "enter"; "via" ]
+
+    let private grant (index: int) (fields: (string * JsonValue) list) : Result<EntryGrant, string> =
+        let at = sprintf "Grant %d" (index + 1)
+        let unknown = fields |> List.map fst |> List.filter (fun name -> not (List.contains name grantFields))
+        let listOf (name: string) : Result<string list option, string> =
+            match fields |> List.tryFind (fun (field, _) -> field = name) with
+            | None -> Ok None
+            | Some (_, value) ->
+                match Decode.fromValue "$" (Decode.list Decode.string) value with
+                | Ok items -> Ok (Some items)
+                | Error _ -> Error (sprintf "%s has a '%s' that is not a list of strings." at name)
+        if not (List.isEmpty unknown) then
+            Error (sprintf "%s has the field '%s', which this build does not know. A grant has 'enter' and 'via'." at (List.head unknown))
+        else
+            match listOf "enter", listOf "via" with
+            | Error reason, _
+            | _, Error reason -> Error reason
+            | Ok None, _ -> Error (sprintf "%s has no 'enter' list." at)
+            | Ok (Some patterns), Ok via ->
+                let parsed = patterns |> List.map SandboxPattern.parse
+                match parsed |> List.tryPick (fun one -> match one with Error reason -> Some reason | Ok _ -> None) with
+                | Some reason -> Error (sprintf "%s: %s" at reason)
+                | None ->
+                    Ok
+                        { Enter = parsed |> List.choose (fun one -> match one with Ok pattern -> Some pattern | Error _ -> None)
+                          Via = via }
+
+    /// The grants at `claim` in the claims. No claims, or no such key, is no grant. A value
+    /// that is not a list of grants is refused in words, and so is each grant that this
+    /// build cannot read: the policy then says something that the session does not
+    /// understand, and the session admits nothing by it.
+    let grantsAt (claim: string) (claims: string option) : Result<EntryGrant list, string> =
+        match claims with
+        | None -> Ok []
+        | Some text ->
+            match Decode.fromString (Decode.keyValuePairs Decode.value) text with
+            | Error _ -> Error "The claims are not a JSON object."
+            | Ok fields ->
+                match fields |> List.tryFind (fun (name, _) -> name = claim) with
+                | None -> Ok []
+                | Some (_, value) ->
+                    match Decode.fromValue "$" (Decode.list (Decode.keyValuePairs Decode.value)) value with
+                    | Error _ -> Error (sprintf "The claim '%s' is not a list of grants. A grant is a JSON object." claim)
+                    | Ok objects ->
+                        let read = objects |> List.mapi grant
+                        match read |> List.tryPick (fun one -> match one with Error reason -> Some reason | Ok _ -> None) with
+                        | Some reason -> Error (sprintf "The claim '%s' is not a list of grants that this session can read. %s" claim reason)
+                        | None -> Ok (read |> List.choose (fun one -> match one with Ok g -> Some g | Error _ -> None))
+
+    /// Decide one entry under the policy of the session. The error is the refusal that the
+    /// caller gets.
+    let admit (policy: EntryPolicy) (claims: string option) (sandbox: SandboxRef) (label: string) : Result<EntryAllowance, string> =
+        match policy with
+        | EntryPolicy.NoPolicy -> Ok EntryAllowance.NoPolicy
+        | EntryPolicy.GrantsAt claim ->
+            grantsAt claim claims |> Result.bind (fun grants -> EntryGrant.admit claim grants sandbox label)
 
 /// The bytes on the door of a session: the socket through which a program on the host runs
 /// one command in one sandbox (`EntryDoor` listens, and the `yession-enter` bin dials).
@@ -47,6 +130,10 @@ module EntryWire =
           ToSandbox : string
           /// Who enters, as the caller says it. The Session records it and does not check it.
           AsSubject : string
+          /// What the caller asserts about the subject: the text of a JSON object
+          /// (`EntryClaims`), the same object as the HTTP door's `x-yession-user-claims`.
+          /// The Session records it, and reads the key of its grant policy.
+          Claims : string option
           /// How the caller came, as the deployment labels it.
           Label : string
           /// The command and its arguments.
@@ -78,6 +165,12 @@ module EntryWire =
             match hello.Offer with
             | Some address -> [ "offer", Encode.string address ]
             | None -> []
+        // The claims ride as a string of JSON text, so each end keeps the text as it was.
+        // A session of an earlier build ignores the field, and has no grant policy.
+        let claims : (string * JsonValue) list =
+            match hello.Claims with
+            | Some text -> [ "claims", Encode.string text ]
+            | None -> []
         let value : JsonValue =
             Encode.object (
                 [ "v", Encode.int version
@@ -87,6 +180,7 @@ module EntryWire =
                   "command", hello.Argv |> List.map Encode.string |> Encode.list ]
                 @ bare
                 @ offer
+                @ claims
             )
         Encode.toString 0 value + "\n"
 
@@ -108,6 +202,7 @@ module EntryWire =
                 Decode.object (fun get ->
                     { ToSandbox = get.Required.Field "sandbox" Decode.string
                       AsSubject = get.Required.Field "as" Decode.string
+                      Claims = get.Optional.Field "claims" Decode.string
                       Label = get.Required.Field "via" Decode.string
                       Argv = get.Required.Field "command" (Decode.list Decode.string)
                       Bare = get.Optional.Field "bare" Decode.bool |> Option.defaultValue false
@@ -307,6 +402,9 @@ module EntryWire =
     let private bareOption : Cli.Opt<bool> =
         Cli.flag "bare" None "start the command with no entrypoint of the sandbox before it"
 
+    let private claimsOption : Cli.Opt<string option> =
+        Cli.value "claims" "json" "what the authenticator asserts about the subject: a JSON object, for the record and the grant policy of the session"
+
     let private offerOption : Cli.Opt<string option> =
         Cli.value "offer" "address" "run no command: tell the session the address that a person uses to come this way"
 
@@ -315,12 +413,13 @@ module EntryWire =
     let enterSpec : Cli.Spec =
         Cli.spec "yession-enter" |> Cli.accepts doorOption
         |> Cli.accepts asOption
+        |> Cli.accepts claimsOption
         |> Cli.accepts viaOption
         |> Cli.accepts bareOption
         |> Cli.accepts offerOption
 
     /// The form of the command line, for a refusal.
-    let enterForm = "yession-enter --door <socket> --as <subject> --via <label> [--bare] <sandbox> -- <command> [argument ...]"
+    let enterForm = "yession-enter --door <socket> --as <subject> [--claims <json>] --via <label> [--bare] <sandbox> -- <command> [argument ...]"
 
     /// The form of the command line that offers a way, for a refusal.
     let offerForm = "yession-enter --door <socket> --as <subject> --via <label> --offer <address> <sandbox>"
@@ -333,7 +432,7 @@ module EntryWire =
             match args |> List.tryFindIndex (fun word -> word = "--") with
             | Some at -> List.take at args, List.skip (at + 1) args
             | None -> args, []
-        let takesValue (word: string) : bool = word = "--door" || word = "--as" || word = "--via" || word = "--offer"
+        let takesValue (word: string) : bool = word = "--door" || word = "--as" || word = "--claims" || word = "--via" || word = "--offer"
         match List.rev before with
         | last :: earlier when not (last.StartsWith "-") ->
             let isValue =
@@ -357,15 +456,21 @@ module EntryWire =
         | _, _, _, _, _ :: _ when Option.isSome offer ->
             Error (sprintf "--offer runs no command, and this command line has one. The form is: %s" form)
         | Some door, Some subject, Some label, Some sandbox, command ->
-            Ok
+            let claims =
+                match Cli.valueOf claimsOption parsed with
+                | None -> Ok None
+                | Some text -> EntryClaims.check text |> Result.map Some
+            claims
+            |> Result.map (fun claims ->
                 { DoorPath = door
                   Request =
                     { ToSandbox = sandbox
                       AsSubject = subject
+                      Claims = claims
                       Label = label
                       Argv = command
                       Bare = Cli.valueOf bareOption parsed
-                      Offer = offer } }
+                      Offer = offer } })
 
 /// Where the door of a session is: the rules for the directory that an operator gives
 /// (`YESSION_SESSION_DOORS`), and the socket of one session in it.

@@ -44,6 +44,10 @@ type Config =
       SocketPath : string
       /// The open entries that the door permits at one time.
       Limit : int
+      /// Who may enter: no policy, or a grant at one key of the claims
+      /// (`YESSION_SESSION_GRANT_CLAIM`). An offer of a way is not an entry, and no policy
+      /// applies to it.
+      Policy : EntryPolicy
       /// Start a command in a sandbox, with bytes on its streams. An error is a refusal in
       /// words: the sandbox is not there, or it does not run.
       SpawnIn : SandboxRef -> SandboxExec -> (OutputStream * byte [] -> unit) -> Async<Result<SandboxByteHandle, string>>
@@ -129,6 +133,16 @@ let request (hello: EntryWire.Hello) : Result<SandboxRef * SandboxExec, string> 
                       WorkingDirectory = None
                       Via = if hello.Bare then Direct else Entrypoint }
                 )
+
+/// Decide whether the policy of the door admits an entry. The error is the refusal that the
+/// caller gets. The claims are read again here, and not only by `yession-enter`, because a
+/// caller of the socket need not be that bin.
+let admission (policy: EntryPolicy) (hello: EntryWire.Hello) (sandbox: SandboxRef) : Result<EntryAllowance, string> =
+    let claims =
+        match hello.Claims with
+        | None -> Ok None
+        | Some text -> EntryClaims.check text |> Result.map Some
+    claims |> Result.bind (fun claims -> EntryClaims.admit policy claims sandbox (hello.Label.Trim ()))
 
 /// Read the first line of a caller that offers a way into a sandbox. The answer is the
 /// sandbox, the label and the address, as the session records them. The error is the refusal
@@ -242,7 +256,7 @@ let private serve (config: Config) (openEntries: int ref) (ways: Ways) (connecti
             connection.destroy ()
         elif chunk.Length > 0 then waiting.Add chunk
 
-    let start (hello: EntryWire.Hello) (sandbox: SandboxRef) (exec: SandboxExec) : unit =
+    let start (hello: EntryWire.Hello) (sandbox: SandboxRef) (exec: SandboxExec) (allowance: EntryAllowance) : unit =
         // Output can come before the answer is on the wire. It waits here until then.
         let early = ResizeArray<byte []> ()
         let mutable admitted = false
@@ -277,7 +291,9 @@ let private serve (config: Config) (openEntries: int ref) (ways: Ways) (connecti
                                   SandboxEntered.EnteredSandbox = sandbox
                                   SandboxEntered.EnteredAs = hello.AsSubject.Trim ()
                                   SandboxEntered.ViaLabel = hello.Label.Trim ()
-                                  SandboxEntered.EnteredCommand = hello.Argv })
+                                  SandboxEntered.EnteredCommand = hello.Argv
+                                  SandboxEntered.EnteredClaims = hello.Claims
+                                  SandboxEntered.AllowedBy = allowance })
                     let! run = handle.Exited
                     let recorded, reason, code, said = ending callerClosed run
                     match said with
@@ -335,9 +351,10 @@ let private serve (config: Config) (openEntries: int ref) (ways: Ways) (connecti
                 if callerClosed then withdraw ()
 
     let entered (hello: EntryWire.Hello) (rest: byte []) : unit =
-        match request hello with
+        match request hello |> Result.bind (fun (sandbox, exec) ->
+                admission config.Policy hello sandbox |> Result.map (fun allowance -> sandbox, exec, allowance)) with
         | Error reason -> refuse reason
-        | Ok (sandbox, exec) ->
+        | Ok (sandbox, exec, allowance) ->
             if openEntries.Value >= config.Limit then
                 refuse (
                     sprintf
@@ -348,7 +365,7 @@ let private serve (config: Config) (openEntries: int ref) (ways: Ways) (connecti
                 openEntries.Value <- openEntries.Value + 1
                 // Bytes that came with the first line are the start of the first frame.
                 keep rest
-                start hello sandbox exec
+                start hello sandbox exec allowance
 
     let greeted (text: string) (rest: byte []) : unit =
         phase <- Phase.Starting
