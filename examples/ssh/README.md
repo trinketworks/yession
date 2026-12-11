@@ -105,9 +105,14 @@ node listen.mjs … --whois 'tailscale whois --json' -- /run/yession-ssh/serve -
   such a deployment (Recipe B). A listener on a loopback port behind an ingress is not:
   each process on the host can dial it. [docs/deployment.md](../../docs/deployment.md)
   says more.
-- `--trusted` needs a sandbox that runs as root. sshd accepts a login with no key only for
-  an account that has an empty password, so `serve` empties the password of root in the
-  sandbox. Each process in the sandbox can then become root.
+- sshd accepts a login with no key only for an account that has an empty password. In a
+  sandbox that runs as root, `serve` empties the password of root. Each process in the
+  sandbox can then become root.
+- A sandbox that runs as another user can not change a password, and its sshd can not read
+  `/etc/shadow`. sshd then reads the password field of `/etc/passwd`, so the image empties
+  that field when it is built: `RUN useradd -m dev && sed -i 's/^dev:x:/dev::/' /etc/passwd`.
+  `serve --trusted` refuses an account whose field is not empty, and says so. This needs no
+  capability and no root, which is the better design where the image permits it.
 
 ### A sandbox that runs as root
 
