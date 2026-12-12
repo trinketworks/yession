@@ -69,7 +69,7 @@ module Provision =
 type ProxyProvider =
     { /// The values asked for, and what the sandbox needs to use them — or why it cannot
       /// have them, which refuses its start.
-      Provide : SandboxRef -> ProxyValue list -> Result<Map<ProxyValue, string> * Provision, string>
+      Provide : SandboxRef -> ProxyValue list -> Result<Map<ProxyValue, EnvTemplate> * Provision, string>
       /// The proxy forgets a sandbox it provided for.
       Release : SandboxRef -> unit }
 

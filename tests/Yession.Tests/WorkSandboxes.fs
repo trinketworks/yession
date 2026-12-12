@@ -1711,7 +1711,7 @@ let private fakeProxy (refuse: string option) : FakeProxy * WorkSandboxes.ProxyP
             match refuse with
             | Some reason -> Error reason
             | None ->
-                Ok (asked |> List.map (fun value -> value, "provided:" + ProxyValue.name value) |> Map.ofList, WorkSandboxes.Provision.empty)
+                Ok (asked |> List.map (fun value -> value, [ TemplatePart.Literal ("provided:" + ProxyValue.name value) ]) |> Map.ofList, WorkSandboxes.Provision.empty)
       Release = fun sandbox -> fake.Released.Add sandbox }
 
 /// A registry over `proxy`, recording the spec each sandbox was BUILT from.
@@ -1798,7 +1798,7 @@ let private sessionValueTests =
                     let _, spec = built |> Seq.find (fun (name, _) -> name = "octo/hello:dev")
                     match spec.EnvironmentVariables |> Map.tryFind "YESSION_SESSION_VERSION" with
                     | Some (Derived template) ->
-                        Expect.equal (EnvTemplate.resolve (fun _ -> None) template) Yession.Host.Version.current "the build, written in"
+                        Expect.equal (EnvTemplate.resolve None (fun _ -> None) template) Yession.Host.Version.current "the build, written in"
                     | other -> failwithf "expected the answered value, got %A" other
             }
     ]
@@ -1814,7 +1814,7 @@ let private proxyTests =
                 Expect.equal (List.ofSeq fake.Asked) [ sandbox "octo/hello:dev", [ ProxyValue.Https ] ] "asked for what it named"
                 let _, spec = built |> Seq.find (fun (name, _) -> name = "octo/hello:dev")
                 match spec.EnvironmentVariables |> Map.tryFind "HTTPS_PROXY" with
-                | Some (Derived template) -> Expect.equal (EnvTemplate.resolve (fun _ -> None) template) "provided:https" "the value, written in"
+                | Some (Derived template) -> Expect.equal (EnvTemplate.resolve None (fun _ -> None) template) "provided:https" "the value, written in"
                 | other -> failwithf "expected the provided value, got %A" other
             }
 
@@ -1965,7 +1965,7 @@ let private boundTests =
                 Expect.isTrue (List.contains (sandbox "octo/hello:dev", [ ProxyValue.Https ]) (List.ofSeq fake.Asked)) "the proxy was asked"
                 let _, spec = built |> Seq.find (fun (name, _) -> name = "octo/hello:dev")
                 match spec.EnvironmentVariables |> Map.tryFind "HTTPS_PROXY" with
-                | Some (Derived template) -> Expect.equal (EnvTemplate.resolve (fun _ -> None) template) "provided:https" "written in"
+                | Some (Derived template) -> Expect.equal (EnvTemplate.resolve None (fun _ -> None) template) "provided:https" "written in"
                 | other -> failwithf "expected the provided value, got %A" other
             }
 

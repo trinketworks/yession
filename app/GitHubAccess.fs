@@ -71,8 +71,12 @@ let provideGit
         let caFile = ProxyValue.CaFile
         provide proxy backend proxyDoor sandbox [ https; caFile ]
         |> Result.map (fun (values, provision) ->
+            // Git config is text, so the door's host goes in where a container's backend
+            // would write its address. Git resolves the name through the container's hosts file.
+            let written (value: ProxyValue) =
+                EnvTemplate.resolve (proxyDoor |> Option.map (fun door -> door.Host)) (fun _ -> None) (Map.find value values)
             gateway.Route (GitGateway.Routed.Sandbox sandbox)
-            { provision with GitConfig = GitGateway.proxiedGitConfig (Map.find https values) (Map.find caFile values) })
+            { provision with GitConfig = GitGateway.proxiedGitConfig (written https) (written caFile) })
     | Some (GitGateway.Door.Listener door) ->
         let cap = gateway.Grant (GitGateway.Routed.Sandbox sandbox)
         Ok

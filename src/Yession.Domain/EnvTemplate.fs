@@ -63,6 +63,12 @@ type TemplatePart =
     /// `${session.…}`: something the session says about itself — answered into the template
     /// (`answer`) before the sandbox is built, like a proxy value, so a backend never sees one.
     | Session of SessionValue
+    /// The address at which the sandbox reaches the host its session runs on, which its
+    /// backend writes in when it starts the sandbox (`resolve`). Only the session writes one,
+    /// into what the credential proxy provides a container: a container's backend knows the
+    /// address only when it puts the container on the session's network. A declaration cannot
+    /// write one, so `parse` refuses the text `render` gives it.
+    | ThisHost
 
 /// A variable's value composed from pieces, rendered by the backend once it knows what lies
 /// beneath — which for a container is only after its image has been pulled or built.
@@ -153,7 +159,8 @@ module EnvTemplate =
             | TemplatePart.Literal text -> escape text
             | TemplatePart.Beneath name -> sprintf "${env.%s}" name
             | TemplatePart.Proxy value -> sprintf "${proxy.%s}" (ProxyValue.name value)
-            | TemplatePart.Session value -> sprintf "${session.%s}" (SessionValue.name value))
+            | TemplatePart.Session value -> sprintf "${session.%s}" (SessionValue.name value)
+            | TemplatePart.ThisHost -> "${sandbox.host}")
         |> String.concat ""
 
     /// What `template` asks the credential proxy for.
@@ -164,16 +171,16 @@ module EnvTemplate =
             | TemplatePart.Proxy value -> Some value
             | _ -> None)
 
-    /// `template` with what the proxy provided written in, as text — and a reference to
-    /// something it did not provide refused by name, so a sandbox is never built with a
-    /// reference nobody answered.
-    let provide (provided: Map<ProxyValue, string>) (template: EnvTemplate) : Result<EnvTemplate, string> =
+    /// `template` with what the proxy provided written in — and a reference to something it
+    /// did not provide refused by name, so a sandbox is never built with a reference nobody
+    /// answered.
+    let provide (provided: Map<ProxyValue, EnvTemplate>) (template: EnvTemplate) : Result<EnvTemplate, string> =
         let rec go (acc: TemplatePart list) (parts: TemplatePart list) =
             match parts with
             | [] -> Ok (List.rev acc)
             | TemplatePart.Proxy value :: rest ->
                 match Map.tryFind value provided with
-                | Some text -> go (TemplatePart.Literal text :: acc) rest
+                | Some written -> go (List.rev written @ acc) rest
                 | None -> Error (sprintf "'${proxy.%s}' was asked for and not provided" (ProxyValue.name value))
             | part :: rest -> go (part :: acc) rest
         go [] template
@@ -190,13 +197,16 @@ module EnvTemplate =
     /// The value, given what lies beneath this sandbox's declaration. A reference to a
     /// variable nothing beneath sets contributes no text — which is what a shell's `$NAME`
     /// does, and what an author appending to a search path wants of an image that never set
-    /// one — so the absent case is the empty piece, not an absence passed on.
-    let resolve (beneath: string -> string option) (template: EnvTemplate) : string =
+    /// one — so the absent case is the empty piece, not an absence passed on. `host` is the
+    /// address the sandbox reaches its session's host at, where its backend has one to write
+    /// in (`ThisHost`).
+    let resolve (host: string option) (beneath: string -> string option) (template: EnvTemplate) : string =
         template
         |> List.map (fun part ->
             match part with
             | TemplatePart.Literal text -> [ text ]
             | TemplatePart.Beneath name -> beneath name |> Option.toList
+            | TemplatePart.ThisHost -> Option.toList host
             // Never reached with one: a proxy reference is provided into the template before
             // the sandbox is built (`provide`, in `WorkSandboxes`, which refuses the start
             // when it cannot be), so what reaches a backend holds none.
@@ -210,6 +220,6 @@ module EnvTemplate =
     /// would have without them. So a variable composed over itself extends what it would
     /// otherwise have been, and one derived variable sees what lies beneath another, never
     /// what that other composed. Order-free, which is what makes it a map.
-    let resolveAll (beneath: Map<string, string>) (derived: Map<string, EnvTemplate>) : Map<string, string> =
-        derived |> Map.map (fun _ template -> resolve (fun name -> Map.tryFind name beneath) template)
+    let resolveAll (host: string option) (beneath: Map<string, string>) (derived: Map<string, EnvTemplate>) : Map<string, string> =
+        derived |> Map.map (fun _ template -> resolve host (fun name -> Map.tryFind name beneath) template)
 

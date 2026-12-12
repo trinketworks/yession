@@ -285,6 +285,11 @@ type private Lend =
     { mutable Token : string option
       mutable Refusals : int }
 
+/// What the proxy provided for `value`, as the sandbox is given it: written over `host`, the
+/// address its backend has for this host.
+let private written (host: string option) (value: ProxyValue) (values: Map<ProxyValue, EnvTemplate>) : string option =
+    values |> Map.tryFind value |> Option.map (EnvTemplate.resolve host (fun _ -> None))
+
 let private lenderOf (lend: Lend) : Lender =
     { Owner = CredentialFor.Person ada
       Resolve = fun () -> async { return lend.Token }
@@ -534,7 +539,7 @@ let private portsTests =
                             provide proxy SeatbeltBackend (Some { Host = "box.local"; Port = 1 }) admitted [ ProxyValue.Https ] |> expect
                         let capability = proxy.Admit SeatbeltBackend admitted |> expect
                         Expect.equal
-                            (Map.tryFind ProxyValue.Https values, provision.SeatbeltRules)
+                            (written None ProxyValue.Https values, provision.SeatbeltRules)
                             (Some (sprintf "http://yession:%s@127.0.0.1:%d" capability port), [ SeatbeltAllow.dialLoopback port ])
                             "its own URL at loopback, and the one rule its profile needs for it"
                     })
@@ -570,7 +575,8 @@ let private portsTests =
         }
 
         // What each reference comes to depends on where the sandbox stands: a container sees
-        // the proxy's files where they are mounted, and reaches this host by the daemon's name.
+        // the proxy's files where they are mounted, and reaches this host at the address its
+        // backend writes in when it starts the container.
         testCaseAsync "a container is given the proxy's URL, and its trust where it is mounted" <| async {
             let! upstream = startUpstream ()
             do!
@@ -581,10 +587,10 @@ let private portsTests =
                             |> expect
                         let capability = proxy.Admit DockerBackend admitted |> expect
                         Expect.equal
-                            (Map.tryFind ProxyValue.Https values)
-                            (Some (sprintf "http://yession:%s@host.docker.internal:%d" capability (proxy.PortAt "127.0.0.1" |> Option.get)))
-                            "its own URL, with the capability that admits it"
-                        Expect.equal (Map.tryFind ProxyValue.CaFile values) (Some "/run/yession/proxy/bundle.pem") "the bundle, where it is mounted"
+                            (written (Some "172.20.0.1") ProxyValue.Https values)
+                            (Some (sprintf "http://yession:%s@172.20.0.1:%d" capability (proxy.PortAt "127.0.0.1" |> Option.get)))
+                            "its own URL, with the capability that admits it, at the address its backend writes in"
+                        Expect.equal (written None ProxyValue.CaFile values) (Some "/run/yession/proxy/bundle.pem") "the bundle, where it is mounted"
                         Expect.equal
                             provision.Binds
                             [ { From = proxy.TrustFile; At = "/run/yession/proxy/bundle.pem"; Mode = ResourceMountMode.Read } ]
@@ -598,7 +604,7 @@ let private portsTests =
                 withProxy upstream (fun proxy ->
                     async {
                         let values, provision = provide proxy HostBackend (Some { Host = "127.0.0.1"; Port = 1 }) admitted [ ProxyValue.CaDir ] |> expect
-                        Expect.equal (Map.tryFind ProxyValue.CaDir values) (Some proxy.AuthorityDir) "the directory itself"
+                        Expect.equal (written None ProxyValue.CaDir values) (Some proxy.AuthorityDir) "the directory itself"
                         Expect.isEmpty provision.Binds "nothing to mount"
                         Expect.isTrue
                             (Fs.exists (proxy.AuthorityDir + "/" + subjectHashName "yession credential proxy"))
