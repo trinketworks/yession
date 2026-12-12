@@ -2903,8 +2903,8 @@ let private toolTests =
             let timeline, _ = TimelineProjection.applyEvents None events TimelineProjection.empty
             match TimelineProjection.rows conversation timeline with
             | [ RowWorkRun (_, items) ] ->
-                Expect.equal (WorkRun.summary items) "used 3 tools, wrote 1 file, edited 1 file" "counted by kind, each where it first appeared"
-                Expect.equal (WorkRun.summary (List.truncate 2 items)) "used 1 tool, wrote 1 file" "and singular when it is one"
+                Expect.equal (WorkRun.summary (fun _ -> false) items) "used 3 tools, wrote 1 file, edited 1 file" "counted by kind, each where it first appeared"
+                Expect.equal (WorkRun.summary (fun _ -> false) (List.truncate 2 items)) "used 1 tool, wrote 1 file" "and singular when it is one"
             | rows -> failwithf "expected one run, got %A" rows
 
         testCase "an act alone does not start a run, and a person's act ends one" <| fun () ->
@@ -4972,6 +4972,34 @@ let private cardTests =
                   at 2L 1.0 (opened terminalA "agent 1")
                   at 3L 2.0 (started terminalA "1" agentForAda "make" 1) ]
             Expect.equal (drawn events) [ "ran:b-1" ] "one command is a chip"
+
+        testCase "a turn's tools and commands side by side are one run, counted by kind" <| fun () ->
+            // A command between two tool calls once ended the run, so a turn read "used 3
+            // tools", "ran 1 command", "used 3 tools". Work is work: one row, one line.
+            let events =
+                [ at 1L 0.0 (turnStarted "a")
+                  at 2L 1.0 (used "1" "a" "repo_status")
+                  at 3L 2.0 (used "2" "a" "repo_log")
+                  at 4L 3.0 (opened terminalA "agent 1")
+                  at 5L 4.0 (started terminalA "1" agentForAda "make" 1)
+                  at 6L 5.0 (used "3" "a" "repo_diff")
+                  at 7L 6.0 (used "4" "a" "read_file") ]
+            Expect.equal (drawn events) [ "run:turn-a:5" ] "tools and the command, one row"
+            let conversation, _ = ConversationProjection.applyEvents None events ConversationProjection.empty
+            let timeline, _ = TimelineProjection.applyEvents None events TimelineProjection.empty
+            match TimelineProjection.rows conversation timeline with
+            | [ RowWorkRun (_, items) ] ->
+                Expect.equal (WorkRun.summary (fun _ -> false) items) "used 4 tools, ran 1 command" "the command is counted as one"
+            | rows -> failwithf "expected one run, got %A" rows
+
+        testCase "a tool beside a card of commands joins it into one run" <| fun () ->
+            let events =
+                [ at 1L 0.0 (turnStarted "a")
+                  at 2L 1.0 (opened terminalA "agent 1")
+                  at 3L 2.0 (started terminalA "1" agentForAda "make" 1)
+                  at 4L 3.0 (started terminalA "2" agentForAda "npm test" 40)
+                  at 5L 4.0 (used "1" "a" "repo_status") ]
+            Expect.equal (drawn events) [ "run:turn-a:3" ] "the card and the call, one run"
 
         testCase "a message between two commands splits the card" <| fun () ->
             // The same boundary a tool run stops at, for the same reason: swallowing what was

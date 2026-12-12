@@ -275,9 +275,11 @@ type TimelineRow =
 module WorkRun =
 
     /// What one item counts as: a verb, and its noun once and many times over.
-    let private counted (item: TimelineItem) : (string * string * string) option =
+    let private counted (commandCall: ToolUseId -> bool) (item: TimelineItem) : (string * string * string) option =
         match item with
+        | TimelineToolUse (_, id) when commandCall id -> Some ("ran", "command", "commands")
         | TimelineToolUse _ -> Some ("used", "tool", "tools")
+        | TimelineBlock _ -> Some ("ran", "command", "commands")
         | TimelineMessage { Content = ItemContent.Act act } -> Some (Act.counted act)
         | _ -> None
 
@@ -285,9 +287,12 @@ module WorkRun =
     /// grows where it stands and a new kind joins at the end, and nothing on the line moves
     /// under a reader watching it. "used 2 tools, edited 1 file" stays "used 3 tools, edited
     /// 1 file, wrote 1 file", never "wrote 1 file, used 3 tools, …".
-    let summary (items: TimelineItem list) : string =
+    ///
+    /// `commandCall` says which calls are drawn as the command they ask for: they count as
+    /// commands, like the blocks beside them, not as tools.
+    let summary (commandCall: ToolUseId -> bool) (items: TimelineItem list) : string =
         items
-        |> List.choose counted
+        |> List.choose (counted commandCall)
         |> List.fold
             (fun (tally: ((string * string * string) * int) list) kind ->
                 if tally |> List.exists (fun (k, _) -> k = kind) then
@@ -708,6 +713,36 @@ module TimelineProjection =
             | RowWorkRun (turn, members) -> RowWorkRun (turn, List.rev members)
             | RowTaskCard (turn, members) -> RowTaskCard (turn, List.rev members)
             | RowItem _ -> row)
+        |> fun built ->
+            let membersOf row =
+                match row with
+                | RowItem item -> [ item ]
+                | RowWorkRun (_, members)
+                | RowTaskCard (_, members) -> members
+            // The turn a row is work of, and whether it holds tools and commands. An agent's
+            // act is neither: it joins whichever run it is in.
+            let workOf row =
+                let members = membersOf row
+                let turn =
+                    members |> List.tryPick (fun item -> match turnOf item, burstOf item with
+                                                         | Some turn, _ | None, Some turn -> Some turn
+                                                         | None, None -> None)
+                let hasTool = members |> List.exists (fun item -> Option.isSome (turnOf item))
+                let hasCommand = members |> List.exists (fun item -> Option.isSome (burstOf item))
+                turn |> Option.map (fun turn -> turn, hasTool, hasCommand)
+            // A turn's tools and its commands, side by side, are ONE run: a command is work
+            // like any other, and a card between two tool runs split "used 3 tools" in two
+            // around every command. Only a mix merges. Commands alone stay a card and tools
+            // alone stay a run, which is what both already were.
+            let merge (done': TimelineRow list) (row: TimelineRow) : TimelineRow list =
+                match workOf row, done' with
+                | Some (turn, tool, command), previous :: rest ->
+                    match workOf previous with
+                    | Some (before, previousTool, previousCommand) when before = turn && (tool || previousTool) && (command || previousCommand) ->
+                        RowWorkRun (turn, membersOf previous @ membersOf row) :: rest
+                    | _ -> row :: done'
+                | _ -> row :: done'
+            built |> List.fold merge [] |> List.rev
 
     /// The one place that answers "is this timeline item a task the session is doing RIGHT
     /// NOW, and how is it going" — so a task view (a live queue, a running count) is a FILTER
