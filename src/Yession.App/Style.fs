@@ -773,6 +773,12 @@ module Style =
               "[[data-expanded]_&]:grid-rows-[1fr] [[data-expanded]_&]:translate-y-0"
               "[[data-expanded]_&]:opacity-100 [[data-expanded]_&]:visible" ]
 
+    /// `recordDetail` for the status head ABOVE the name. Layout containment takes the
+    /// clipped word out of the cell's baseline: without it the name cell's first baseline is
+    /// the folded word's, so `align-baseline` drops the name 12px under the `created` cell
+    /// and the row grows to 60px.
+    let recordStatusFold = cls [ recordDetail; "[contain:layout]" ]
+
     /// The unfolding row, pulled back over the mark column so its lines are the column's
     /// lines: each mark under the row's mark, each word on the name's rail.
     let recordDetailInner = cls [ Motion.unfoldInner; "-ml-8" ]
