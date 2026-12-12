@@ -432,9 +432,7 @@ module SandboxSetupQueued =
     let particulars (q: SandboxSetupQueued) : Phrase list =
         match q.Handle, q.Problem with
         | Some handle, _ ->
-            [ Phrase.text (
-                  sprintf
-                      "it holds that terminal until it finishes; check_pending with handle '%s' for the outcome"
-                      (QueueId.value handle)) ]
+            [ Phrase.text "other commands in its terminal wait until it ends"
+              Phrase.text (sprintf "check_pending with handle '%s' gives its result" (QueueId.value handle)) ]
         | None, Some problem -> [ Phrase.text problem ]
         | None, None -> []

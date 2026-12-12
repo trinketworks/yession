@@ -3451,6 +3451,9 @@ module View =
                     Phrase.deed "started" [ Segment.Text "sandbox "; Segment.Ref (EntityRef.Sandbox s.Sandbox) ], [], sandboxStartFacts by act s
                 | Act.SandboxStarting s ->
                     Phrase.deed "starting" [ Segment.Text "sandbox "; Segment.Ref (EntityRef.Sandbox s.Sandbox) ], [], [ toldRow act ]
+                // The handle and the busy terminal are for the agent. A setup that could not
+                // be queued keeps its reason in view.
+                | Act.SandboxSetupQueued { Sandboxes.SandboxSetupQueued.Handle = Some _ } -> Act.deed act, [], [ toldRow act ]
                 | Act.FileChanged { FileChanged.Diff = Some diff } -> Act.deed act, [], fileChangeFacts act diff
                 | Act.RepoCapabilitiesChanged c -> Act.deed act, [], capabilityFacts act c
                 // One answer is on the title ("responded main"). Several are a list in the
