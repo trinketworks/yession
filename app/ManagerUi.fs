@@ -267,7 +267,7 @@ let private rowTemplate (view: ProcessManager.SessionView) : TemplateResult =
             <span class="{Style.recordMarkSeatWrap}" aria-hidden="true">{Icon.attention attention}</span>
           </td>
           <td class="{Style.tableCell}" title="{name}">
-            <div class="{Style.recordDetail}">
+            <div class="{Style.recordStatusFold}">
               <div class="{Style.recordStatusHead}"><div class="{Style.recordStatusLine}">{headLine}</div></div>
             </div>
             {nameLine}
