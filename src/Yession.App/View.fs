@@ -3012,6 +3012,16 @@ module View =
     let private toolUseIn (p: EntryProps) (id: ToolUseId) : ToolUse option =
         p.Uses |> List.tryFind (fun u -> u.ToolUseId = id)
 
+    /// What a run's fold is keyed by: its first member, which it keeps while members join it.
+    /// A run can now open on a command, so a block keys by its own id and the turn is only
+    /// the last resort.
+    let private workRunKey (turn: AgentTurnId) (items: TimelineItem list) : FoldKey =
+        let mint raw = ToolUseId.create raw |> Result.defaultWith failwith
+        match items with
+        | TimelineToolUse (_, id) :: _ -> FoldKey.ToolRun id
+        | TimelineBlock (_, _, blockId) :: _ -> FoldKey.ToolRun (mint ("block-" + BlockId.value blockId))
+        | _ -> FoldKey.ToolRun (mint (AgentTurnId.value turn))
+
     /// The props of one row, read off the model (`EntryProps`).
     let private entryProps
         (model: ClientModel)
@@ -3047,9 +3057,7 @@ module View =
             @ (uses |> List.map (fun u -> FoldKey.ToolCall u.ToolUseId))
             @ (match row with
                | RowWorkRun (turn, items) ->
-                   [ (match items with
-                      | TimelineToolUse (_, id) :: _ -> FoldKey.ToolRun id
-                      | _ -> FoldKey.ToolRun (ToolUseId.create (AgentTurnId.value turn) |> Result.defaultWith failwith)) ]
+                   [ workRunKey turn items ]
                | RowTaskCard (turn, _) -> [ FoldKey.Task turn ]
                | RowItem _ -> [])
         let callIds = uses |> List.map (fun u -> Some u.ToolUseId)
@@ -3855,19 +3863,43 @@ module View =
                     match item with
                     | TimelineToolUse (_, id) ->
                         toolUseIn p id
-                        |> Option.map (fun use' -> toolCall Style.chatToolItem (named use') use')
+                        |> Option.map (fun use' ->
+                            match ToolUse.commandCall use' with
+                            | Some call -> commandCallChip Style.chatChipCarded use' call
+                            | None -> toolCall Style.chatToolItem (named use') use')
+                    | TimelineBlock (_, terminalId, blockId) ->
+                        blockIn p terminalId blockId |> Option.map (blockChip Style.chatChipCarded terminalId)
                     | TimelineMessage ({ Content = ItemContent.Act act } as note) -> Some (actNoteItem act note)
                     | _ -> None)
-            let key =
-                match items with
-                | TimelineToolUse (_, id) :: _ -> FoldKey.ToolRun id
-                | _ -> FoldKey.ToolRun (ToolUseId.create (AgentTurnId.value turn) |> Result.defaultWith failwith)
+            let key = workRunKey turn items
+            let isCommandCall id =
+                toolUseIn p id |> Option.exists (ToolUse.commandCall >> Option.isSome)
+            // A failed command stays on the collapsed line, as it does on a task card: the
+            // fold hides the rows, never the red.
+            let failedCount =
+                items
+                |> List.sumBy (fun item ->
+                    match item with
+                    | TimelineBlock (_, terminalId, blockId) ->
+                        match blockIn p terminalId blockId with
+                        | Some block when TaskCard.stateOf block.Status = TaskFailed -> 1
+                        | _ -> 0
+                    | TimelineToolUse (_, id) ->
+                        match toolUseIn p id |> Option.bind ToolUse.commandCall with
+                        | Some (CommandDidNotStart _) -> 1
+                        | _ -> 0
+                    | _ -> 0)
+            let failed =
+                if failedCount = 0 then Lit.nothing
+                else
+                    html $"""<span class="{Style.chatTaskCounts}"><span class="{Style.statusErr}">{Icon.crossSm} {failedCount}<span class="{Style.srOnly}"> {Dom.Text.failed}</span></span></span>"""
             let arrow = foldArrow key Icon.rights Dom.Text.details
             let body = foldBodyWide key Style.chatToolRunInner entries
             let header =
                 foldClickRow key alwaysToggle
                     [ arrow
-                      html $"""<span class="{Style.cls [ Style.foldContent; Style.chatToolRunText; Style.foldClickable ]}">{WorkRun.summary items}</span>""" ]
+                      html $"""<span class="{Style.cls [ Style.foldContent; Style.chatToolRunText; Style.foldClickable ]}">{WorkRun.summary isCommandCall items}</span>"""
+                      failed ]
             html $"""
                 <div class="{Style.chatToolRun}" data-chat-tool-run="{AgentTurnId.value turn}">
                   {header}
