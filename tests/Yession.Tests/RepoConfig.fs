@@ -357,14 +357,14 @@ let tests =
                 match decl.EnvironmentVariables |> Map.tryFind "SSL_CERT_DIR" with
                 | Some (Yession.Domain.Sandboxes.Derived template) ->
                     Expect.equal
-                        (Yession.Domain.Sandboxes.EnvTemplate.resolve (fun name -> if name = "SSL_CERT_DIR" then Some "/etc/ssl/certs" else None) template)
+                        (Yession.Domain.Sandboxes.EnvTemplate.resolve None (fun name -> if name = "SSL_CERT_DIR" then Some "/etc/ssl/certs" else None) template)
                         "/etc/ssl/certs:/run/ca"
                         "the image's directory, then the file's"
                 | other -> failwithf "expected a composed value, got %A" other
 
         testCase "a reference to nothing beneath composes over empty" <| fun () ->
             match Yession.Domain.Sandboxes.EnvTemplate.parse "${env.UNSET}:/x" with
-            | Ok template -> Expect.equal (Yession.Domain.Sandboxes.EnvTemplate.resolve (fun _ -> None) template) ":/x" "empty where there is nothing"
+            | Ok template -> Expect.equal (Yession.Domain.Sandboxes.EnvTemplate.resolve None (fun _ -> None) template) ":/x" "empty where there is nothing"
             | Error e -> failwithf "should parse: %s" e
 
         // A file that writes `${` meaning the characters has a way to say so.
@@ -439,10 +439,10 @@ let tests =
         // reference it did not provide is refused rather than left for a backend.
         testCase "a provided proxy value is written into the template, and an unprovided one refused" <| fun () ->
             let template = Yession.Domain.Sandboxes.EnvTemplate.parse "${env.SSL_CERT_DIR}:${proxy.ca-dir}" |> expect
-            let provided = Map.ofList [ Yession.Domain.Sandboxes.ProxyValue.CaDir, "/run/yession/proxy/authority" ]
+            let provided = Map.ofList [ Yession.Domain.Sandboxes.ProxyValue.CaDir, [ Yession.Domain.Sandboxes.TemplatePart.Literal "/run/yession/proxy/authority" ] ]
             let written = Yession.Domain.Sandboxes.EnvTemplate.provide provided template |> expect
             Expect.equal
-                (Yession.Domain.Sandboxes.EnvTemplate.resolve (fun _ -> Some "/etc/ssl/certs") written)
+                (Yession.Domain.Sandboxes.EnvTemplate.resolve None (fun _ -> Some "/etc/ssl/certs") written)
                 "/etc/ssl/certs:/run/yession/proxy/authority"
                 "the image's, then what the proxy provided"
             match Yession.Domain.Sandboxes.EnvTemplate.provide Map.empty template with
@@ -467,7 +467,7 @@ let tests =
         testCase "a session reference is answered with what the session says, composed in place" <| fun () ->
             let template = Yession.Domain.Sandboxes.EnvTemplate.parse "yession/${session.version}" |> expect
             let answered = Yession.Domain.Sandboxes.EnvTemplate.answer (fun _ -> "1.2.3-beta.4") template
-            Expect.equal (Yession.Domain.Sandboxes.EnvTemplate.resolve (fun _ -> None) answered) "yession/1.2.3-beta.4" "the build, where the file put it"
+            Expect.equal (Yession.Domain.Sandboxes.EnvTemplate.resolve None (fun _ -> None) answered) "yession/1.2.3-beta.4" "the build, where the file put it"
 
         testCase "a session field this build does not know refuses the file, naming what it knows" <| fun () ->
             let text = "version: 2\nsandboxes:\n  dev:\n    env:\n      WHO: ${session.owner}\n"
@@ -495,7 +495,7 @@ let tests =
                         Map.ofList
                             [ "PATH", [ Yession.Domain.Sandboxes.TemplatePart.Beneath "PATH"; Yession.Domain.Sandboxes.TemplatePart.Literal ":/x" ] ] }
             Expect.equal
-                (Sandboxes.environment (Map.ofList [ "PATH", "/img"; "HOME", "/root" ]) policy)
+                (Sandboxes.environment None (Map.ofList [ "PATH", "/img"; "HOME", "/root" ]) policy)
                 (Map.ofList [ "A", "1"; "PATH", "/img:/x" ])
                 "the image's PATH extended; its HOME is the image's to set, not copied"
 
@@ -509,7 +509,7 @@ let tests =
                         Map.ofList
                             [ "PATH", [ Yession.Domain.Sandboxes.TemplatePart.Literal "/opt/tools:"; Yession.Domain.Sandboxes.TemplatePart.Beneath "PATH" ] ] }
             Expect.equal
-                (Sandboxes.environment Map.empty policy)
+                (Sandboxes.environment None Map.empty policy)
                 (Map.ofList [ "PATH", "/opt/tools:/usr/bin:/bin" ])
                 "the PATH that the sandbox has without the template is still in it"
 
@@ -522,7 +522,7 @@ let tests =
                         Map.ofList
                             [ "SSL_CERT_DIR", [ Yession.Domain.Sandboxes.TemplatePart.Beneath "SSL_CERT_DIR"; Yession.Domain.Sandboxes.TemplatePart.Literal ":/proxy" ] ] }
             Expect.equal
-                (Sandboxes.environment (Map.ofList [ "SSL_CERT_DIR", "/image" ]) policy)
+                (Sandboxes.environment None (Map.ofList [ "SSL_CERT_DIR", "/image" ]) policy)
                 (Map.ofList [ "SSL_CERT_DIR", "/granted:/proxy" ])
                 "the template extends the granted value, which the container has without the template"
 

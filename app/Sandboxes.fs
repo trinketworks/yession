@@ -134,9 +134,12 @@ let resolveVariables
 /// This function once took each templated name out of the policy's side. On a backend
 /// with no image, `PATH: /opt/tools:${env.PATH}` then lost the `PATH` of the baseline and
 /// of each granted executable.
-let environment (image: Map<string, string>) (policy: SandboxPolicy) : Map<string, string> =
+///
+/// `host` is where the sandbox reaches this host (`TemplatePart.ThisHost`). Only a container
+/// is given a template that names it, so only the docker backend passes one.
+let environment (host: string option) (image: Map<string, string>) (policy: SandboxPolicy) : Map<string, string> =
     let beneath = mergeEnv image policy.Env
-    mergeEnv policy.Env (EnvTemplate.resolveAll beneath policy.Derived)
+    mergeEnv policy.Env (EnvTemplate.resolveAll host beneath policy.Derived)
 
 /// Assemble a sandbox policy for the configured backend. Host (and srt) sandboxes get
 /// the baseline allowlist under the spec's variables; a docker image supplies its own
@@ -1589,7 +1592,7 @@ module HostSandbox =
                 // directory and the environment. The text spawn and the byte spawn start
                 // the same process.
                 let started (exec: SandboxExec) =
-                    let env = mergeEnv (environment Map.empty policy) exec.Env
+                    let env = mergeEnv (environment None Map.empty policy) exec.Env
                     let cwd =
                         SandboxPath.resolvedFrom policy.WorkingDirectory exec.WorkingDirectory
                         |> Option.toObj
@@ -1609,7 +1612,7 @@ module HostSandbox =
                             else
                                 Some (fun exec cols rows onOutput ->
                                     async {
-                                        let env = mergeEnv (environment Map.empty policy) exec.Env
+                                        let env = mergeEnv (environment None Map.empty policy) exec.Env
                                         let cwd =
                                             SandboxPath.resolvedFrom policy.WorkingDirectory exec.WorkingDirectory
                                             |> Option.toObj
@@ -1698,9 +1701,14 @@ module DockerSandbox =
     /// daemon's DEFAULT bridge instead, which is not the network these containers are on. On
     /// a daemon in a VM the gateway is the VM's, and `host-gateway` is the host loopback the
     /// daemon forwards.
-    let hostAlias (gateway: string) (owns: bool) : string * string option =
-        if owns then "host.docker.internal:" + gateway, Some gateway
-        else "host.docker.internal:host-gateway", None
+    ///
+    /// The address is how a container's environment names this host (`TemplatePart.ThisHost`).
+    /// It is the gateway where this host owns it, because a client that resolves names by DNS
+    /// alone never reads the alias: the daemon's DNS server does not answer for it. Where the
+    /// daemon is in a VM, the gateway is not this host's, so the name stays.
+    let hostAlias (gateway: string) (owns: bool) : string * string * string option =
+        if owns then "host.docker.internal:" + gateway, gateway, Some gateway
+        else "host.docker.internal:host-gateway", "host.docker.internal", None
 
     /// Whether this host can bind `address`, which is whether the address is this host's.
     /// Asked by binding rather than of `os.networkInterfaces()`, which leaves out an
@@ -2270,8 +2278,6 @@ module DockerSandbox =
                                     let! inspected = client.getImage(image).inspect () |> Interop.awaitPromise
                                     return DK.ImageInspect.environment inspected
                             }
-                        let env =
-                            environment imageEnv policy |> Map.toList |> List.map (fun (k, v) -> sprintf "%s=%s" k v) |> List.toArray
                         // The named volume persists across container restarts by design;
                         // the label lets cleanup find it (see the workflow teardown). Made
                         // only when the plan mounts it: a sandbox whose workspace is another
@@ -2296,14 +2302,19 @@ module DockerSandbox =
                                 | Ok gateway ->
                                     let! owns = ownsAddress gateway
                                     match hostAlias gateway owns with
-                                    | alias, Some own ->
+                                    | alias, address, Some own ->
                                         let! told = network.Reached own
-                                        return told |> Result.map (fun () -> alias)
-                                    | alias, None -> return Ok alias
+                                        return told |> Result.map (fun () -> alias, address)
+                                    | alias, address, None -> return Ok (alias, address)
                             }
                         match reached with
                         | Error reason -> return Error reason
-                        | Ok alias ->
+                        | Ok (alias, address) ->
+                        let env =
+                            environment (Some address) imageEnv policy
+                            |> Map.toList
+                            |> List.map (fun (k, v) -> sprintf "%s=%s" k v)
+                            |> List.toArray
                         // Clear a same-named crash leftover so `createContainer` can reuse the name.
                         try do! client.getContainer(name).remove (forced ()) |> Interop.awaitPromise |> Async.Ignore
                         with _ -> ()
@@ -3544,7 +3555,7 @@ module SrtSandbox =
                         // `line` is what srt's shell is to run; `exec` says where and with what.
                         let confinedAs (line: string) (exec: SandboxExec) =
                             async {
-                                let env = mergeEnv (environment Map.empty policy) exec.Env
+                                let env = mergeEnv (environment None Map.empty policy) exec.Env
                                 let cwd =
                                     SandboxPath.resolvedFrom policy.WorkingDirectory exec.WorkingDirectory
                                     |> Option.toObj
@@ -3741,7 +3752,7 @@ module SeatbeltSandbox =
     /// present the proxy's credential with its first request, which is what srt's own
     /// wrapper tells it (`http.proxyAuthMethod=basic`).
     let environmentFor (proxy: SeatbeltProxy) (policy: SandboxPolicy) (exec: SandboxExec) : Map<string, string> =
-        mergeEnv (mergeEnv (environment Map.empty policy) exec.Env) (SeatbeltProxy.environment proxy)
+        mergeEnv (mergeEnv (environment None Map.empty policy) exec.Env) (SeatbeltProxy.environment proxy)
         |> withGitConfig [ "http.proxyAuthMethod", "basic" ]
 
     /// The request that starts `exec` as command `id` of a sandbox.

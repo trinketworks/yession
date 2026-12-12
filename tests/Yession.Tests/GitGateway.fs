@@ -159,13 +159,13 @@ let private routeTests =
         testCase "a container names the host by its network's gateway when this host has it" <| fun () ->
             Expect.equal
                 (Sandboxes.DockerSandbox.hostAlias "172.20.0.1" true)
-                ("host.docker.internal:172.20.0.1", Some "172.20.0.1")
-                "the gateway, and a door to open there"
+                ("host.docker.internal:172.20.0.1", "172.20.0.1", Some "172.20.0.1")
+                "the gateway, an address for the environment, and a door to open there"
 
         testCase "a container names the host by host-gateway when the daemon is in a VM" <| fun () ->
             Expect.equal
                 (Sandboxes.DockerSandbox.hostAlias "192.168.106.1" false)
-                ("host.docker.internal:host-gateway", None)
+                ("host.docker.internal:host-gateway", "host.docker.internal", None)
                 "the daemon's own answer, and nothing to open"
 
         // srt's proxy re-judges an allowed NAME by what it resolves to, and refuses this

@@ -869,7 +869,7 @@ let provide
     (door: Sandboxes.HostDoor option)
     (sandbox: SandboxRef)
     (asked: ProxyValue list)
-    : Result<Map<ProxyValue, string> * WorkSandboxes.Provision, string> =
+    : Result<Map<ProxyValue, EnvTemplate> * WorkSandboxes.Provision, string> =
     let seen (hostPath: string) (containerPath: string) : string * WorkSandboxes.Provision =
         match backend with
         | DockerBackend ->
@@ -880,10 +880,12 @@ let provide
         | SeatbeltBackend -> hostPath, { WorkSandboxes.Provision.empty with Reads = [ hostPath ] }
         | HostBackend
         | SrtBackend -> hostPath, WorkSandboxes.Provision.empty
-    let one (value: ProxyValue) : Result<string * WorkSandboxes.Provision, string> =
+    let text (written: string, given: WorkSandboxes.Provision) : EnvTemplate * WorkSandboxes.Provision =
+        [ TemplatePart.Literal written ], given
+    let one (value: ProxyValue) : Result<EnvTemplate * WorkSandboxes.Provision, string> =
         match value with
-        | ProxyValue.CaFile -> Ok (seen proxy.TrustFile (inContainer + "/bundle.pem"))
-        | ProxyValue.CaDir -> Ok (seen proxy.AuthorityDir (inContainer + "/authority"))
+        | ProxyValue.CaFile -> Ok (text (seen proxy.TrustFile (inContainer + "/bundle.pem")))
+        | ProxyValue.CaDir -> Ok (text (seen proxy.AuthorityDir (inContainer + "/authority")))
         | ProxyValue.Https ->
             let door, dial =
                 match backend with
@@ -897,9 +899,20 @@ let provide
             | None ->
                 Error (sprintf "sandbox '%s' has no way to reach this host. No proxy URL can work from it." (SandboxRef.render sandbox))
             | Some door ->
+                // A container's backend writes in the address of this host when it starts the
+                // container (`DockerSandbox.hostAlias`). The door's host is a name, which a
+                // client that resolves by DNS alone cannot find.
+                let host =
+                    match backend with
+                    | DockerBackend -> TemplatePart.ThisHost
+                    | SeatbeltBackend
+                    | HostBackend
+                    | SrtBackend -> TemplatePart.Literal door.Host
                 proxy.Admit backend sandbox
                 |> Result.map (fun capability ->
-                    sprintf "http://yession:%s@%s:%d" capability door.Host door.Port,
+                    [ TemplatePart.Literal (sprintf "http://yession:%s@" capability)
+                      host
+                      TemplatePart.Literal (sprintf ":%d" door.Port) ],
                     { WorkSandboxes.Provision.empty with SeatbeltRules = dial })
     match backend with
     | SrtBackend ->
