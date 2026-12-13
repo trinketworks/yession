@@ -155,8 +155,14 @@ The environment configures the provider entirely:
 is unauthenticated, and the exporter's gRPC leg runs insecure with no passphrase. If you bind
 either leg wider, you hand the hardware to the network.
 
-To use it from Yession, declare `http://127.0.0.1:7334/mcp` in the management UI's MCP form.
-This is the same form that declares any third party's server.
+To use it from Yession, declare it in the resources profile that `YESSION_SESSION_RESOURCES`
+names, the same way as any third party's server:
+
+```yaml
+mcp:
+  jumpstarter:
+    url: http://127.0.0.1:7334/mcp
+```
 
 ## An exporter to point it at
 

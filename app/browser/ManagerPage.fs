@@ -1,7 +1,7 @@
 module Yession.Browser.ManagerPage
 
-// The Manager page's program: it swaps the server's rendered fragments in on stop, archive and
-// the MCP acts, takes live status from the rows stream, and keeps focus where a hand left it
+// The Manager page's program: it swaps the server's rendered fragments in on stop and archive,
+// takes live status from the rows stream, and keeps focus where a hand left it
 // through all of them. The page is still server-rendered — every fragment arrives as markup the
 // Manager wrote, and every address this program asks for is one the server spelled on the
 // element that asks (`Dom.Manager.post`, `Dom.Manager.stream`). This file builds none.
@@ -191,23 +191,8 @@ let private swap (element: Element option) (markup: string) =
 
 let private sessionsSection () = Option.ofObj (document.querySelector (has Dom.Manager.sessions))
 
-let private formEncoded = "application/x-www-form-urlencoded"
-
-/// A form body, encoded the way a form submits one.
-let private encodeForm (fields: (string * string) seq) : string =
-    fields
-    |> Seq.map (fun (name, value) -> System.Uri.EscapeDataString name + "=" + System.Uri.EscapeDataString value)
-    |> String.concat "&"
-
-let private post (url: string) (body: string option) : JS.Promise<Fetch.Types.Response> =
-    Fetch.fetchUnsafe
-        url
-        [ yield Fetch.Types.RequestProperties.Method Fetch.Types.HttpMethod.POST
-          match body with
-          | Some body ->
-              yield Fetch.requestHeaders [ Fetch.Types.HttpRequestHeaders.ContentType formEncoded ]
-              yield Fetch.Types.RequestProperties.Body (U3.Case3 body)
-          | None -> () ]
+let private post (url: string) : JS.Promise<Fetch.Types.Response> =
+    Fetch.fetchUnsafe url [ Fetch.Types.RequestProperties.Method Fetch.Types.HttpMethod.POST ]
 
 /// Press a control's own address, and swap whatever answers into `into`. A refusal is left
 /// where it is: the page keeps showing what was true before the press.
@@ -216,7 +201,7 @@ let private pressAndSwap (control: Element) (suffix: string) (into: unit -> Elem
     | None -> ()
     | Some url ->
         promise {
-            let! answer = post (url + suffix) None
+            let! answer = post (url + suffix)
             if answer.Ok then
                 let! markup = answer.text ()
                 swap (into ()) markup
@@ -412,78 +397,6 @@ document.addEventListener (
         match closestTo event Dom.press with
         | None -> ()
         | Some button -> pressAt button "0" "0"
-)
-
-// Declaring an MCP server (Plan 17): the only place a url is written, and the only management
-// action that can be REFUSED for a reason a human needs to read — a name clash. So this one
-// reports, where stop/archive only swap.
-let private mcpSection () = Option.ofObj (document.querySelector (has Dom.Manager.mcp))
-
-/// What a form holds, as it would submit it: every enabled named field, in document order. The
-/// binding's `FormData` cannot be made FROM a form, so this reads the fields the declare form
-/// has — text inputs and a select — each typed by the tag it was found under.
-let private formFields (form: Element) : (string * string) list =
-    let named = form.querySelectorAll "input[name], select[name], textarea[name]"
-    [ for i in 0 .. named.length - 1 do
-          let field = named.[i]
-          match field.tagName with
-          | "SELECT" ->
-              let select = field :?> HTMLSelectElement
-              if not select.disabled then yield select.name, select.value
-          | "TEXTAREA" ->
-              let area = field :?> HTMLTextAreaElement
-              if not area.disabled then yield area.name, area.value
-          | _ ->
-              let input = field :?> HTMLInputElement
-              let submitted =
-                  match input.``type`` with
-                  | "submit" | "button" | "reset" | "image" | "file" -> false
-                  | "checkbox" | "radio" -> input.``checked``
-                  | _ -> true
-              if submitted && not input.disabled then yield input.name, input.value ]
-
-document.addEventListener (
-    "submit",
-    fun event ->
-        match closestTo event Dom.Manager.declareMcp with
-        | None -> ()
-        | Some form ->
-            event.preventDefault ()
-            let fields = formFields form
-            promise {
-                let! answer = post (form.getAttribute "action") (Some (encodeForm fields))
-                let! text = answer.text ()
-                if answer.Ok then swap (mcpSection ()) text
-                else
-                    match form.querySelector (has Dom.Manager.mcpError) with
-                    | null -> ()
-                    | report -> report.textContent <- text
-            }
-            |> ignore
-)
-
-document.addEventListener (
-    "click",
-    fun event ->
-        match closestTo event Dom.Manager.mcpWithdraw with
-        | None -> ()
-        | Some control ->
-            // The row carries all three, always: the server's name, its audience — EMPTY for
-            // the host-wide one, which is an answer rather than a gap — and the address.
-            match
-                attribute control Dom.Manager.mcpWithdraw,
-                attribute control Dom.Manager.mcpAudience,
-                attribute control Dom.Manager.post
-            with
-            | Some name, Some audience, Some url ->
-                promise {
-                    let! answer = post url (Some (encodeForm [ "name", name; "session", audience ]))
-                    if answer.Ok then
-                        let! markup = answer.text ()
-                        swap (mcpSection ()) markup
-                }
-                |> ignore
-            | _ -> ()
 )
 
 openRows false

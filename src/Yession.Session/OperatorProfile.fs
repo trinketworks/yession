@@ -4,6 +4,7 @@ open System
 open Yession.Domain
 open Yession.Domain.Agent
 open Yession.Domain.Sandboxes
+open Yession.Domain.Tools
 
 #if FABLE_COMPILER
 open Thoth.Json
@@ -27,7 +28,8 @@ module OperatorProfile =
     [<Literal>]
     let Version = 1
 
-    let private fileKeys = [ "version"; "resources"; "always"; "agent"; "sandboxes"; "container" ]
+    let private fileKeys = [ "version"; "resources"; "always"; "agent"; "sandboxes"; "container"; "mcp" ]
+    let private mcpServerKeys = [ "url"; "description" ]
     let private containerKeys = [ "mem_limit"; "pids_limit"; "cgroup_parent" ]
     let private agentKeys = [ "guidance"; "prompt"; "network"; "web-search"; "web-fetch" ]
     let private networkKeys = [ "allow" ]
@@ -458,6 +460,37 @@ module OperatorProfile =
                       WebSearch = search |> Option.defaultValue defaults.WebSearch
                       WebFetch = fetch |> Option.defaultValue defaults.WebFetch })
 
+    /// One MCP server: where it answers, and a sentence for the humans. An address is an
+    /// absolute `http` or `https` url, judged here so a typo is refused at boot with its key
+    /// path rather than retried forever as an unreachable server.
+    let private mcpServer (name: McpServerName) : Decoder<McpServerRef> =
+        noUnknownKeys mcpServerKeys
+        |> Decode.andThen (fun () ->
+            Decode.map2
+                (fun url description -> url, description)
+                (Decode.field "url" Decode.string)
+                (Decode.optional "description" Decode.string))
+        |> Decode.andThen (fun (url, description) ->
+            match Uri.TryCreate (url, UriKind.Absolute) with
+            | true, uri when uri.Scheme = "http" || uri.Scheme = "https" ->
+                Decode.succeed
+                    { Name = name
+                      Transport = McpHttp url
+                      Description =
+                        description |> Option.filter (fun words -> not (String.IsNullOrWhiteSpace words)) }
+            | _ -> Decode.fail (sprintf "an MCP server's url is an absolute http or https url, not '%s'" url))
+
+    /// The host's MCP servers, by name. A field at a time for the path, as `resources` is.
+    let private mcp : Decoder<McpServerRef list> =
+        Decode.keys
+        |> Decode.andThen (fun raws ->
+            raws
+            |> List.map (fun raw ->
+                match McpServerName.create raw with
+                | Ok name -> Decode.field raw (mcpServer name)
+                | Error e -> Decode.fail (sprintf "mcp: %s" e))
+            |> List.fold (fun acc one -> Decode.map2 (fun taken x -> taken @ [ x ]) acc one) (Decode.succeed []))
+
     /// A value judged after it is read, so a refused one is refused in the one sentence
     /// that says why.
     let private judged (read: Decoder<'raw>) (judge: 'raw -> Result<'T, string>) : Decoder<'T> =
@@ -508,8 +541,8 @@ module OperatorProfile =
                 failIf
                     (version <> Version)
                     (sprintf "this build speaks %s version %d, not %d" FileName Version version)
-                    (Decode.map2
-                        (fun read ceiling -> read, ceiling)
+                    (Decode.map3
+                        (fun read ceiling servers -> read, ceiling, servers)
                         (Decode.map5
                             (fun declared selection said sandboxes maintained ->
                                 declared, selection, said, sandboxes, maintained)
@@ -525,8 +558,9 @@ module OperatorProfile =
                                      | Ok declared -> Decode.succeed declared
                                      | Error e -> Decode.fail (sprintf "sandboxes: %s" e)))
                             (Decode.field "resources" maintenance))
-                        (Decode.optional "container" container |> Decode.map (Option.defaultValue ContainerCeiling.none)))))
-        |> Decode.andThen (fun ((declared, selection, said, sandboxes, maintained), ceiling) ->
+                        (Decode.optional "container" container |> Decode.map (Option.defaultValue ContainerCeiling.none))
+                        (Decode.optional "mcp" mcp |> Decode.map (Option.defaultValue [])))))
+        |> Decode.andThen (fun ((declared, selection, said, sandboxes, maintained), ceiling, servers) ->
             // The algebra's own refusals — a cycle, a dangling name, a name declared twice, a
             // resource that contradicts itself — reached through `load` and NOT re-checked
             // here. A decoder with its own copy of those rules is the redundant spare that
@@ -547,6 +581,7 @@ module OperatorProfile =
                           Agent = said
                           Sandboxes = sandboxes
                           Maintenance = maintained
-                          Container = ceiling })
+                          Container = ceiling
+                          Mcp = servers })
 
     let parse (json: string) : Result<ProfileFile, string> = Decode.fromString decoder json

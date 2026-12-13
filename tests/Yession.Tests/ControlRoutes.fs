@@ -34,10 +34,9 @@ let private ordinal (route: ControlRoute) : int =
     | ControlRoute.ReadRecord -> 17
     | ControlRoute.WriteRecord -> 18
     | ControlRoute.Notifications -> 19
-    | ControlRoute.McpServers -> 20
-    | ControlRoute.ConnectionStatuses -> 21
-    | ControlRoute.SetConnectionOffline -> 22
-    | ControlRoute.Announce -> 23
+    | ControlRoute.ConnectionStatuses -> 20
+    | ControlRoute.SetConnectionOffline -> 21
+    | ControlRoute.Announce -> 22
 
 let private otherMethod (route: ControlRoute) : string =
     match ControlRoute.method route with
@@ -50,7 +49,7 @@ let tests =
         testCase "the list the parser reads names every route exactly once" <| fun () ->
             Expect.equal
                 (ControlRoute.all |> List.map ordinal |> List.sort)
-                [ 0 .. 23 ]
+                [ 0 .. 22 ]
                 "a route missing from `all` is a route the Manager answers 404 to, whatever the client sends"
 
         testCase "every control route parses back from its own method and path" <| fun () ->

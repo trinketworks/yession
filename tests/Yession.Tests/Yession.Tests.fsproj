@@ -159,7 +159,6 @@
     <Compile Include="Oidc.fs" />
     <!-- What the Manager page's MCP forms mean, decoded from a body. Before Phase4.fs, whose
          rendering cases are the other half of the same page; cheap, no Manager. -->
-    <Compile Include="ManagerForms.fs" />
     <!-- A launch of a session that goes wrong, in a process that such a launch can end or
          hold: what a case and that program share, and then the program. The program is one of
          its own, as StandInMain.fs is: its top level runs only in a child that runs it. -->

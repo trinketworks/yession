@@ -153,6 +153,8 @@ let private resourceProfile =
                 eprintfn "%s: agent web search: %s" path (if r.Profile.Agent.WebSearch then "on" else "off")
                 eprintfn "%s: agent web fetch: %s" path (if r.Profile.Agent.WebFetch then "on" else "off")
                 eprintfn "%s: agent network: %s" path (r.Profile.Agent.Network |> List.map AgentHost.value |> String.concat ", ")
+                for server in r.Profile.Mcp do
+                    eprintfn "%s: mcp: %s %s" path (McpServerName.value server.Name) (McpTransport.describe server.Transport)
             read |> Option.map (fun r -> r.Profile)
         | Error e -> failwith e
 
@@ -599,13 +601,6 @@ let private subscribeNotifications =
     launch.Control
     |> Option.map (fun c -> fun handler -> ControlClient.subscribeNotifications c.Endpoint c.Secret handler)
 
-// This session's MCP server set over the same control channel (Plan 17): the resolved set
-// on subscribe, then a fresh whole set on every change. Absent a control channel there is
-// nobody to declare a server, so the session runs with none — which is an ordinary session.
-let private subscribeMcp =
-    launch.Control
-    |> Option.map (fun c -> fun handler -> ControlClient.subscribeMcp c.Endpoint c.Secret handler)
-
 /// A built-in diagnostic runner (`YESSION_SESSION_AGENT=diagnostic`): exercises the session's
 /// command capability end to end — open a terminal, queue, drain, run, read the output back —
 /// without model credentials. The verify suite drives it across real process boundaries; it doubles
@@ -863,14 +858,16 @@ let private settleOfflineAsks (wake: unit -> unit) : unit =
             })
     | None -> ()
 
-// The MCP servers this session was given (Plan 17). Composed HERE rather than by the Host,
-// unlike the other reverse legs, because what arrives on that leg has two consumers: a
-// turn's registry, which the Host builds, and the `mcp_servers` query, which is this
-// module's. A session with no control channel gets `none` and never subscribes.
+// The MCP servers the operator's profile declares (`mcp:`). Composed HERE rather than by the
+// Host because the set has two consumers: a turn's registry, which the Host builds, and the
+// `mcp_servers` query, which is this module's. A host that declares none gets `none`.
+let private mcpDeclared : McpServerSet =
+    { Servers = resourceProfile |> Option.map (fun file -> file.Mcp) |> Option.defaultValue [] }
+
 let private mcpServers =
-    match subscribeMcp with
-    | Some _ -> McpClient.create ()
-    | None -> McpClient.McpConnections.none
+    match mcpDeclared.Servers with
+    | [] -> McpClient.McpConnections.none
+    | _ -> McpClient.create ()
 
 /// The stored credential a repo verb would spend for this actor, if any — the one rule,
 /// `GitHubConnection.spentTarget`, over what this session has heard.
@@ -1917,48 +1914,47 @@ Async.StartImmediate (
         host.SetTrustRepo (fun person repo shown ticked -> repoSandboxes.Trust person repo shown ticked)
         // A person's first repo goes through the same gate the agent's `add_repo` does.
         host.SetLaunchRepo (Commands.launchRepo telemetry.Tracer commandServices host.RunGated host.ResumeGated)
-        // The reverse leg starts LAST, after the query registry exists and the Host is up:
-        // a set frame rebuilds a registry and invalidates a query, and both of those have
-        // to be there before the first frame can arrive.
+        // The declared servers connect LAST, after the query registry exists and the Host is
+        // up: applying the set rebuilds a registry and invalidates a query, and both of those
+        // have to be there first.
         //
-        // Fire-and-forget on the frame: a handshake is a network round trip and the sink is
-        // an SSE frame handler. A turn that begins mid-handshake gets the registry as it
-        // stood — without the new server, never a half-built one — and the tools appear on
-        // the next turn, which is what the invalidation below tells the panel too.
-        match subscribeMcp with
-        | Some subscribe ->
-            let note (name: McpServerName) (make: McpServerNoted -> SessionEvent) =
-                async {
-                    match MessageId.create (string (System.Guid.NewGuid ())) with
-                    | Error _ -> return ()
-                    | Ok messageId ->
-                        // `ActorRef.System`, because nobody in the session did this.
-                        let! _ = log.Append ActorRef.System (make { MessageId = messageId; Name = name })
-                        return ()
-                }
-            subscribe (fun set ->
-                Async.StartImmediate (
-                    async {
-                        // The delta is computed against the LOG — what this session was
-                        // last TOLD it had — so a boot, a reconnect and a process restart
-                        // all emit nothing, and only a genuine change by the operator is
-                        // loud. Read before applying: `Apply` is the slow part and the log
-                        // does not move while it runs.
-                        let! page = log.Read None System.Int32.MaxValue
-                        let announced = McpNotes.announced (page.Events |> List.map (fun e -> e.Event))
-                        let gained, lost = McpNotes.delta announced set
-                        do! mcpServers.Apply set
-                        for name in gained do
-                            do! note name SessionEvent.McpServerAvailable
-                        for name in lost do
-                            do! note name SessionEvent.McpServerUnavailable
-                        queryRegistry.Invalidate McpClient.queryName
-                    }))
-            |> ignore
-            // ...and keep asking. A set frame says WHICH servers this session has; only
+        // Fire-and-forget: a handshake is a network round trip. A turn that begins
+        // mid-handshake gets the registry as it stood — without the new server, never a
+        // half-built one — and the tools appear on the next turn, which is what the
+        // invalidation below tells the panel too.
+        let note (name: McpServerName) (make: McpServerNoted -> SessionEvent) =
+            async {
+                match MessageId.create (string (System.Guid.NewGuid ())) with
+                | Error _ -> return ()
+                | Ok messageId ->
+                    // `ActorRef.System`, because nobody in the session did this.
+                    let! _ = log.Append ActorRef.System (make { MessageId = messageId; Name = name })
+                    return ()
+            }
+        Async.StartImmediate (
+            async {
+                // Run even when the profile names none, so a server the operator removed is
+                // still announced as gone. The delta is computed against the LOG — what this
+                // session was last TOLD it had — so a plain restart emits nothing, and only a
+                // profile that changed between boots is loud. Read before applying: `Apply`
+                // is the slow part and the log does not move while it runs.
+                let! page = log.Read None System.Int32.MaxValue
+                let announced = McpNotes.announced (page.Events |> List.map (fun e -> e.Event))
+                let gained, lost = McpNotes.delta announced mcpDeclared
+                do! mcpServers.Apply mcpDeclared
+                for name in gained do
+                    do! note name SessionEvent.McpServerAvailable
+                for name in lost do
+                    do! note name SessionEvent.McpServerUnavailable
+                queryRegistry.Invalidate McpClient.queryName
+            })
+        match mcpDeclared.Servers with
+        | [] -> ()
+        | _ ->
+            // ...and keep asking. The profile says WHICH servers this session has; only
             // asking them says what they can do right now. A provider that starts after the
-            // declaration, restarts, or grows tools as a device is plugged in is invisible
-            // otherwise — the declaration never changed, so no frame is coming.
+            // session, restarts, or grows tools as a device is plugged in is invisible
+            // otherwise.
             Clock.every clock McpClient.PollInterval (fun () ->
                 Async.StartImmediate (
                     async {
@@ -1966,7 +1962,6 @@ Async.StartImmediate (
                         if moved then queryRegistry.Invalidate McpClient.queryName
                     }))
             |> ignore
-        | None -> ()
         // The watches this session already had, rebuilt from its own log — the baseline
         // included, so the first poll after a restart re-announces nothing and a change
         // that happened while the process was down still lands.

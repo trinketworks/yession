@@ -1,7 +1,7 @@
 module Yession.Host.Sse
 
-// Server-sent events, both ends, once. Five routes across the Manager push over SSE — the three
-// control reverse legs (`/control/notifications`, `/control/mcp`, `/control/connections`), the
+// Server-sent events, both ends, once. Four routes across the Manager push over SSE — the two
+// control reverse legs (`/control/notifications`, `/control/connections`), the
 // session registry stream, and the management page's rows — and each had its own copy of the same
 // six lines: headers, an opening comment, a sink, a subscription, a 15s heartbeat, teardown on
 // request close. So did the consuming side, twice. This module owns the protocol; a route supplies

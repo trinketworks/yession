@@ -32,24 +32,21 @@ module McpToolList =
     let empty : McpToolList = { Tools = [] }
 
 // ---------------------------------------------------------------------------------------
-// Declaring a server (Plan 17).
+// Declaring a server.
 //
-// The Manager declares, every session it names gets it, live. There is no second step: no
-// per-session enablement in the management UI (Plan 15 made a session's surface generated
-// and read-only, with commands belonging to the agent), and no agent command to attach what
-// the operator already declared. An operator who declares a server declares it in order for
-// it to be used.
+// The operator declares one in the host's profile (`mcp:` in the file that
+// `YESSION_SESSION_RESOURCES` names), and every session on the host gets it from boot. The
+// session reads that file itself, as it reads the resources beside it: a server is a fact
+// about this host, like a path or a device, and only the operator names one. Neither an agent
+// nor a peer can.
 //
-// The org/repo shape — a broad scope that allows, a narrow one that enables — was the earlier
-// draft and is the wrong size here. Selection below policy earns its keep when one broad scope
-// covers many narrow ones with different owners and different needs; a Yession host has one
-// operator and a handful of sessions, so a gate with the same person on both sides is a step
-// that only ever gets performed. The scope survives and the selection does not.
+// There is no per-session audience. A session id is not a thing an operator writes in a file,
+// and a server one person wants in one session is that person's to connect, not the host's.
 // ---------------------------------------------------------------------------------------
 
-/// How to reach it. One case, because localhost HTTP is the only transport this round — a DU
-/// rather than a bare url because the wire needs a tag anyway, and because a stdio server
-/// (deliberately later) changes who owns the PROCESS rather than merely where it is.
+/// How to reach it. One case, because HTTP is the only transport this round. A DU rather than
+/// a bare url because a stdio server (deliberately later) changes who owns the PROCESS rather
+/// than merely where it is.
 type McpTransport =
     | McpHttp of url: string
 
@@ -61,11 +58,9 @@ module McpTransport =
 
 /// One server, as the operator described it.
 ///
-/// There is deliberately no `Headers` or credential field. This round's servers are loopback
-/// and unauthenticated, and when one needs a credential it belongs in Connections/Secrets —
-/// which already own who may read one and inject it — not on a declaration, where a token
-/// would sit in the Manager's state file in the clear and be copied to every session the
-/// audience names. The absence is the point: a field that exists gets filled in.
+/// There is deliberately no `Headers` or credential field. A profile is a file on the host in
+/// the clear, and a credential belongs in Connections/Secrets, which already own who may read
+/// one and inject it. The absence is the point: a field that exists gets filled in.
 type McpServerRef =
     { Name : McpServerName
       Transport : McpTransport
@@ -74,72 +69,9 @@ type McpServerRef =
       /// separate trust problem.
       Description : string option }
 
-/// WHO reaches it. The whole of the configuration model, because there is no second step: a
-/// session this names has the server, from the moment it is declared until it is not.
-type McpAudience =
-    | AnySession
-    | OneSession of SessionId
-
-module McpAudience =
-
-    /// Does this declaration reach that session?
-    let reaches (id: SessionId) =
-        function
-        | AnySession -> true
-        | OneSession one -> one = id
-
-/// A server, and who may reach it. Host-wide and session-scoped declarations are the same
-/// kind of fact — somebody with operator authority said this server exists — differing only
-/// in who reaches it, so they live in one list.
-type McpDeclaration =
-    { Server : McpServerRef
-      Audience : McpAudience }
-
-module McpDeclaration =
-
-    /// The servers ONE session gets. Pure, total, and the only place the question is
-    /// answered, so "why can the agent see this tool" has exactly one answer.
-    let resolve (declared: McpDeclaration list) (id: SessionId) : McpServerRef list =
-        declared
-        |> List.filter (fun d -> McpAudience.reaches id d.Audience)
-        |> List.map (fun d -> d.Server)
-
-    /// Could these two ever land in one session's resolved set?
-    let private overlap (a: McpAudience) (b: McpAudience) =
-        match a, b with
-        | AnySession, _
-        | _, AnySession -> true
-        | OneSession x, OneSession y -> x = y
-
-    /// May this be added? A name clash is REFUSED at declare time, when the operator is
-    /// standing there and can pick another name — not resolved at read time by a precedence
-    /// rule, which would mean a session silently getting a different server than the one an
-    /// operator thought they were looking at.
-    ///
-    /// That is also what keeps `ToolRegistry.merge`'s refusal honest: after resolution names
-    /// are unique by construction, so a collision at runtime is necessarily a BUG — two
-    /// registries claiming one namespace — rather than a configuration choice somebody made.
-    let admit (declared: McpDeclaration list) (candidate: McpDeclaration) : Result<McpDeclaration list, string> =
-        let clash =
-            declared
-            |> List.tryFind (fun d ->
-                d.Server.Name = candidate.Server.Name && overlap d.Audience candidate.Audience)
-        match clash with
-        | Some _ ->
-            Error (
-                sprintf
-                    "a server called '%s' is already declared for that session"
-                    (McpServerName.value candidate.Server.Name))
-        | None -> Ok (declared @ [ candidate ])
-
-    /// Withdraw one. By name AND audience, because the same name may legitimately be
-    /// declared for two different sessions — removing "the one called `serial`" would be
-    /// ambiguous exactly when it matters.
-    let withdraw (name: McpServerName) (audience: McpAudience) (declared: McpDeclaration list) : McpDeclaration list =
-        declared |> List.filter (fun d -> not (d.Server.Name = name && d.Audience = audience))
-
-/// One frame of `/control/mcp`: the whole resolved set for THIS session, every time.
-/// Snapshots, never deltas — a reconnect is then the entire recovery protocol.
+/// The servers one session has. Names are unique by construction: the profile keys them by
+/// name, so two servers cannot claim one tool namespace (`ToolRegistry.merge` refuses that
+/// as a bug).
 type McpServerSet = { Servers : McpServerRef list }
 
 module McpServerSet =

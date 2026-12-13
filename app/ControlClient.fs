@@ -74,20 +74,6 @@ let subscribeNotifications (endpoint: ControlEndpoint) (secret: string) (onNotif
         secret
         (decoding "notification" ControlWire.sessionNotification onNotification)
 
-/// Subscribe to this session's MCP server set (Plan 17). The current set arrives
-/// immediately, then a fresh WHOLE set on every change; each is handed to `onSet`. A
-/// malformed frame is logged and skipped. Returns a cancel that stops the subscription and
-/// closes the connection.
-///
-/// The secret names the launch, and the Manager resolves the session from it — so this
-/// stream carries the servers THIS session may reach, never the Manager's whole
-/// configuration.
-let subscribeMcp (endpoint: ControlEndpoint) (secret: string) (onSet: Sink<McpServerSet>) : Subscription =
-    openEventStream
-        endpoint ControlRoute.McpServers
-        secret
-        (decoding "mcp server set" McpWire.serverSet onSet)
-
 /// Subscribe to the Manager's session registry stream (`/sessions/stream`) — the
 /// management surface, not a control leg, so no secret rides the
 /// request; `headers` carry whatever the Manager's authentication strategy wants (none
@@ -364,7 +350,7 @@ let records (endpoint: ControlEndpoint) (secret: string) : SessionRecords =
                       ControlWire.WriteRecordRequest.Value = value })
                 (ControlWire.fromString ControlWire.recordWrite) }
 
-/// Subscribe to the Manager's connection-status stream (the third reverse leg). The
+/// Subscribe to the Manager's connection-status stream (the second reverse leg). The
 /// caller's current readable statuses arrive immediately, then a fresh list on every
 /// change; metadata only, never values. A malformed frame is logged and skipped.
 /// Returns a cancel that stops the subscription and closes the connection.

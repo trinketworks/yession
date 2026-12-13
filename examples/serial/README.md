@@ -92,9 +92,16 @@ The environment configures the provider entirely:
 unauthenticated. If you bind it to anything but loopback, you hand the host's serial ports to
 the network.
 
-To use it from Yession, declare `http://127.0.0.1:7333/mcp` in the management UI's MCP form.
-This is the same form that declares any third party's server. The product has no
-serial-specific path, and this is intended.
+To use it from Yession, declare it in the resources profile that `YESSION_SESSION_RESOURCES`
+names, the same way as any third party's server:
+
+```yaml
+mcp:
+  serial:
+    url: http://127.0.0.1:7333/mcp
+```
+
+The product has no serial-specific path, and this is intended.
 
 ## Building it
 

@@ -12,7 +12,6 @@
 
   <ItemGroup>
     <Compile Include="Reaper.fs" />
-    <Compile Include="McpWire.fs" />
     <Compile Include="State.fs" />
     <Compile Include="SecretsState.fs" />
     <Compile Include="RecordsState.fs" />

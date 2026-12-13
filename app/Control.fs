@@ -27,10 +27,6 @@ module Yession.Host.Control
 //   Notifications                          -> text/event-stream (the reverse leg:
 //        the Manager pushing notifications DOWN to this session, multiplexed as SSE frames
 //        of `ControlWire.sessionNotification` JSON — see NotificationHub / SessionNotification)
-//   McpServers                             -> text/event-stream (a second reverse leg:
-//        THIS session's resolved MCP server set on subscribe, then a fresh whole set on
-//        every change, as SSE frames of `McpWire.serverSet` (Plan 17). The Manager says
-//        WHERE the servers are; the session is the MCP client that talks to them.)
 //   BeginConnection      ConnectionBeginRequest -> { authorizeUrl, state }
 //   CompleteConnection   { target, code }       -> "ok" (manual paste completion)
 //   PutConnection        { target, value }      -> "ok" (static token)
@@ -52,7 +48,7 @@ module Yession.Host.Control
 //        (the hook relay: what this session wants forwarded from the Manager's hook
 //         endpoints. A filter is DATA — a conjunction of equalities over paths — because
 //         code would make the Manager a version ceiling on the sessions it supervises.)
-//   ConnectionStatuses                     -> text/event-stream (a third reverse leg:
+//   ConnectionStatuses                     -> text/event-stream (a second reverse leg:
 //        the caller's readable connection statuses on subscribe, then a fresh list on every
 //        change — metadata frames of `ControlWire.connectionStatusList`, never values)
 //
@@ -163,9 +159,6 @@ let tryHandle
     // Manager stores the set and relays it, and does not read the data.
     (reportAnnouncements: string -> Announcement list -> Async<Result<unit, string>>)
     (subscribeNotifications: string -> Subscribe<SessionNotification>)
-    // Plan 17: keyed by session (what it resolves to) AND by launch secret (whose sink it
-    // is), because the retained set outlives a launch and the sink must not.
-    (subscribeMcp: SessionId -> string -> Subscribe<McpServerSet>)
     (registerClient: string -> SessionId -> string -> RegisterClientResponse)
     (secretsApi: SecretsApi option)
     (connectionsApi: ConnectionsApi option)
@@ -450,19 +443,6 @@ let tryHandle
                 Sse.stream req res
                     (ControlWire.toString ControlWire.sessionNotification)
                     (subscribeNotifications launchSecret)
-                |> ignore
-            | Some ControlRoute.McpServers ->
-                // The MCP reverse leg (Plan 17): the servers THIS session may reach, resolved
-                // by the Manager and streamed whole. The secret already resolved to a caller
-                // above, so both the session and the launch are known. Subscribing writes the
-                // current set at once (the hub's retained snapshot); every later change writes
-                // a fresh whole set, so a reconnect is the entire recovery protocol.
-                //
-                // With no attach step this is the ONLY way a session learns a server exists.
-                // Reactivity is the feature, not a refinement of one.
-                Sse.stream req res
-                    (ControlWire.toString McpWire.serverSet)
-                    (subscribeMcp caller.SessionId launchSecret)
                 |> ignore
             | None -> respond res 404 "not found"
         true
