@@ -572,20 +572,21 @@ module View =
             | Some true ->
                 let verb =
                     if ClientModel.claudeNeedsSignIn model then
-                        html $"""<button type="button" class="{Style.cls [ Style.btnBare; Style.rosterVerb ]}" data-agent-sign-in @click={Ev(fun _ -> dispatch ToggleSettingsMsg)}>{Dom.Text.signInAgainStatus}</button>"""
+                        html $"""<button type="button" class="{Style.cls [ Style.btnBare; Style.rosterVerb ]}" data-agent-sign-in @click={Ev(fun _ -> dispatch RevealSettingsMsg)}>{Dom.Text.signInAgainStatus}</button>"""
                     else Lit.nothing
                 html $"""<div class="{Style.person}" data-agent-presence="live">{Entity.actorPicture (ClientModel.people model) (Style.cls [ Style.avatar; Style.personAvatar ]) ActorRef.Agent}agent{verb}</div>"""
             // One roster row, like the live one: the dimmed avatar says nobody is here, and the
             // bare verb at the right says what to do about it. It used to hang a full-width
             // bordered button under the row with a rule beside it, which took the roster's
             // second slot for good and repeated the button the settings face already wears.
-            // The verb opens that face (`ToggleSettingsMsg`), where the full one lives. What a
+            // The verb opens that face on its Connections page (`RevealSettingsMsg`), where the
+            // full one lives. What a
             // message does meanwhile (recorded, unanswered — `Scheduler.create`, a `None`
             // runner at drain time) is behaviour the queue itself shows, not a sentence to
             // hang here.
             | Some false ->
                 html $"""
-                    <div class="{Style.person}" data-agent-presence="absent" data-no-agent><span class="{Style.cls [ Style.avatar; Style.agentAvatarAbsent; Style.personAvatar ]}"></span><span class="text-ink-faint">agent</span><button type="button" class="{Style.cls [ Style.btnBare; Style.rosterVerb ]}" data-settings-toggle="prompt" data-no-agent-connect @click={Ev(fun _ -> dispatch ToggleSettingsMsg)}>connect</button></div>"""
+                    <div class="{Style.person}" data-agent-presence="absent" data-no-agent><span class="{Style.cls [ Style.avatar; Style.agentAvatarAbsent; Style.personAvatar ]}"></span><span class="text-ink-faint">agent</span><button type="button" class="{Style.cls [ Style.btnBare; Style.rosterVerb ]}" data-settings-toggle="prompt" data-no-agent-connect @click={Ev(fun _ -> dispatch RevealSettingsMsg)}>connect</button></div>"""
             | None ->
                 html $"""<div class="{Style.person}" data-agent-presence="unknown"><span class="{Style.cls [ Style.avatar; Style.agentAvatarAbsent; Style.personAvatar ]}"></span><span class="text-ink-faint">agent</span></div>"""
 
@@ -1300,20 +1301,104 @@ module View =
         | Some build ->
             html $"""<span class="{Style.buildMark}" data-build="{build}">yession {build}</span>"""
 
+    /// The credentials the Connections page shows, as rows: both scopes of both services.
+    let private connectionRows (model: ClientModel) : CredentialRow list =
+        let claude = model.Claude.Status |> Option.map (fun panel -> [ panel.MineCredential; panel.SessionCredential ])
+        let github = model.GitHub.Status |> Option.map (fun panel -> [ panel.MineCredential; panel.SessionCredential ])
+        [ claude; github ] |> List.choose id |> List.concat |> List.choose id
+
+    /// Whether This device has anything to say: the history note's own cases.
+    let private deviceHasNote (model: ClientModel) : bool =
+        match model.LocalCopy with
+        | LocalCopy.Unkeepable
+        | LocalCopy.Unread _ -> true
+        | LocalCopy.Reading
+        | LocalCopy.Kept _
+        | LocalCopy.NoneKept -> false
+
+    /// The settings menu: one row per page, each a press into it. A page with nothing to show
+    /// has no row, the rule the nav face keeps for a heading over nothing. Connections is
+    /// always here, because connecting is always possible.
+    ///
+    /// The Connections row carries the one fact worth carrying out of its page: a credential
+    /// that needs signing in again, in the attention mark's "wrong" shape and ink, so the
+    /// menu says where the fault is without the reader opening each page.
+    let private settingsMenu (dispatch: ClientMsg -> unit) (model: ClientModel) (away: bool) : TemplateResult =
+        let rows = connectionRows model
+        let broken = rows |> List.exists (fun row -> row.SignInRequired.IsSome)
+        let entry (page: SettingsPage) (aside: TemplateResult) =
+            html $"""
+                <button type="button" class="{Style.settingsEntry}" data-settings-open="{SettingsPage.word page}"
+                        @click={Ev(fun _ -> dispatch (OpenSettingsPageMsg (Some page)))}>
+                  <span class="{Style.givesWay}">{SettingsPage.word page}</span>{aside}<span class="{Style.standingRowGo}">{Icon.right}</span>
+                </button>"""
+        let connectionsAside =
+            let count =
+                match rows with
+                | [] -> Lit.nothing
+                | rows -> html $"""<span class="{Style.small}">{List.length rows} connected</span>"""
+            let fault =
+                if broken then
+                    html $"""<span class="{Style.standingMarkSeat}" data-settings-attention>{Icon.attention Standings.Wrong}</span><span class="{Style.srOnly}">, one needs signing in again</span>"""
+                else Lit.nothing
+            html $"""{count}{fault}"""
+        html $"""
+            <section class="{Style.cls [ Style.sideSection; Style.settingsLane1 ]}" data-settings-menu ?hidden={away}>
+              <div class="{Style.chapterEntries}">
+                {entry SettingsPage.Connections connectionsAside}
+                {if List.isEmpty model.Queries.Declared then Lit.nothing else entry SettingsPage.SessionStatus Lit.nothing}
+                {if deviceHasNote model then entry SettingsPage.ThisDevice Lit.nothing else Lit.nothing}
+              </div>
+            </section>"""
+
+    /// One page's body: what the settings face used to stack, each group on its own page and
+    /// each drawn by the same function as before.
+    ///
+    /// Every page is in the document and only the open one is shown, the way the whole face is
+    /// in the document while the nav face is up: `hidden` keeps the rest out of the tab order
+    /// and the accessibility tree, and a page's own state (a code half typed, a flow under way)
+    /// does not depend on which page is open.
+    let private settingsPageBody (actions: ViewActions) (dispatch: ClientMsg -> unit) (model: ClientModel) (shown: SettingsPage option) (page: SettingsPage) : TemplateResult =
+        let body =
+            match page with
+            | SettingsPage.Connections ->
+                html $"""{claudeSection dispatch model.Claude}{githubSection actions dispatch model.Copied model.GitHub}"""
+            | SettingsPage.SessionStatus -> html $"""{queriesSection model.Queries}"""
+            | SettingsPage.ThisDevice -> historyStoreNote model
+        html $"""<div class="contents" data-settings-page="{SettingsPage.word page}" ?hidden={shown <> Some page}>{body}</div>"""
+
+    /// The settings face: its menu, or one page of it in the menu's place.
+    ///
+    /// The head names where the reader is ("settings", or the page), and the foot's pivot is
+    /// the one way up a level: back to the session from the menu, back to the menu from a page.
+    /// One control at one place for "out", as on the nav face, rather than a second arrow in a
+    /// head that is identity and never navigation (`Style.navPivot`).
     let private settingsPane (actions: ViewActions) (dispatch: ClientMsg -> unit) (model: ClientModel) : TemplateResult =
+        let page =
+            match model.Column.Face with
+            | ColumnFace.Settings page -> page
+            | ColumnFace.Workspace -> None
+        let title = page |> Option.map SettingsPage.word |> Option.defaultValue "settings"
+        let content =
+            [ yield settingsMenu dispatch model page.IsSome
+              for each in [ SettingsPage.Connections; SettingsPage.SessionStatus; SettingsPage.ThisDevice ] do
+                  yield settingsPageBody actions dispatch model page each ]
+        let way =
+            match page with
+            | None ->
+                html $"""<button type="button" class="{Style.navPivot}" aria-label="Back to session" data-settings-toggle="close" @click={Ev(fun _ -> dispatch ToggleSettingsMsg)}><span class="{Style.pivotMarkBack}">{Icon.left}</span>back</button>"""
+            | Some _ ->
+                html $"""<button type="button" class="{Style.navPivot}" aria-label="Back to settings" data-settings-back @click={Ev(fun _ -> dispatch (OpenSettingsPageMsg None))}><span class="{Style.pivotMarkBack}">{Icon.left}</span>settings</button>"""
         html $"""
             <div class="{Style.settingsPane}" data-settings-panel>
               <div class="{Style.cls [ Style.settingsHead; Style.settingsLane0 ]}">
-                <span class="{Style.settingsTitle}">settings</span>
+                <span class="{Style.settingsTitle}">{title}</span>
                 <button type="button" class="{Style.navChevronBack}" aria-label="Collapse sidebar" data-nav-toggle="hide" @click={Ev(fun _ -> dispatch ToggleNavMsg)}>{Icon.left}</button>
               </div>
-              {claudeSection dispatch model.Claude}
-              {githubSection actions dispatch model.Copied model.GitHub}
-              {queriesSection model.Queries}
-              {historyStoreNote model}
+              {content}
               <div class="flex-1"></div>
               <div class="{Style.cls [ Style.sideFoot; Style.settingsLane2 ]}">
-                <button type="button" class="{Style.navPivot}" aria-label="Back to session" data-settings-toggle="close" @click={Ev(fun _ -> dispatch ToggleSettingsMsg)}><span class="{Style.pivotMarkBack}">{Icon.left}</span>back</button>
+                {way}
                 {buildMark model}
               </div>
             </div>"""

@@ -1941,6 +1941,7 @@ let tests =
             fun pageA ->
             async {
                 do! awaitU (pageA.ClickAsync "[data-settings-toggle='open']")
+                do! awaitU (pageA.ClickAsync "[data-settings-open='session status']")
                 // A session always has its default work sandbox, so this panel always has a
                 // record to write into — the arrangement cannot silently find nothing.
                 do! waitVisible "the default work sandbox's row in its panel" pageA "[data-query-panel='work_sandboxes'] [data-query-row]"
@@ -1949,6 +1950,7 @@ let tests =
                     overflowing
                     (sprintf "every part of an answer must stay inside its panel, these do not: %s"
                         (String.Join (" | ", overflowing)))
+                do! awaitU (pageA.ClickAsync "[data-settings-back]")
                 do! awaitU (pageA.ClickAsync "[data-settings-toggle='close']")
             }
 
@@ -1975,12 +1977,14 @@ let tests =
             fun pageA ->
             async {
                 do! awaitU (pageA.ClickAsync "[data-settings-toggle='open']")
+                do! awaitU (pageA.ClickAsync "[data-settings-open='session status']")
                 do! waitVisible "the default work sandbox's row in its panel" pageA "[data-query-panel='work_sandboxes'] [data-query-row]"
                 let! starved = Probe.verdict pageA Yession.App.Probes.Measure.LabelCostsValue
                 Expect.isEmpty
                     starved
                     (sprintf "a longer label must not narrow the value beside it, these lost room: %s"
                         (String.Join (" | ", starved)))
+                do! awaitU (pageA.ClickAsync "[data-settings-back]")
                 do! awaitU (pageA.ClickAsync "[data-settings-toggle='close']")
             }
 
@@ -1995,6 +1999,7 @@ let tests =
             fun pageA ->
             async {
                 do! awaitU (pageA.ClickAsync "[data-settings-toggle='open']")
+                do! awaitU (pageA.ClickAsync "[data-settings-open='connections']")
                 do! waitVisible "the model picker to say no model is available" pageA "[data-model-note='unavailable']"
                 let note = "[data-model-note]"
                 // The precondition, and the sentence a person actually read: this session
@@ -2065,6 +2070,7 @@ let tests =
                 // the contract — is what to click. (`data-settings-toggle="prompt"` marks the
                 // calls to action that also lead there; `open` is the pivot alone.)
                 do! awaitU (page.ClickAsync "[data-settings-toggle='open']")
+                do! awaitU (page.ClickAsync "[data-settings-open='connections']")
                 do! waitVisible "the control that connects an account" page "[data-claude-connect]"
                 do! awaitU (page.ClickAsync "[data-claude-connect]")
 
@@ -7805,6 +7811,7 @@ let editorTests =
                 // model's and a class set by hand would last only until the next render.
                 do! awaitU (page.ClickAsync "#shell [data-nav-toggle='show']")
                 do! awaitU (page.ClickAsync "#shell [data-settings-toggle='open']")
+                do! awaitU (page.ClickAsync "#shell [data-settings-open='connections']")
                 do! waitVisible "the Claude panel in settings" page "#shell [data-claude-panel]"
 
                 let! fields = Probe.controls page "#shell input, #shell select, #shell textarea, #shell [contenteditable='true']"
@@ -7889,7 +7896,9 @@ let editorTests =
                     // The column's other face, reached the way a person reaches it — the nav
                     // is already open, and settings is one press of its own pivot away.
                     let! settings = onFace "settings" "#shell [data-settings-toggle='open']"
-                    let all = List.concat [ chat; pane; list; preview; nav; settings ]
+                    // And its page of sign-ins, which holds the controls settings used to stack.
+                    let! connections = onFace "connections" "#shell [data-settings-open='connections']"
+                    let all = List.concat [ chat; pane; list; preview; nav; settings; connections ]
                     Expect.isEmpty all
                         (sprintf "these controls are under 44px on a phone: %s" (String.Join (", ", all)))
                 }
