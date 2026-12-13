@@ -3,6 +3,7 @@ namespace Yession.Domain.Sandboxes
 open System
 open Yession.Domain
 open Yession.Domain.Agent
+open Yession.Domain.Tools
 
 // What an operator writes, and how it becomes a vocabulary.
 //
@@ -84,7 +85,10 @@ type ProfileFile =
       Maintenance : Map<string, VolumeMaintenance>
       /// The ceiling on every container on this host (`ContainerCeiling`): a repository's
       /// limits narrow it, and only the operator names a cgroup.
-      Container : ContainerCeiling }
+      Container : ContainerCeiling
+      /// The MCP servers every session on this host connects to (`mcp:`). In the order the
+      /// file names them, and unique by name because the file keys them by name.
+      Mcp : McpServerRef list }
 
 module ProfileFile =
 
@@ -94,4 +98,5 @@ module ProfileFile =
           Agent = AgentProfile.defaults
           Sandboxes = Map.empty
           Maintenance = Map.empty
-          Container = ContainerCeiling.none }
+          Container = ContainerCeiling.none
+          Mcp = [] }

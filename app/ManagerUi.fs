@@ -47,7 +47,7 @@ module private Col =
     /// The row's attention mark (`Style.recordLeadingCell`): 32px, the mark on the page's rail
     /// at every width.
     let mark = "w-8"
-    /// The MCP table's audience column.
+    /// The hook table's "declared as" column.
     let reaches = "w-[256px] max-xl:w-[100px]"
     /// `2026-08-18 09:12Z` in the 12px mono face, plus the cell's gutter. MEASURED like the
     /// id beside it: 17 characters of 12px Monaspace Neon is 123px, and the caps header over
@@ -64,11 +64,6 @@ module private Col =
     /// them (`id`, `created`) and not the width, which a fixed-layout table takes from the head
     /// row alone. One value, so a column cannot yield in its head and stay in its body.
     let yields = "phone:hidden"
-    /// The MCP table's rail, for its one verb. The session table has none: its verbs are in
-    /// the row it unfolds (`rowTemplate`), so the name has the width a rail of Stop and an
-    /// archive icon used to take on every row. Withdraw is bare (docs/visual-design.md,
-    /// Hierarchy of controls), a word that fits in 100px with the cell's 16px gutter.
-    let rail = "w-[100px]"
 
 /// The hook a row's state word carries (`Dom.Manager.status`), so a script or a test can read
 /// the state off the markup without parsing the word. A running session carries it whatever it
@@ -424,103 +419,6 @@ let sessionRow (view: ProcessManager.SessionView) : string =
 let sessionsTable (query: SessionQuery) (views: ProcessManager.SessionView list) : string =
     Ssr.render (tableTemplate query views)
 
-/// One declared MCP server (Plan 17). The AUDIENCE is a column rather than a separate
-/// table, because host-wide and session-scoped declarations are the same kind of fact and
-/// splitting them would make "which of these does session A get?" a question you answer by
-/// reading two places.
-let private mcpRowTemplate (views: ProcessManager.SessionView list) (declaration: McpDeclaration) : TemplateResult =
-    let name = McpServerName.value declaration.Server.Name
-    let audience, audienceValue =
-        match declaration.Audience with
-        | AnySession -> "any session", ""
-        | OneSession id ->
-            let label =
-                views
-                |> List.tryFind (fun v -> v.Record.SessionId = id)
-                |> Option.map (fun v -> v.Record.DisplayName)
-                |> Option.defaultValue (SessionId.value id)
-            label, SessionId.value id
-    // Withdraw is a verb RIDING this row, so it is bare, and reddening rather than red at rest
-    // (docs/visual-design.md, Hierarchy of controls — a bordered button is a standalone act on
-    // the ground). It was a bordered err rectangle stretched across a 128px column of its own:
-    // the loudest chrome on the page, on every row, for the act nobody came here to do — while
-    // the session rows beside it said Stop as a word.
-    html $"""
-        <tr class="{Style.tableRow}" data-mcp-server="{name}">
-          <td class="{Style.tableCell} {Style.body} truncate" title="{name}">{name}</td>
-          <td class="{Style.tableCell} {Style.monoFaint} truncate {Col.yields}"
-              title="{McpTransport.describe declaration.Server.Transport}">{McpTransport.describe declaration.Server.Transport}</td>
-          <td class="{Style.tableCell} {Style.small} truncate" title="{audience}">{audience}</td>
-          <td class="{Style.tableCellRail}">
-            <div class="{Style.tableRailVerbs}">
-              <button type="button" class="{Style.btnBareDanger}" data-mcp-withdraw="{name}" data-mcp-audience="{audienceValue}"
-                      data-post="{ManagerRoute.path ManagerRoute.WithdrawMcpServer}" aria-label="Withdraw {name}">Withdraw</button>
-            </div>
-          </td>
-        </tr>"""
-
-/// The whole MCP section — the swap unit, so the count and the empty state can never go
-/// stale against the rows they describe. This is the ONE place a url is ever written: a
-/// session does not select from these, and the agent has no command that changes them.
-let private mcpTemplate (views: ProcessManager.SessionView list) (declarations: McpDeclaration list) : TemplateResult =
-    // Nothing declared draws NO TABLE: three column heads, a count and a centred sentence over
-    // an empty body is chrome describing nothing (principle 1 — remove the element and the
-    // content is no harder to see). What is left is the sentence and the form that fills it.
-    let table =
-        match declarations with
-        | [] -> html $"""<p class="{Style.small}">no MCP servers. A session reaches only its own tools.</p>"""
-        | declarations ->
-            html $"""
-              <table class="{Col.table}">
-                <thead>
-                  <tr class="{Style.tableRule}">
-                    <th scope="col" class="{Style.tableHead}">name</th>
-                    <th scope="col" class="{Style.tableHead} {Col.id}">address</th>
-                    <th scope="col" class="{Style.tableHead} {Col.reaches}">reaches</th>
-                    <th scope="col" class="{Style.tableHeadRail} {Col.rail}"><span class="sr-only">actions</span></th>
-                  </tr>
-                </thead>
-                <tbody>{declarations |> List.map (mcpRowTemplate views)}</tbody>
-              </table>"""
-    let options =
-        views
-        |> List.map (fun view ->
-            html $"""<option value="{SessionId.value view.Record.SessionId}">{view.Record.DisplayName}</option>""")
-    html $"""
-        <section class="flex flex-col gap-3" data-mcp>
-          <div class="flex items-baseline gap-2.5">
-            <span class="{Style.label}">MCP servers</span>
-            <span class="{Style.labelCount}">{List.length declarations}</span>
-          </div>
-          {table}
-          <form class="flex flex-col gap-3 pt-3" method="post" action="{ManagerRoute.path ManagerRoute.DeclareMcpServer}" data-declare-mcp>
-            <div class="flex flex-wrap items-end gap-3">
-              <div class="flex flex-col gap-1.5">
-                <label class="{Style.label}" for="mcp-name">name</label>
-                <input id="mcp-name" name="name" placeholder="serial" autocomplete="off" required
-                  class="{Style.fieldOf "w-40 max-w-full"}">
-              </div>
-              <div class="flex flex-col gap-1.5">
-                <label class="{Style.label}" for="mcp-url">address</label>
-                <input id="mcp-url" name="url" type="url" placeholder="http://127.0.0.1:7333" autocomplete="off" required
-                  class="{Style.fieldOf "w-72 max-w-full"}">
-              </div>
-              <div class="flex flex-col gap-1.5">
-                <label class="{Style.label}" for="mcp-audience">reaches</label>
-                <div class="{Style.fieldSelectWrapOf "w-56 max-w-full"}">
-                  <select id="mcp-audience" name="session" class="{Style.fieldSelect}">
-                    <option value="">any session</option>
-                    {options}
-                  </select>
-                  <span class="{Style.fieldSelectMark}">{Icon.caret}</span>
-                </div>
-              </div>
-              <button type="submit" class="{Style.btn}">Declare</button>
-            </div>
-            <p class="{Style.small}" data-mcp-error aria-live="polite"></p>
-          </form>
-        </section>"""
-
 /// The hook endpoints this deployment serves, and the secret each one accepts.
 ///
 /// READ-ONLY, and there is no form beside it: endpoints are deployment configuration, which
@@ -584,10 +482,6 @@ let private hooksTemplate (access: PublicAccess) (endpoints: WebhookRelay.HookEn
           </table>
         </section>"""
 
-/// The MCP section, rendered as an action's answer.
-let mcpSection (views: ProcessManager.SessionView list) (declarations: McpDeclaration list) : string =
-    Ssr.render (mcpTemplate views declarations)
-
 /// The band's CONTENTS, as one template: the lockup, at every width. Shared by the registry
 /// and by the standalone pages under it, because a
 /// refusal that drew its own head is how the two became two designs — one with a band and a
@@ -606,7 +500,6 @@ let private bodyTemplate
     (access: PublicAccess)
     (query: SessionQuery)
     (views: ProcessManager.SessionView list)
-    (declarations: McpDeclaration list)
     (hooks: WebhookRelay.HookEndpoint list)
     : TemplateResult =
     let hooksSection =
@@ -625,7 +518,6 @@ let private bodyTemplate
           </header>
           <div class="{Style.pageRail} flex-1 flex flex-col">
             <div class="pt-6 pb-10">{tableTemplate query views}</div>
-            <div class="pb-10">{mcpTemplate views declarations}</div>
             <!-- Only when there are any: a deployment that declared no hook endpoints has
                  nothing to say here, and an empty table would imply a thing to fill in. -->
             {hooksSection}
@@ -644,7 +536,7 @@ let private bodyTemplate
 /// `styleSheetUrl` and `programUrl` are passed in rather than read from the module below: F#
 /// scopes top-down, and every asset's address is derived from bytes read further down the file.
 ///
-/// The page's interactivity — fragment swaps on stop/archive and the MCP acts, the rows stream,
+/// The page's interactivity — fragment swaps on stop/archive, the rows stream,
 /// focus kept through both — is a program of its own (`app/browser/ManagerPage.fs`), served
 /// from this Manager's asset set like the stylesheet: local, and never a program in a string.
 let page
@@ -653,7 +545,6 @@ let page
     (access: PublicAccess)
     (query: SessionQuery)
     (views: ProcessManager.SessionView list)
-    (declarations: McpDeclaration list)
     (hooks: WebhookRelay.HookEndpoint list)
     : string =
     String.concat "" [
@@ -663,7 +554,7 @@ let page
         Style.headTags styleSheetUrl
         WebApp.managerHeadTags (ManagerRoute.path ManagerRoute.Manifest) (ManagerRoute.path ManagerRoute.Icon) (ManagerRoute.path ManagerRoute.Favicon)
         sprintf "</head><body class=\"%s\">" Style.app
-        Ssr.render (bodyTemplate access query views declarations hooks)
+        Ssr.render (bodyTemplate access query views hooks)
         sprintf "<script type=\"module\" src=\"%s\"></script>" (Ssr.escapeAttr programUrl)
         "</body></html>"
     ]
@@ -671,56 +562,10 @@ let page
 // --- Routing ----------------------------------------------------------------------------
 
 /// One field of a form-encoded body: `None` when the form did not name it, `Some ""` when it
-/// named it and left it blank. Those are different submissions — a select whose first option
-/// is "any session" posts `session=` — and the decoders below are where each gets its meaning.
+/// named it and left it blank. Those are different submissions, and the route that reads one
+/// says what each means.
 let private formField (body: string) (name: string) : string option =
     (Node.Api.URLSearchParams.Create body).get name
-
-/// Which sessions a server's form says it reaches. The field is REQUIRED: the page always
-/// posts it, empty meaning every session, so a body without one is not that choice made —
-/// it is a caller who did not say, and reading it as `AnySession` would declare a server for
-/// (or withdraw the one that covers) every session on the strength of a typo.
-let private audienceOfForm (body: string) : Result<McpAudience, string> =
-    match formField body "session" with
-    | None -> Error "the form did not say which sessions the server reaches (an empty session field means every session)"
-    | Some "" -> Ok AnySession
-    | Some id -> SessionId.create id |> Result.map OneSession
-
-let private serverNameOfForm (body: string) : Result<McpServerName, string> =
-    match formField body "name" with
-    | None -> Error "the form did not name the MCP server"
-    | Some name -> McpServerName.create name
-
-/// The form that declares an MCP server: a name, an address, who it reaches, and optionally a
-/// sentence for the humans. Pure, so what a body means is answered without a Manager.
-let declarationOfForm (body: string) : Result<McpDeclaration, string> =
-    match serverNameOfForm body, audienceOfForm body with
-    | Error e, _
-    | _, Error e -> Error e
-    | Ok name, Ok audience ->
-        match formField body "url" with
-        | None -> Error "the form did not give the MCP server an address"
-        | Some "" -> Error "an MCP server needs an address"
-        | Some url ->
-            Ok
-                { Server =
-                    { Name = name
-                      Transport = McpHttp url
-                      // No description is a legitimate declaration, so absent and blank agree.
-                      Description =
-                        (match formField body "description" with
-                         | None
-                         | Some "" -> None
-                         | Some description -> Some description) }
-                  Audience = audience }
-
-/// The form that withdraws one declaration: its name and the audience it was declared for,
-/// because the same name may be declared for one session and for every session.
-let withdrawalOfForm (body: string) : Result<McpServerName * McpAudience, string> =
-    match serverNameOfForm body, audienceOfForm body with
-    | Error e, _
-    | _, Error e -> Error e
-    | Ok name, Ok audience -> Ok (name, audience)
 
 /// The same static asset service the Session runs, over this process's OWN set — read
 /// and addressed once at boot rather than per request, so every render of this page (it is
@@ -1197,7 +1042,7 @@ let tryHandle
     let handle (route: ManagerRoute) : unit =
         match route with
         | ManagerRoute.Home ->
-            document res 200 (fun _ -> page cssUrl managerProgramUrl pm.Public query (pm.Sessions ()) (pm.McpServers ()) pm.HookEndpoints)
+            document res 200 (fun _ -> page cssUrl managerProgramUrl pm.Public query (pm.Sessions ()) pm.HookEndpoints)
         | ManagerRoute.Asset (build, file) ->
             // Everything static this build ships, served by path and by nothing else — the
             // same service the Session runs, over this process's own set. The Manager
@@ -1240,7 +1085,7 @@ let tryHandle
             readBody req (fun body ->
                 // The human UI omits the id, so mint a Docker-safe Crockford one; a caller that
                 // supplies an explicit id (automation, tests) keeps it.
-                // Absent and blank agree here, unlike the MCP forms: both mean "mint one".
+                // Absent and blank agree here: both mean "mint one".
                 let id =
                     match formField body "id" with
                     | None
@@ -1252,21 +1097,6 @@ let tryHandle
                 match pm.CreateSession id "" with
                 | Ok record -> seeOther res (ManagerRoute.path (ManagerRoute.OpenSession record.SessionId))
                 | Error e -> respond res 400 "text/plain" e)
-        // Declaring an MCP server (Plan 17). The ONE act that names a url, and the only
-        // one that is not read-only. There is deliberately no per-session enable beside it:
-        // an operator who declares a server declares it in order for it to be used.
-        | ManagerRoute.DeclareMcpServer ->
-            readBody req (fun body ->
-                match declarationOfForm body |> Result.bind pm.DeclareMcpServer with
-                | Ok () -> html res (mcpSection (pm.Sessions ()) (pm.McpServers ()))
-                | Error e -> respond res 400 "text/plain" e)
-        | ManagerRoute.WithdrawMcpServer ->
-            readBody req (fun body ->
-                match withdrawalOfForm body with
-                | Error e -> respond res 400 "text/plain" e
-                | Ok (name, audience) ->
-                    pm.WithdrawMcpServer name audience
-                    html res (mcpSection (pm.Sessions ()) (pm.McpServers ())))
         // Both streams are the same subscription projected differently — one publish per
         // launch, exit, and rename; snapshots, never deltas, so a reconnect is the whole
         // recovery protocol and a consumer that connects, reads one frame, and disconnects

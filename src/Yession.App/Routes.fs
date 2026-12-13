@@ -739,10 +739,6 @@ type ManagerRoute =
     /// Whether this deployment's front door reaches the session yet — what `OpenSession`'s
     /// page polls before it goes.
     | SessionReady of SessionId
-    /// Declare an MCP server (Plan 17).
-    | DeclareMcpServer
-    /// Withdraw one.
-    | WithdrawMcpServer
 
 /// Why a request is for no Manager route. Two answers, because they are two different
 /// things to tell a caller: nothing is there, or something is and the caller misspelled it.
@@ -786,8 +782,6 @@ module ManagerRoute =
         | ManagerRoute.Session (id, verb) -> sprintf "/sessions/%s/%s" (SessionId.value id) (verbSegment verb)
         | ManagerRoute.OpenSession id -> sprintf "/sessions/%s/open" (SessionId.value id)
         | ManagerRoute.SessionReady id -> sprintf "/sessions/%s/ready" (SessionId.value id)
-        | ManagerRoute.DeclareMcpServer -> "/mcp/servers"
-        | ManagerRoute.WithdrawMcpServer -> "/mcp/servers/withdraw"
 
     /// A route as an absolute URL at a Manager's origin — what a session client's reconnect
     /// link and a registry subscriber need. The join lives here, so an origin given with or
@@ -812,8 +806,6 @@ module ManagerRoute =
         | "POST", [ "sessions"; id; "unarchive" ] -> session id (fun s -> ManagerRoute.Session (s, SessionVerb.Unarchive))
         | "GET", [ "sessions"; id; "open" ] -> session id ManagerRoute.OpenSession
         | "GET", [ "sessions"; id; "ready" ] -> session id ManagerRoute.SessionReady
-        | "POST", [ "mcp"; "servers" ] -> Ok ManagerRoute.DeclareMcpServer
-        | "POST", [ "mcp"; "servers"; "withdraw" ] -> Ok ManagerRoute.WithdrawMcpServer
         | "GET", _ ->
             // The static shapes, recognised by the same parse a session runs so the two
             // servers agree about them by construction — and ONLY those two: a session's

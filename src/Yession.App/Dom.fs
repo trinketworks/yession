@@ -1494,15 +1494,6 @@ module Dom =
         /// than the query it links to, so a swap can put focus back on the control that was
         /// pressed even though its href just changed.
         let filter = "data-filter"
-        /// The MCP section — the swap unit for every MCP answer — and its two acts: the form
-        /// that declares a server, and the Withdraw on a row, which carries the server's name
-        /// and its audience (empty for any session). A declaration the Manager refuses is
-        /// reported in the section's error line.
-        let mcp = "data-mcp"
-        let declareMcp = "data-declare-mcp"
-        let mcpError = "data-mcp-error"
-        let mcpWithdraw = "data-mcp-withdraw"
-        let mcpAudience = "data-mcp-audience"
         /// The opening screen's hooks. Its program is inline and literal
         /// (`ManagerUi.openingProgram`), so it names these five by VALUE: rename one here and
         /// rename it there.

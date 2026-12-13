@@ -115,19 +115,6 @@ type ProcessManager =
       /// RPC): fans out over that session's live `/control/notifications` subscriptions.
       /// A no-op for a session that is not running or has no control channel.
       Notify : SessionId -> Sink<SessionNotification>
-      /// Declare an MCP server (Plan 17): durable, then republished to every session the
-      /// declaration changes the resolved set of. Refuses a name any one session would
-      /// then see twice.
-      DeclareMcpServer : McpDeclaration -> Result<unit, string>
-      /// Withdraw one, by name AND audience. A no-op for a declaration that is not there.
-      WithdrawMcpServer : McpServerName -> McpAudience -> unit
-      /// Every declaration, in the order they were made — the management surface's read.
-      McpServers : unit -> McpDeclaration list
-      /// What a session subscribing to the reverse control leg RIGHT NOW would be handed:
-      /// the hub's retained value, not a fresh `resolve` of the declarations. The two can
-      /// disagree — that gap is a bug, and the only way to see it is to ask the hub — so
-      /// this reads the delivered answer rather than recomputing the intended one.
-      McpSetFor : SessionId -> McpServerSet
       /// Users the Manager verified into the session's live launch at ID-token
       /// issuance (Plan 06). Empty for a stopped session or before any login —
       /// bindings die with the launch.
@@ -770,12 +757,6 @@ let createWithUi
     // same per-launch secret, so a session's stream dies exactly when its launch does.
     let notifications = NotificationHub.create ()
 
-    // The MCP server set (the second reverse leg, Plan 17): PER SESSION, because what a
-    // session may reach is now a question with a different answer for each of them. Retained
-    // by session so a relaunch is handed the current set rather than an empty one, delivered
-    // by launch secret so a sink dies exactly when its launch does.
-    let mcp = KeyedRetainedHub.create McpServerSet.empty
-
     let statusOf (record: SessionRecord) : SessionStatus =
         let key = SessionId.value record.SessionId
         match Map.tryFind key children with
@@ -810,8 +791,7 @@ let createWithUi
     // empty, the rows stream handed every page that connected in that window a table
     // saying "no sessions yet" over eighty-six records, and the page swapped its correct
     // server-rendered list for it: a Manager promoted overnight showed zero sessions all
-    // morning, and they came back the moment one was launched. The same fault the MCP hub
-    // has its boot-time `publishMcpServers` for, below; here the hub's own initial value
+    // morning, and they came back the moment one was launched. The hub's own initial value
     // is the projection, so there is no boot call to forget.
     let sessions = RetainedHub.create (viewsNow ())
 
@@ -821,7 +801,7 @@ let createWithUi
     /// show a crashed session as merely stopped.
     let publishSessions () = sessions.Publish (viewsNow ())
 
-    // The connection-status stream (the third reverse leg, Plan 08): per-launch sinks,
+    // The connection-status stream (the second reverse leg, Plan 08): per-launch sinks,
     // dying with the launch like notifications. Each launch receives ITS OWN readable
     // snapshot, so the fan-out below recomputes per subscriber rather than broadcasting
     // one shared list.
@@ -838,70 +818,17 @@ let createWithUi
         secretSessions
         |> Map.iter (fun secret sid -> if sid = sessionId then notifications.NotifySecret secret notification)
 
-    // Republish every session's RESOLVED set (Plan 17). Called after any change to the
-    // declarations, over every session in the registry rather than only the running ones:
-    // the hub retains by session, so a session that is not up yet finds its set waiting.
-    //
-    // Whole sets, always, and every session, always — a declaration change is rare and a
-    // "which sessions did this affect" diff here would be a second implementation of
-    // `resolve`, free to disagree with the one that answers the question for real.
-    let publishMcpServers () : unit =
-        for record in state.Sessions do
-            mcp.Publish record.SessionId (ManagerState.mcpServersFor record.SessionId state)
-
-    // Seed the hub from the state file at BOOT, not merely on the next change. A restart is
-    // the one moment when a declaration that is already DURABLE has never been published:
-    // `state` is loaded above with the operator's declarations in it, while every session's
-    // retained value is still the empty set this hub was created with. Without this, a
-    // session that reconnects after a Manager restart is handed that empty set, drops the
-    // server it had, and stays without it — while the declaration is still in the file and
-    // still on the management page, so nothing anywhere looks wrong — until somebody
-    // declares or withdraws something and the republish above happens to sweep it up.
-    //
-    // Observed exactly that way: a serial provider declared, working, and gone after an
-    // ordinary version promotion restarted the Manager under it.
-    publishMcpServers ()
-
-    /// Take a new registry state: durable, then assigned, then announced on every hub that
+    /// Take a new registry state: durable, then assigned, then announced on the hub that
     /// projects the registry. THE way to write `state` — a caller that could save without
     /// publishing is not a caller to be trusted with three lines, it is the bug this was.
-    /// `createSession` wrote the record, told the MCP hub, and never told the session hub, so
-    /// the retained snapshot kept a pre-create list until the next launch, exit or rename:
-    /// SSR rendered the new session, then the rows stream handed every page that connected in
-    /// that window a list without it and the row disappeared in front of whoever made it.
-    ///
-    /// Both hubs, on every write, without asking which one this change was "really" about.
-    /// The session list and each session's resolved MCP set are both projections of `state`,
-    /// and a "did this change affect that projection" test here would be a second, quietly
-    /// disagreeing implementation of the projection itself — the same argument
-    /// `publishMcpServers` already makes for republishing whole sets to every session. The
-    /// redundant frame is cheap and idempotent at both ends: a set that did not move keeps
-    /// its connections (`McpClient.apply`), and a table that did not move re-renders equal.
+    /// `createSession` wrote the record and never told the session hub, so the retained
+    /// snapshot kept a pre-create list until the next launch, exit or rename: SSR rendered
+    /// the new session, then the rows stream handed every page that connected in that window
+    /// a list without it and the row disappeared in front of whoever made it.
     let commit (next: ManagerState) : unit =
         ManagerStore.save statePath next
         state <- next
         publishSessions ()
-        publishMcpServers ()
-
-    // Declare an MCP server. Refused rather than resolved when the name would collide — the
-    // operator is standing right there and can pick another.
-    //
-    // The Manager records WHERE a server is and never talks to it — no probe here, on declare or
-    // ever. Three things follow, and each is what a probe would cost: a provider that is down
-    // cannot affect the Manager; the Manager never holds a device claim, which is what would
-    // otherwise stop a human taking the lease; and a `tools/call` has exactly one origin, which is
-    // what makes the tool-use record complete. Reachability is the `mcp_servers` query's answer,
-    // from the process that is actually connected.
-    let declareMcpServer (declaration: McpDeclaration) : Result<unit, string> =
-        match ManagerState.declareMcpServer declaration state with
-        | Error e -> Error e
-        | Ok next ->
-            commit next
-            Ok ()
-
-    let withdrawMcpServer (name: McpServerName) (audience: McpAudience) : unit =
-        let next = ManagerState.withdrawMcpServer name audience state
-        if next.McpServers <> state.McpServers then commit next
 
     // Update a session's display name (the reported title). Idempotent: unknown sessions and
     // no-op renames are skipped.
@@ -1266,7 +1193,7 @@ let createWithUi
             let handler (req: IncomingMessage) (res: ServerResponse) =
                 let handled =
                     WebhookRelay.tryHandle hookRelay req res
-                    || Control.tryHandle resolveCaller reportName reportActivity reportStatus reportAnnouncements notifications.Register mcp.Register provider.RegisterClient secretsApi connectionsApi recordsApi connectionsHub.Register hookRelay.Subscribe hookRelay.Unsubscribe (fun path -> audit (SecretStore.Audit.controlUnauthorized path)) req res
+                    || Control.tryHandle resolveCaller reportName reportActivity reportStatus reportAnnouncements notifications.Register provider.RegisterClient secretsApi connectionsApi recordsApi connectionsHub.Register hookRelay.Subscribe hookRelay.Unsubscribe (fun path -> audit (SecretStore.Audit.controlUnauthorized path)) req res
                     || handleConnectionsCallback req res
                     || provider.TryHandle req res
                     || (match ui, self with
@@ -1424,7 +1351,6 @@ let createWithUi
                          // The launch's notification subscriptions, OAuth client
                          // registration, and user bindings die with its authority.
                          notifications.Drop secret
-                         mcp.Drop secret
                          connectionsHub.Drop secret
                          // A subscription is keyed by the launch secret for exactly this
                          // reason: what a dead launch asked to be forwarded goes with it.
@@ -1648,10 +1574,6 @@ let createWithUi
             fun sessionId ->
                 ManagerState.tryFind sessionId state |> Option.map viewOf
           Notify = notify
-          DeclareMcpServer = declareMcpServer
-          WithdrawMcpServer = withdrawMcpServer
-          McpServers = fun () -> state.McpServers
-          McpSetFor = fun sessionId -> mcp.Current sessionId
           UsersOf = usersOf
           LocalOf = localOf
           EndpointPort =

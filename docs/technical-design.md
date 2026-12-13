@@ -431,10 +431,10 @@ That refresh runs under a resilience policy (`grantPolicy` and `Broker.resilient
 `app/Broker.fs`, composed in `ProcessManager`), whose comments say why. A provider that calls
 the grant dead still stops the refresh at once. That answer differs from a failed one.
 
-MCP servers are Manager-owned authority in the same way. A declaration in `ManagerState`
-names a url and who reaches it, and every session it names connects itself over the reverse
-control leg. The Manager never becomes an MCP client. Neither an agent nor a peer can name a
-url: what a session talks to is the operator's decision.
+MCP servers are operator facts, like resources. The operator names each one, by url, under
+`mcp:` in the resources profile, and every session on the host reads the profile at boot and
+connects itself. The Manager holds no MCP state and never becomes an MCP client. Neither an
+agent nor a peer can name a url: what a session talks to is the operator's decision.
 A session admits a stream that a tool result offers only on the host the operator already
 declared ([streams.md](streams.md#admission)). The tool descriptions that come back are the
 one untrusted text the model must read. See [GAPS.md](GAPS.md).

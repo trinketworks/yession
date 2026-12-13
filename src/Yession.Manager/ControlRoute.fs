@@ -13,7 +13,7 @@ namespace Yession.Manager
 /// Root-anchored, for the reason `ManagerRoute` is: the Manager lives at its origin root. The
 /// METHOD is part of the route — `/control/connections` is a POST family and a GET stream — so
 /// a path reached with the wrong method is no route at all. What each leg carries is the
-/// codecs' business (`ControlWire`, `McpWire`); this says only where they go.
+/// codecs' business (`ControlWire`); this says only where they go.
 [<RequireQualifiedAccess>]
 type ControlRoute =
     /// The session's self-assigned display name.
@@ -50,9 +50,7 @@ type ControlRoute =
     | WriteRecord
     /// The reverse leg: notifications pushed down to the session, as SSE.
     | Notifications
-    /// The second reverse leg: this session's resolved MCP server set, as SSE.
-    | McpServers
-    /// The third reverse leg: the caller's readable connection statuses, as SSE.
+    /// The second reverse leg: the caller's readable connection statuses, as SSE.
     | ConnectionStatuses
 
 module ControlRoute =
@@ -83,14 +81,12 @@ module ControlRoute =
           ControlRoute.ReadRecord
           ControlRoute.WriteRecord
           ControlRoute.Notifications
-          ControlRoute.McpServers
           ControlRoute.ConnectionStatuses ]
 
     /// The HTTP method a route is called with.
     let method (route: ControlRoute) : string =
         match route with
         | ControlRoute.Notifications
-        | ControlRoute.McpServers
         | ControlRoute.ConnectionStatuses -> "GET"
         | ControlRoute.Name
         | ControlRoute.Status
@@ -140,7 +136,6 @@ module ControlRoute =
         | ControlRoute.ReadRecord -> "/control/records/read"
         | ControlRoute.WriteRecord -> "/control/records/write"
         | ControlRoute.Notifications -> "/control/notifications"
-        | ControlRoute.McpServers -> "/control/mcp"
         | ControlRoute.ConnectionStatuses -> "/control/connections"
 
     /// A route as an absolute URL at a Manager's control endpoint. The join lives here, so a

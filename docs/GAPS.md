@@ -190,7 +190,7 @@ The last section holds trust boundaries as sharp as the first section's.
     spends another's account.
   - Does not hold: session ownership and membership. The Manager answers every attributed user
     (`gated`, `app/ManagerUi.fs`), so any member creates, launches, stops and archives any
-    session, and declares MCP servers for all. `/authorize` (`authorize`,
+    session. `/authorize` (`authorize`,
     `src/Yession.Oidc/Provider.fs`) issues a code for any registered client to any attributed
     user, so any member joins any session, reads its log and terminals, drives its agent, and
     types into its sandboxes.
@@ -649,13 +649,11 @@ The last section holds trust boundaries as sharp as the first section's.
   payload (`SessionNotification.EnvironmentChanged of unit`) is a placeholder, and the default
   handler only logs. The intended first producer: the Manager detects an out-of-band environment
   change, for example a container it owns dies without the session stopping it.
-- **A second reverse leg, the MCP server set, ships end to end** (Plan 17). The child subscribes
-  to `GET /control/mcp` (SSE) and gets its session's resolved set at once and on every change.
-  `ProcessManager.publishMcpServers` publishes from the operator's durable declarations, on every
-  registry write and at boot. The leg is per SESSION (`app/KeyedRetainedHub.fs` says why). The
-  child holds the set (`app/SessionMain.fs`) and `McpClient` connects it, so a declared server's
-  tools reach agent turns.
-- **A third reverse leg, connection statuses, has a real producer** (Plan 08).
+- **The MCP server set is no longer a reverse leg.** The session reads the operator's servers
+  from the resources profile at boot (`mcpDeclared` in `app/SessionMain.fs`), and `McpClient`
+  connects them, so a declared server's tools reach agent turns. A profile change reaches a
+  session at its next start.
+- **A second reverse leg, connection statuses, has a real producer** (Plan 08).
   `GET /control/connections` streams each launch its readable connection metadata: a snapshot on
   subscribe, and a fresh list on every credential change or new binding. The session's agent gate
   and `/claude` status surface consume it. `NotificationHub<'n>` serves this leg and the
@@ -1033,10 +1031,8 @@ After the fixes land, one pass rewrites it to what still reproduces.
 - **X-13** (vocabulary) — The Manager page and the session shell are two designs
 - **A-15** (grid) — The CREATED head sits 2pt below the NAME and ID heads
 - **A-16** (grid) — Timestamp and verbs centre on a two-line cell: aligned to neither line
-- **A-17** (grid) — The MCP form labels sit under no column of the table above them
 - **A-18** (grid) — The lockup's mark starts 6px inside the rail
 - **A-22** (grid) — Two tables on one rail share their edges and nothing between
-- **A-23** (grid) — The MCP address sits 2pt above its row's baseline
 - **B-2** (grid) — Standalone pages share no band, rail or footer mark with the Manager page
 - **A-19** (less) — The empty MCP table draws three heads, a count and a sentence over
   nothing

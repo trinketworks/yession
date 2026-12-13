@@ -1,11 +1,8 @@
 module Yession.Tests.Mcp
 
-// Declaring MCP servers (Plan 17, step 1): the vocabulary, and the one question it answers.
+// Declaring MCP servers: the vocabulary, and how the operator's profile names them.
 //
-// Pure — no socket, no Manager, no session. Everything here is a fact about a LIST, which is
-// the whole reason resolution was made a function over declarations rather than a lookup on
-// a session record: the interesting cases are COMBINATIONS of declarations, and they cost
-// nothing to write down.
+// Pure up to the loopback section below — no socket, no Manager, no session.
 
 open Fable.Pyxpecto
 open Yession.Domain
@@ -19,27 +16,18 @@ let private expect result =
     | Ok value -> value
     | Error e -> failwithf "invariant: %A" e
 
-let private sessionA = SessionId.create "session-a" |> expect
-let private sessionB = SessionId.create "session-b" |> expect
-
-let private declare (name: string) (audience: McpAudience) : McpDeclaration =
-    { Server =
-        { Name = McpServerName.create name |> expect
-          Transport = McpHttp "http://127.0.0.1:7333"
-          Description = None }
-      Audience = audience }
-
 let private names (servers: McpServerRef list) =
     servers |> List.map (fun s -> McpServerName.value s.Name)
 
-let private admitAll (declarations: McpDeclaration list) =
-    declarations
-    |> List.fold
-        (fun acc d ->
-            match McpDeclaration.admit acc d with
-            | Ok next -> next
-            | Error e -> failwithf "admission refused a declaration it should not have: %s" e)
-        []
+/// A profile holding one resource (the file needs some) and the given `mcp` block.
+let private profileWith (mcp: string) =
+    OperatorProfile.parse (sprintf """{ "version": 1, "resources": { "x": { "endpoint": "example.com" } }, "mcp": %s }""" mcp)
+
+/// The reason a profile is refused, or a failure naming what it read instead.
+let private refusal (mcp: string) : string =
+    match profileWith mcp with
+    | Ok _ -> failwithf "the profile was read: %s" mcp
+    | Error reason -> reason
 
 let private nameTests =
     testList "the name is the namespace" [
@@ -70,34 +58,42 @@ let private nameTests =
         }
     ]
 
-let private resolutionTests =
-    testList "the servers one session gets" [
+let private profileTests =
+    testList "the host's profile declares the servers every session gets" [
 
-        test "an AnySession declaration reaches everyone" {
-            let declared = [ declare "printer" AnySession ]
-            Expect.equal (names (McpDeclaration.resolve declared sessionA)) [ "printer" ] "session A has it"
-            Expect.equal (names (McpDeclaration.resolve declared sessionB)) [ "printer" ] "and so does B"
+        test "the servers are read in the order the file names them" {
+            let profile =
+                profileWith """{ "printer": { "url": "http://127.0.0.1:7401" }, "serial": { "url": "http://127.0.0.1:7333" } }"""
+                |> expect
+            Expect.equal (names profile.Mcp) [ "printer"; "serial" ] "each server, in file order"
         }
 
-        test "a OneSession declaration reaches exactly that session" {
-            let declared = [ declare "serial" (OneSession sessionA) ]
-            Expect.equal (names (McpDeclaration.resolve declared sessionA)) [ "serial" ] "the named session has it"
-            Expect.isEmpty (McpDeclaration.resolve declared sessionB) "nobody else does"
+        test "a profile with no mcp block declares no server" {
+            let profile =
+                OperatorProfile.parse """{ "version": 1, "resources": { "x": { "endpoint": "example.com" } } }"""
+                |> expect
+            Expect.isEmpty profile.Mcp "a host with no servers is an ordinary host"
         }
 
-        test "resolution keeps declaration order, so the set a session sees is stable" {
-            let declared =
-                [ declare "printer" AnySession
-                  declare "serial" (OneSession sessionA)
-                  declare "scale" AnySession ]
-            Expect.equal
-                (names (McpDeclaration.resolve declared sessionA))
-                [ "printer"; "serial"; "scale" ]
-                "in the order they were declared"
+        test "a server's url that is not absolute http or https is refused" {
+            Expect.stringContains (refusal """{ "serial": { "url": "127.0.0.1:7333" } }""") "http or https" "it says what a url is"
         }
 
-        test "no declarations is an empty set, not a failure" {
-            Expect.isEmpty (McpDeclaration.resolve [] sessionA) "a host with no servers is an ordinary host"
+        test "a server name outside a tool name's charset is refused" {
+            Expect.stringContains (refusal """{ "USB": { "url": "http://127.0.0.1:7333" } }""") "mcp:" "it names the block"
+        }
+
+        // No credential field: a profile is a file in the clear (`McpServerRef`).
+        test "a server key the schema does not define is refused" {
+            Expect.stringContains
+                (refusal """{ "serial": { "url": "http://127.0.0.1:7333", "headers": { "authorization": "x" } } }""")
+                "unknown key: headers"
+                "it names the key"
+        }
+
+        test "a blank description is no description" {
+            let profile = profileWith """{ "serial": { "url": "http://127.0.0.1:7333", "description": " " } }""" |> expect
+            Expect.equal (profile.Mcp |> List.map (fun s -> s.Description)) [ None ] "nothing to show a human"
         }
     ]
 
@@ -156,70 +152,6 @@ let private noteTests =
                 "the one that was already there is not re-announced"
         }
     ]
-
-let private admissionTests =
-    testList "a clash is refused at declare time, never resolved at read time" [
-
-        test "two declarations no session sees together are both admitted" {
-            let declared =
-                admitAll [ declare "serial" (OneSession sessionA); declare "serial" (OneSession sessionB) ]
-            Expect.equal (names (McpDeclaration.resolve declared sessionA)) [ "serial" ] "A has its own"
-            Expect.equal (names (McpDeclaration.resolve declared sessionB)) [ "serial" ] "B has its own"
-        }
-
-        test "the same name twice for one session is refused" {
-            let declared = admitAll [ declare "serial" (OneSession sessionA) ]
-            match McpDeclaration.admit declared (declare "serial" (OneSession sessionA)) with
-            | Ok _ -> failwith "a session was given two servers with one name"
-            | Error e -> Expect.stringContains e "serial" "the refusal names the clash"
-        }
-
-        test "a host-wide name and a session-scoped one collide, in both orders" {
-            let hostFirst = admitAll [ declare "serial" AnySession ]
-            Expect.isError
-                (McpDeclaration.admit hostFirst (declare "serial" (OneSession sessionA)) |> Result.map ignore)
-                "host-wide, then session-scoped"
-
-            let sessionFirst = admitAll [ declare "serial" (OneSession sessionA) ]
-            Expect.isError
-                (McpDeclaration.admit sessionFirst (declare "serial" AnySession) |> Result.map ignore)
-                "session-scoped, then host-wide"
-        }
-
-        // The property `ToolRegistry.merge` leans on: after resolution names are unique BY
-        // CONSTRUCTION, so a collision at runtime is necessarily a bug rather than a
-        // configuration choice somebody made.
-        test "every admitted set resolves to unique names, for every session" {
-            let declared =
-                admitAll
-                    [ declare "printer" AnySession
-                      declare "serial" (OneSession sessionA)
-                      declare "serial" (OneSession sessionB)
-                      declare "scale" AnySession ]
-            for id in [ sessionA; sessionB ] do
-                let resolved = names (McpDeclaration.resolve declared id)
-                Expect.equal
-                    (List.length (List.distinct resolved))
-                    (List.length resolved)
-                    "no session resolves two servers with one name"
-        }
-
-        test "withdrawing takes the name AND the audience, because one name may be two declarations" {
-            let declared =
-                admitAll [ declare "serial" (OneSession sessionA); declare "serial" (OneSession sessionB) ]
-            let left =
-                McpDeclaration.withdraw (McpServerName.create "serial" |> expect) (OneSession sessionA) declared
-            Expect.isEmpty (McpDeclaration.resolve left sessionA) "A's is gone"
-            Expect.equal (names (McpDeclaration.resolve left sessionB)) [ "serial" ] "B's is untouched"
-        }
-
-        test "withdrawing something never declared changes nothing" {
-            let declared = admitAll [ declare "serial" AnySession ]
-            let left = McpDeclaration.withdraw (McpServerName.create "scale" |> expect) AnySession declared
-            Expect.equal (names (McpDeclaration.resolve left sessionA)) [ "serial" ] "the list is as it was"
-        }
-    ]
-
 
 // ---------------------------------------------------------------------------------------
 // Talking to one (Plan 17, step 3), against a loopback MCP server written by hand.
@@ -1206,4 +1138,4 @@ let serialTests =
             }
     ]
 
-let tests = testList "Mcp" [ nameTests; resolutionTests; admissionTests; noteTests ]
+let tests = testList "Mcp" [ nameTests; profileTests; noteTests ]

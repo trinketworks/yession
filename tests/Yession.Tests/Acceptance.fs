@@ -4212,8 +4212,8 @@ let private chromeTests =
         // document below and never again beside a surface (tests/AGENTS.md, "UI tests pin an
         // invariant"): a surface added to this list is held to all of it.
 
-        /// The Manager's page, over a table of sessions (one stopped, one archived), a declared
-        /// MCP server and a hook endpoint: every section it can draw, so every table and form.
+        /// The Manager's page, over a table of sessions (one stopped, one archived) and a hook
+        /// endpoint: every section it can draw, so every table and form.
         let managerPage =
             let record (id: string) (archived: bool) : Yession.Manager.SessionRecord =
                 { SessionId = SessionId.create id |> expect
@@ -4230,11 +4230,6 @@ let private chromeTests =
                 PublicAccess.Loopback
                 { Yession.Manager.SessionQuery.defaults with Show = Yession.Manager.Shown.Both }
                 [ view (record "alpha" false); view (record "beta" true) ]
-                [ { Server =
-                      { Name = McpServerName.create "serial" |> expect
-                        Transport = McpHttp "http://127.0.0.1:7333"
-                        Description = Some "USB serial ports" }
-                    Audience = AnySession } ]
                 (Yession.Host.WebhookRelay.endpointsFor
                     "chrome-kek"
                     [ { Name = "github"; Rotation = 0; Signature = Yession.Host.WebhookRelay.SignatureSpec.webSub } ])

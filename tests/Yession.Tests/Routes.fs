@@ -266,16 +266,12 @@ let private everyManager =
       ManagerRoute.Session (ui, SessionVerb.Archive)
       ManagerRoute.Session (ui, SessionVerb.Unarchive)
       ManagerRoute.OpenSession ui
-      ManagerRoute.SessionReady ui
-      ManagerRoute.DeclareMcpServer
-      ManagerRoute.WithdrawMcpServer ]
+      ManagerRoute.SessionReady ui ]
 
 let private managerMethodOf (route: ManagerRoute) =
     match route with
     | ManagerRoute.CreateSession
-    | ManagerRoute.Session _
-    | ManagerRoute.DeclareMcpServer
-    | ManagerRoute.WithdrawMcpServer -> "POST"
+    | ManagerRoute.Session _ -> "POST"
     | _ -> "GET"
 
 let private managerRouteTests =

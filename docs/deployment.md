@@ -158,6 +158,20 @@ declared. `resources:` is what the host can offer. `always:` is what every sandb
 without asking: no repo has to name it and none can decline it. A resource that the profile
 declares, and does not list under `always:`, is available and not granted.
 
+The profile also names the **MCP servers** that every session on the host connects to,
+under `mcp:`. A key is the server's name, which prefixes its tools (`mcp__serial__…`). `url`
+is an absolute `http` or `https` url, and `description` is optional:
+
+```yaml
+mcp:
+  serial:
+    url: http://127.0.0.1:7333/mcp
+    description: The bench's serial ports
+```
+
+A session reads the profile when it starts, so a change reaches a session at its next start.
+The server's address carries no credential: a server that needs one is not yet supported.
+
 A resource can hold rules for a Seatbelt profile, under `seatbelt:`:
 
 ```yaml
@@ -1121,8 +1135,7 @@ authenticated member is an operator of every session. A member can:
 
 - create, launch, stop and archive any session,
 - join any session, read its whole event log and its terminals, drive its agent, and type
-  into its sandboxes,
-- declare MCP servers, which every session they name connects to.
+  into its sandboxes.
 
 What stays the member's own is their credential. A turn and a lent token run on the credential
 of the person who acted, so no member's turn spends another's Claude or GitHub account.

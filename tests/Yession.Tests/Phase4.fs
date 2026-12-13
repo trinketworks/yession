@@ -56,10 +56,13 @@ let private serverRef (name: string) (url: string) (description: string) : McpSe
 let private serialServer = serverRef "serial" "http://127.0.0.1:7333" "USB serial ports on this host"
 let private printerServer = serverRef "printer" "http://127.0.0.1:7401" ""
 
+/// A state file as a build before the profile held MCP servers wrote it.
+let private legacyMcp =
+    """{"version":1,"sessions":[{"sessionId":"alpha","displayName":"Alpha work","createdAt":"2026-07-15T12:00:00.0000000+00:00","dataDir":"sessions/alpha"}],"mcpServers":[{"server":{"name":"printer","transport":{"type":"http","url":"http://127.0.0.1:7401"}},"audience":{"type":"any"}},{"server":{"name":"serial","transport":{"type":"http","url":"http://127.0.0.1:7333"},"description":"rig"},"audience":{"type":"session","sessionId":"alpha"}}]}"""
+
 let private twoSessions : ManagerState =
     { Version = ManagerState.currentVersion
-      Sessions = [ record "alpha" "Alpha work"; record "beta" "Beta work" ]
-      McpServers = [] }
+      Sessions = [ record "alpha" "Alpha work"; record "beta" "Beta work" ] }
 
 let private stateTests =
     testList "Manager state & codec (Step 22)" [
@@ -75,7 +78,7 @@ let private stateTests =
             let decoded = ManagerCodec.fromString withExtras |> expect
             Expect.equal
                 decoded
-                { Version = 1; Sessions = [ record "alpha" "Alpha work" ]; McpServers = [] }
+                { Version = 1; Sessions = [ record "alpha" "Alpha work" ] }
                 "known fields decode; unknown fields are ignored"
 
         testCase "adding a duplicate session id is rejected" <| fun () ->
@@ -99,83 +102,35 @@ let private stateTests =
             let unchanged = ManagerState.setDisplayName (SessionId.create "ghost" |> expect) "Nope" twoSessions
             Expect.equal unchanged twoSessions "an unregistered session leaves the state unchanged"
 
-        // Plan 17. The declarations are durable state like the registry, and the state file
-        // is the ONLY way they touch storage — so the round trip is the contract.
-        testCase "MCP declarations round-trip through the state codec" <| fun () ->
-            let alpha = SessionId.create "alpha" |> expect
-            let declared =
-                twoSessions
-                |> ManagerState.declareMcpServer
-                    { Server =
-                        { Name = McpServerName.create "printer" |> expect
-                          Transport = McpHttp "http://127.0.0.1:7401"
-                          Description = Some "the label printer" }
-                      Audience = AnySession }
-                |> expect
-                |> ManagerState.declareMcpServer
-                    { Server =
-                        { Name = McpServerName.create "serial" |> expect
-                          Transport = McpHttp "http://127.0.0.1:7333"
-                          Description = None }
-                      Audience = OneSession alpha }
-                |> expect
-            let decoded = ManagerCodec.toString declared |> ManagerCodec.fromString |> expect
-            Expect.equal decoded declared "decode∘encode is the identity, audiences and all"
+        // MCP servers moved to the host's profile. A file that still lists them loads, and
+        // the operator is told the lines to move (`ManagerStore.load`).
+        testCase "a state file's legacy MCP declarations load as no state" <| fun () ->
+            let decoded = ManagerCodec.fromString legacyMcp |> expect
+            Expect.equal decoded { Version = 1; Sessions = [ record "alpha" "Alpha work" ] } "the sessions, and nothing else"
 
-        testCase "a state file written before Plan 17 loads with no declarations" <| fun () ->
-            let old =
-                """{"version":1,"sessions":[{"sessionId":"alpha","displayName":"Alpha work","createdAt":"2026-07-15T12:00:00.0000000+00:00","dataDir":"sessions/alpha"}]}"""
-            let decoded = ManagerCodec.fromString old |> expect
-            Expect.isEmpty decoded.McpServers "no declarations is the ordinary starting state, not a migration"
-
-        testCase "a session resolves the servers that name it, and only those" <| fun () ->
-            let alpha = SessionId.create "alpha" |> expect
-            let beta = SessionId.create "beta" |> expect
-            let declared =
-                twoSessions
-                |> ManagerState.declareMcpServer
-                    { Server = serverRef "printer" "http://127.0.0.1:7401" ""; Audience = AnySession }
-                |> expect
-                |> ManagerState.declareMcpServer
-                    { Server = serverRef "serial" "http://127.0.0.1:7333" ""; Audience = OneSession alpha }
-                |> expect
-            let namesFor id =
-                (ManagerState.mcpServersFor id declared).Servers
-                |> List.map (fun s -> McpServerName.value s.Name)
-            Expect.equal (namesFor alpha) [ "printer"; "serial" ] "alpha was named by both"
-            Expect.equal (namesFor beta) [ "printer" ] "beta only by the host-wide one"
-
-        testCase "declaring a name a session would see twice is refused" <| fun () ->
-            let alpha = SessionId.create "alpha" |> expect
-            let declared =
-                twoSessions
-                |> ManagerState.declareMcpServer
-                    { Server = serverRef "serial" "http://127.0.0.1:7333" ""; Audience = AnySession }
-                |> expect
-            match
-                ManagerState.declareMcpServer
-                    { Server = serverRef "serial" "http://127.0.0.1:9999" ""; Audience = OneSession alpha }
-                    declared
-            with
-            | Ok _ -> failwith "a session was given two servers with one name"
-            | Error e -> Expect.stringContains e "serial" "the refusal names the clash"
-
-        testCase "withdrawing removes exactly one declaration" <| fun () ->
-            let alpha = SessionId.create "alpha" |> expect
-            let declared =
-                twoSessions
-                |> ManagerState.declareMcpServer
-                    { Server = serverRef "printer" "http://127.0.0.1:7401" ""; Audience = AnySession }
-                |> expect
-                |> ManagerState.declareMcpServer
-                    { Server = serverRef "serial" "http://127.0.0.1:7333" ""; Audience = OneSession alpha }
-                |> expect
-            let left =
-                ManagerState.withdrawMcpServer (McpServerName.create "serial" |> expect) (OneSession alpha) declared
+        testCase "a state file's legacy MCP declarations become the profile lines to paste" <| fun () ->
             Expect.equal
-                ((ManagerState.mcpServersFor alpha left).Servers |> List.map (fun s -> McpServerName.value s.Name))
-                [ "printer" ]
-                "only the withdrawn one is gone"
+                (ManagerCodec.legacyMcpLines legacyMcp)
+                [ "  printer: { url: http://127.0.0.1:7401 }"
+                  "  serial: { url: http://127.0.0.1:7333, description: \"rig\" }   # was for session alpha only" ]
+                "one line per declaration, a session's said so"
+
+        testCase "a state file's legacy MCP lines paste into a profile that reads" <| fun () ->
+            let text =
+                "version: 1\nresources:\n  x:\n    endpoint: example.com\nmcp:\n"
+                + String.concat "\n" (ManagerCodec.legacyMcpLines legacyMcp)
+            let read =
+                YamlSource.parse text
+                |> Result.bind (fun parsed -> Yession.Session.OperatorProfile.parse parsed.Json)
+                |> expect
+            Expect.equal
+                (read.Mcp |> List.map (fun s -> McpServerName.value s.Name, s.Transport, s.Description))
+                [ "printer", McpHttp "http://127.0.0.1:7401", None
+                  "serial", McpHttp "http://127.0.0.1:7333", Some "rig" ]
+                "what the operator pastes is what they declared"
+
+        testCase "a state file with no legacy MCP declarations owes no lines" <| fun () ->
+            Expect.isEmpty (ManagerCodec.legacyMcpLines (ManagerCodec.toString twoSessions)) "nothing to move"
 
         testCase "a missing state file is the empty state; the registry survives a restart" <| fun () ->
             let path = statePath "restart"
@@ -545,7 +500,7 @@ let private processTests =
 let private startControlServerOver
     (endpoints: WebhookRelay.HookEndpoint list)
     (secrets: (string * SessionId) list)
-    : Async<HttpServer * string * NotificationHub.NotificationHub<SessionNotification> * KeyedRetainedHub.KeyedRetainedHub<McpServerSet> * WebhookRelay.Relay> =
+    : Async<HttpServer * string * NotificationHub.NotificationHub<SessionNotification> * WebhookRelay.Relay> =
     async {
         let table =
             secrets
@@ -554,7 +509,6 @@ let private startControlServerOver
                 secret, caller)
             |> Map.ofList
         let hub = NotificationHub.create ()
-        let mcp = KeyedRetainedHub.create McpServerSet.empty
         // This bare control server has no OIDC provider; the DCR route is not under test.
         let registerClient _ (sessionId: SessionId) _ : Yession.Oidc.RegisterClientResponse =
             { ClientId = SessionId.value sessionId; ClientSecret = "unused"; Issuer = "http://unused" }
@@ -568,20 +522,20 @@ let private startControlServerOver
         let handler (req: IncomingMessage) (res: ServerResponse) =
             if not (
                 WebhookRelay.tryHandle relay req res
-                || Control.tryHandle (fun secret -> Map.tryFind secret table) (fun _ _ -> async { return Ok () }) (fun _ _ -> async { return Ok () }) (fun _ _ -> async { return Ok () }) (fun _ _ -> async { return Ok () }) hub.Register mcp.Register registerClient None None None (fun _ _ -> Subscription.none) relay.Subscribe relay.Unsubscribe ignore req res) then
+                || Control.tryHandle (fun secret -> Map.tryFind secret table) (fun _ _ -> async { return Ok () }) (fun _ _ -> async { return Ok () }) (fun _ _ -> async { return Ok () }) (fun _ _ -> async { return Ok () }) hub.Register registerClient None None None (fun _ _ -> Subscription.none) relay.Subscribe relay.Unsubscribe ignore req res) then
                 res.writeHead (404, [ ResponseHeader.ContentType "text/plain" ])
                 res.``end`` "not found"
         let server = createServer handler
         let! listening =
             Async.FromContinuations (fun (cont, _, _) -> server.listen (0, "127.0.0.1", fun () -> cont server) |> ignore)
-        return listening, sprintf "http://127.0.0.1:%d" (serverPort listening), hub, mcp, relay
+        return listening, sprintf "http://127.0.0.1:%d" (serverPort listening), hub, relay
     }
 
 /// The common case: no hook endpoints declared.
 let private startControlServer (secrets: (string * SessionId) list) =
     async {
-        let! server, url, hub, mcp, _ = startControlServerOver [] secrets
-        return server, url, hub, mcp
+        let! server, url, hub, _ = startControlServerOver [] secrets
+        return server, url, hub
     }
 
 let private controlRpcTests =
@@ -988,7 +942,6 @@ let private uiRenderTests =
                     SessionQuery.defaults
                     [ { Record = uiRecord; Status = ProcessManager.NotRunning; Standings = []; Announcements = [] } ]
                     []
-                    []
             Expect.isTrue (html.Contains Dom.Manager.managerBuild) "the footer carries its own hook, distinct from a row's"
             Expect.isTrue (html.Contains Yession.Host.Version.current) "and its own version, from the same place --version reads"
 
@@ -1008,7 +961,6 @@ let private uiRenderTests =
                     (PublicAccess.create "https://yession.example.com" "https://{id}.example.com" |> expect)
                     SessionQuery.defaults
                     [ { Record = uiRecord; Status = ProcessManager.NotRunning; Standings = []; Announcements = [] } ]
-                    []
                     endpoints
             Expect.isTrue (html.Contains secret) "the secret is readable, not hidden behind a reveal"
             Expect.isTrue
@@ -1024,7 +976,6 @@ let private uiRenderTests =
                     SessionQuery.defaults
                     [ { Record = uiRecord; Status = ProcessManager.NotRunning; Standings = []; Announcements = [] } ]
                     []
-                    []
             Expect.isFalse (html.Contains "data-hooks") "an empty table would imply there is something to fill in"
 
         // The page's program is the one it was handed an address for, and nothing else: not a
@@ -1039,7 +990,6 @@ let private uiRenderTests =
                     PublicAccess.Loopback
                     SessionQuery.defaults
                     [ { Record = uiRecord; Status = ProcessManager.NotRunning; Standings = []; Announcements = [] } ]
-                    []
                     []
             let scripts =
                 System.Text.RegularExpressions.Regex.Matches (html, "<script[^>]*>")
@@ -1069,7 +1019,6 @@ let private uiRenderTests =
                     PublicAccess.Loopback
                     { SessionQuery.defaults with Show = Both }
                     views
-                    [ { Server = serialServer; Audience = AnySession } ]
                     []
             let emitted (attribute: string) =
                 System.Text.RegularExpressions.Regex.Matches (html, attribute + "=\"([^\"]+)\"")
@@ -1077,7 +1026,7 @@ let private uiRenderTests =
                 |> List.ofSeq
             let posted = emitted Dom.Manager.post @ emitted "action"
             let opened = emitted Dom.Manager.stream
-            Expect.isTrue (posted.Length >= 5) "stop, archive, unarchive, withdraw, and the two forms all carry one"
+            Expect.isTrue (posted.Length >= 4) "stop, archive, unarchive, and the create form all carry one"
             let opens = emitted "href" |> List.filter (fun href -> href.EndsWith "/open")
             Expect.equal opens.Length 2 "the two openable sessions link to their open route, and the archived one does not"
             for address in opens do
@@ -1195,32 +1144,6 @@ let private uiRenderTests =
             Expect.isTrue (hidden.Contains "1 hidden") "it says what it is hiding"
             let empty = ManagerUi.sessionsTable SessionQuery.defaults []
             Expect.isTrue (empty.Contains "no sessions yet") "an empty registry still says the plain thing"
-
-        // Plan 17. Declaring is the ONE act that names a url, and the only management
-        // action that can be refused for a reason a human has to read.
-        testCase "the MCP section renders its declarations, and the form that adds one" <| fun () ->
-            let views =
-                [ { ProcessManager.Record = uiRecord
-                    ProcessManager.Status = ProcessManager.NotRunning
-                    ProcessManager.Standings = []; ProcessManager.Announcements = [] } ]
-            let empty = ManagerUi.mcpSection views []
-            Expect.isTrue (empty.Contains "no MCP servers") "an empty registry says so rather than showing a bare table"
-            Expect.isTrue (empty.Contains "data-declare-mcp") "and still offers the form"
-
-            let declared =
-                ManagerUi.mcpSection
-                    views
-                    [ { Server = serialServer; Audience = AnySession }
-                      { Server = printerServer; Audience = OneSession uiRecord.SessionId } ]
-            Expect.isTrue (declared.Contains "http://127.0.0.1:7333") "the address an operator typed is what is shown back"
-            Expect.isTrue (declared.Contains "any session") "a host-wide declaration says who it reaches"
-            Expect.isTrue (declared.Contains "UI &lt;Render&gt;") "a session-scoped one names the session (escaped), not its id"
-            Expect.isTrue (declared.Contains "data-mcp-withdraw=\"serial\"") "each row can be withdrawn"
-            // WCAG: every input has a label, and the refusal has somewhere to be announced.
-            Expect.isTrue (declared.Contains "for=\"mcp-name\"") "the name input is labelled"
-            Expect.isTrue (declared.Contains "for=\"mcp-url\"") "the address input is labelled"
-            Expect.isTrue (declared.Contains "for=\"mcp-audience\"") "the audience select is labelled"
-            Expect.isTrue (declared.Contains "aria-live") "a refusal is announced rather than only drawn"
     ]
 
 // --- WCAG 2.0 AA floor (AGENTS.md "UI baseline"): theme contrast, pinned by test ---------
@@ -1803,12 +1726,13 @@ let private readinessTests =
     ]
 
 /// What a Manager answers one request carrying `headers`: the request-origin rule
-/// (`ManagerUi.requestOrigin`) over the wire. The POST is a withdrawal of a server nobody
-/// declared, a route that changes state whose acceptance (`200`) changes nothing, so the
+/// (`ManagerUi.requestOrigin`) over the wire. The POST unarchives a session that is not
+/// archived, a route that changes state whose acceptance (`200`) changes nothing, so the
 /// only refusal it can meet is the rule's `403`. `own` is told the Manager's own origin.
 let private originAnswer (method: string) (headers: string -> (string * string) list) : Async<int> =
     async {
         let! pm = managerWithUi "origin-rule"
+        let record = pm.CreateSession "origin-rule" "" |> expect
         let origin = sprintf "http://127.0.0.1:%d" pm.EndpointPort.Value
         let! answer =
             if method = "GET" then TestHttp.getNoStore (headers origin) (origin + "/")
@@ -1816,8 +1740,8 @@ let private originAnswer (method: string) (headers: string -> (string * string) 
                 TestHttp.post
                     (headers origin)
                     "application/x-www-form-urlencoded"
-                    "name=nobody&session="
-                    (origin + ManagerRoute.path ManagerRoute.WithdrawMcpServer)
+                    ""
+                    (origin + ManagerRoute.path (ManagerRoute.Session (record.SessionId, SessionVerb.Unarchive)))
         do! pm.StopAll ()
         return answer.Status
     }
@@ -3705,7 +3629,7 @@ let private notificationStreamTests =
     testList "Manager→Session notifications over SSE (reverse control leg)" [
         testCaseAsync "a pushed notification reaches the subscribed session, is scoped to it, and stops on cancel" <|
             async {
-                let! server, url, hub, _ =
+                let! server, url, hub =
                     startControlServer
                         [ "secret-a", (SessionId.create "sse-a" |> expect)
                           "secret-b", (SessionId.create "sse-b" |> expect) ]
@@ -3755,7 +3679,7 @@ let private hookDeliveryStreamTests =
                     WebhookRelay.endpointsFor
                         kek
                         [ { Name = "github"; Rotation = 0; Signature = WebhookRelay.SignatureSpec.webSub } ]
-                let! server, url, _, _, _ =
+                let! server, url, _, _ =
                     startControlServerOver endpoints [ "secret-a", (SessionId.create "hook-a" |> expect) ]
 
                 let mutable received : SessionNotification list = []
@@ -3812,10 +3736,8 @@ let private hookDeliveryStreamTests =
     ]
 
 // -----------------------------------------------------------------------------
-// MCP tool stream — the second reverse leg of the control RPC. The wire codec
-// (standard ListToolsResult, incl. raw-JSON inputSchema passthrough) and the
-// hub's retained-snapshot fan-out are cheap-tier; the SSE stream end to end is
-// verify-tier (Ports — real sockets, no native addon).
+// MCP's own tool list (standard ListToolsResult, incl. raw-JSON inputSchema
+// passthrough), as the session decodes a provider's `tools/list`.
 // -----------------------------------------------------------------------------
 
 // A tool with a real JSON-Schema input. The schema is written compact so the codec's
@@ -3827,7 +3749,7 @@ let private searchTool : McpTool =
       InputSchema = """{"type":"object","properties":{"q":{"type":"string"}},"required":["q"]}""" }
 
 let private mcpTests =
-    testList "MCP server set: codec & hub" [
+    testList "MCP tool list codec" [
         testCase "a tool list round-trips, inputSchema intact" <| fun () ->
             // MCP's own `Tool`, which the SESSION decodes a provider's `tools/list` into
             // (Plan 17). It no longer crosses the control leg, but the schema must survive
@@ -3845,131 +3767,6 @@ let private mcpTests =
         testCase "inputSchema is a real JSON object on the wire, not a quoted string" <| fun () ->
             let json = ControlWire.toString McpRpc.toolList { Tools = [ searchTool ] }
             Expect.isTrue (json.Contains "\"inputSchema\":{") "the schema serialises as an embedded object"
-
-        testCase "a server set round-trips, and carries no audience" <| fun () ->
-            let original = { Servers = [ serialServer ] }
-            let json = ControlWire.toString McpWire.serverSet original
-            Expect.equal
-                (ControlWire.fromString McpWire.serverSet json |> expect)
-                original
-                "decode∘encode is the identity"
-            // Resolution already happened. A session that could read who ELSE reaches a
-            // server would be reading the Manager's configuration rather than its own set.
-            Expect.isFalse (json.Contains "audience") "the frame carries the servers, not the declarations"
-
-        testCase "the hub retains PER SESSION, so two sessions see different sets" <| fun () ->
-            let hub = KeyedRetainedHub.create McpServerSet.empty
-            let mutable toA : McpServerSet list = []
-            let mutable toB : McpServerSet list = []
-            let _ = hub.Register sessionA "secret-a" (fun s -> toA <- toA @ [ s ])
-            let _ = hub.Register sessionB "secret-b" (fun s -> toB <- toB @ [ s ])
-            Expect.equal toA [ McpServerSet.empty ] "A gets its current (empty) set at once"
-            Expect.equal toB [ McpServerSet.empty ] "and so does B"
-
-            hub.Publish sessionA { Servers = [ serialServer ] }
-            Expect.equal (List.last toA) { Servers = [ serialServer ] } "A got the change"
-            Expect.equal toB [ McpServerSet.empty ] "B did not — it is not A"
-            Expect.equal (hub.Current sessionA) { Servers = [ serialServer ] } "the hub retains A's set"
-
-        testCase "a RELAUNCH under a new secret is handed the retained set" <| fun () ->
-            // The reason retention is keyed by session and delivery by secret. A session
-            // that restarts subscribes under a secret the hub has never seen; it must find
-            // its servers waiting, not an empty set.
-            let hub = KeyedRetainedHub.create McpServerSet.empty
-            hub.Publish sessionA { Servers = [ serialServer ] }
-            let mutable relaunched : McpServerSet list = []
-            let _ = hub.Register sessionA "a-second-launch" (fun s -> relaunched <- relaunched @ [ s ])
-            Expect.equal relaunched [ { Servers = [ serialServer ] } ] "the new launch is current at once"
-
-        testCase "dropping a secret kills its sinks and NOTHING else" <| fun () ->
-            let hub = KeyedRetainedHub.create McpServerSet.empty
-            let mutable dying : McpServerSet list = []
-            let mutable surviving : McpServerSet list = []
-            let _ = hub.Register sessionA "old-launch" (fun s -> dying <- dying @ [ s ])
-            let _ = hub.Register sessionB "other-launch" (fun s -> surviving <- surviving @ [ s ])
-
-            hub.Drop "old-launch"
-            hub.Publish sessionA { Servers = [ serialServer ] }
-            hub.Publish sessionB { Servers = [ serialServer ] }
-            Expect.equal dying [ McpServerSet.empty ] "the dropped launch's sink received nothing further"
-            Expect.equal (List.last surviving) { Servers = [ serialServer ] } "the other launch is untouched"
-            // The DECLARATION outlives the launch — that is the whole point of keying
-            // retention by session rather than by secret.
-            Expect.equal (hub.Current sessionA) { Servers = [ serialServer ] } "A's set survived its launch ending"
-    ]
-
-let private mcpStreamTests =
-    testList "MCP server set over SSE (reverse control leg)" [
-        testCaseAsync "a session gets its own set on connect, then every change, and stops on cancel" <|
-            async {
-                let sseSession = SessionId.create "sse-mcp" |> expect
-                let! server, url, _, mcp = startControlServer [ "secret-a", sseSession ]
-                // Seeded before anyone subscribes: a connecting session must still see it.
-                mcp.Publish sseSession { Servers = [ serialServer ] }
-
-                let mutable received : McpServerSet list = []
-                let cancel = ControlClient.subscribeMcp (ControlEndpoint.Address url) "secret-a" (fun s -> received <- received @ [ s ])
-
-                let! _ = settledWithin 3000 (fun () -> not (List.isEmpty received))
-                Expect.equal
-                    (List.tryHead received)
-                    (Some { Servers = [ serialServer ] })
-                    "the retained set arrived on connect, decoded across the wire"
-
-                let before = List.length received
-                mcp.Publish sseSession { Servers = [ serialServer; printerServer ] }
-                let! _ = settledWithin 3000 (fun () -> List.length received > before)
-                Expect.equal
-                    (List.last received |> fun s -> List.length s.Servers)
-                    2
-                    "the change was pushed to the live subscriber"
-
-                // Both windows are absences: what was in flight has landed, and then nothing
-                // more does.
-                cancel.Stop ()
-                do! quietFor 200
-                let settled = List.length received
-                mcp.Publish sseSession McpServerSet.empty
-                do! quietFor 200
-                Expect.equal (List.length received) settled "after cancel, no further sets arrive"
-
-                server.close ignore
-            }
-
-        // The declarations are durable and the hub is not, so a restart is the one moment
-        // the two can disagree — and they did: a provider declared, working, and silently
-        // gone after a version promotion restarted the Manager under it. The declaration was
-        // still in the state file and still on the management page the whole time, which is
-        // what made it invisible. Asserted against the hub's retained value, because that is
-        // what a reconnecting session is HANDED; resolving the declarations again here would
-        // pass with the bug in place.
-        testCaseAsync "a Manager restarted over a declaration hands a session that declaration, not an empty set" <|
-            async {
-                let dataDir =
-                    sprintf
-                        "tests/Yession.Tests/out/.data/mcp-restart-%d"
-                        (int (DateTimeOffset.UtcNow.ToUnixTimeMilliseconds ()) % 1000000)
-                let options =
-                    { ProcessManager.Options.defaults dataDir nodePath [ "app/SessionMain.js" ] with
-                        Strategy = Some Strategy.localhost }
-
-                let! pm = ProcessManager.create options
-                let record = pm.CreateSession "mcp-restart" "MCP restart" |> expect
-                pm.DeclareMcpServer { Server = serialServer; Audience = AnySession } |> expect
-                Expect.equal
-                    (pm.McpSetFor record.SessionId)
-                    { Servers = [ serialServer ] }
-                    "declaring publishes to the session's retained set"
-                do! pm.StopAll ()
-
-                // A restart: same data dir, nothing declared this time round.
-                let! restarted = ProcessManager.create options
-                Expect.equal
-                    (restarted.McpSetFor record.SessionId)
-                    { Servers = [ serialServer ] }
-                    "the durable declaration is waiting for the session, without anyone re-declaring it"
-                do! restarted.StopAll ()
-            }
     ]
 
 // -----------------------------------------------------------------------------
@@ -4459,7 +4256,6 @@ let tests =
         Tag.needs "SSE delivery to a subscriber that throws" [ Tag.Ports ] (fun () -> sseThrowingSinkTests)
         Tag.needs "Manager→Session notifications over SSE (reverse control leg)" [ Tag.Ports ] (fun () -> notificationStreamTests)
         Tag.needs "A hook delivery across the control channel (the relay end to end)" [ Tag.Ports ] (fun () -> hookDeliveryStreamTests)
-        Tag.needs "MCP server set over SSE (reverse control leg)" [ Tag.Ports ] (fun () -> mcpStreamTests)
         Tag.needs "Session registry stream over SSE (Plan 09)" [ Tag.Ports; Tag.Native ] (fun () -> registryStreamTests)
         // `Ports` only: an unclaimed address is answered before anything is launched.
         Tag.needs "An address the Manager does not claim" [ Tag.Ports ] (fun () -> unroutedTests)

@@ -186,10 +186,10 @@ let startFull
     // scheduler. `ignore` in the layered helpers below and whenever telemetry is off.
     (emitUsage: AgentTurnId -> AgentUsage -> unit)
     (subscribeNotifications: Subscribe<SessionNotification> option)
-    // The MCP servers this session was given (Plan 17). Composed by the caller rather than
-    // subscribed here, unlike the other reverse legs: what arrives on that leg has to
-    // invalidate a QUERY as well as rebuild a registry, and the query surface is the
-    // composition root's. `McpConnections.none` is a session that was given none.
+    // The MCP servers this session was given (Plan 17): the operator's, from the resources
+    // profile. Composed by the caller: applying them invalidates a QUERY as well as
+    // rebuilding a registry, and the query surface is the composition root's.
+    // `McpConnections.none` is a session that was given none.
     (mcpConnections: McpClient.McpConnections)
     // Extra HTTP routes on the session's server (Plan 08: the connection surface).
     (extraHttpRoutes: (IncomingMessage -> ServerResponse -> bool) option)
@@ -1056,11 +1056,6 @@ let startFull
             notifications <- Some (subscribe handle)
         | None -> ()
 
-        // The MCP server set (the second reverse leg, Plan 17): subscribe when the launch
-        // handed us a channel. The current set arrives immediately, then a fresh WHOLE set on
-        // every change — and with no attach step this is the ONLY way a session learns a
-        // server exists, so what arrives here is held rather than logged.
-        //
         // Terminals a previous process left open belong to a sandbox that died with it, so
         // the log is describing something that no longer exists. Close them before anything
         // reads the projection — and before the terminal drain, which must not try to run a

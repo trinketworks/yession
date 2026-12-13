@@ -51,20 +51,13 @@ type ManagerState =
     { /// Schema version — the migration hook for the eventual SQLite move.
       Version : int
       /// In creation order.
-      Sessions : SessionRecord list
-      /// The MCP servers an operator has declared (Plan 17). Host-wide and session-scoped
-      /// alike, in ONE list, because they are the same kind of fact — somebody with
-      /// operator authority said this server exists — differing only in who reaches it.
-      ///
-      /// Deliberately NOT on `SessionRecord`: a session does not select from these, it
-      /// simply gets every one that names it, so there is nothing per-session to store.
-      McpServers : McpDeclaration list }
+      Sessions : SessionRecord list }
 
 module ManagerState =
 
     let currentVersion = 1
 
-    let empty : ManagerState = { Version = currentVersion; Sessions = []; McpServers = [] }
+    let empty : ManagerState = { Version = currentVersion; Sessions = [] }
 
     let tryFind (sessionId: SessionId) (state: ManagerState) : SessionRecord option =
         state.Sessions |> List.tryFind (fun s -> s.SessionId = sessionId)
@@ -136,23 +129,6 @@ module ManagerState =
             Sessions =
                 state.Sessions
                 |> List.map (fun s -> if s.SessionId = sessionId then { s with DisplayName = displayName } else s) }
-
-    /// Declare an MCP server (Plan 17). Refuses a name any one session would then see
-    /// twice — the check belongs HERE, on the way in, where the operator can pick another
-    /// name, rather than in a precedence rule at read time.
-    let declareMcpServer (declaration: McpDeclaration) (state: ManagerState) : Result<ManagerState, string> =
-        McpDeclaration.admit state.McpServers declaration
-        |> Result.map (fun declared -> { state with McpServers = declared })
-
-    /// Withdraw one. By name AND audience: the same name may legitimately be declared for
-    /// two different sessions, and "the one called `serial`" would be ambiguous exactly
-    /// when it matters.
-    let withdrawMcpServer (name: McpServerName) (audience: McpAudience) (state: ManagerState) : ManagerState =
-        { state with McpServers = McpDeclaration.withdraw name audience state.McpServers }
-
-    /// The servers one session gets — the whole of what `/control/mcp` carries to it.
-    let mcpServersFor (sessionId: SessionId) (state: ManagerState) : McpServerSet =
-        { Servers = McpDeclaration.resolve state.McpServers sessionId }
 
 /// Whether an operator has archived a session — the only filter axis there is today.
 type ArchiveState =
@@ -330,7 +306,7 @@ module ManagerCodec =
                   SessionRecord.DisplayName = get.Required.Field "displayName" Decode.string
                   SessionRecord.CreatedAt = get.Required.Field "createdAt" Codec.timestamp.Decode
                   SessionRecord.DataDir = get.Required.Field "dataDir" Decode.string
-                  // OPTIONAL, like `mcpServers` below and for the same reason: a file
+                  // OPTIONAL: a file
                   // written before archiving existed has no such field, and every session
                   // in it IS active. That is a true reading, not a migration — which is why
                   // `currentVersion` does not move for it.
@@ -351,13 +327,7 @@ module ManagerCodec =
     let private version1 : Decoder<ManagerState> =
         Decode.object (fun get ->
             { ManagerState.Version = ManagerState.currentVersion
-              ManagerState.Sessions = get.Required.Field "sessions" (Decode.list sessionRecord.Decode)
-              // OPTIONAL on the way in: a state file written before Plan 17 has no such
-              // field, and a Manager with no declarations is the ordinary starting
-              // state rather than a migration.
-              ManagerState.McpServers =
-                get.Optional.Field "mcpServers" (Decode.list McpWire.declaration.Decode)
-                |> Option.defaultValue [] })
+              ManagerState.Sessions = get.Required.Field "sessions" (Decode.list sessionRecord.Decode) })
 
     let private decoderFor (version: int) : Decoder<ManagerState> option =
         if version = ManagerState.currentVersion then Some version1 else None
@@ -367,8 +337,7 @@ module ManagerCodec =
             fun (s: ManagerState) ->
                 Encode.object
                     [ "version", Encode.int s.Version
-                      "sessions", s.Sessions |> List.map sessionRecord.Encode |> Encode.list
-                      "mcpServers", s.McpServers |> List.map McpWire.declaration.Encode |> Encode.list ]
+                      "sessions", s.Sessions |> List.map sessionRecord.Encode |> Encode.list ]
           // Version-DISPATCHED, which is what the `Version` field was reserved for. Unknown
           // fields are still tolerated within a version (that is how an optional field like
           // `archivedAt` arrives without a break), but a file naming a version this build
@@ -392,3 +361,31 @@ module ManagerCodec =
 
     let fromString (json: string) : Result<ManagerState, string> =
         Decode.fromString managerState.Decode json
+
+    /// The MCP servers a state file from before the profile held them still lists
+    /// (`mcpServers`), as the `mcp:` lines an operator pastes into the profile. Empty for a
+    /// file with none. Read once, when the Manager opens the file, so the operator is told
+    /// what the next save drops; nothing else reads the field, and the next save does not
+    /// write it.
+    ///
+    /// Raw JSON rather than the retired codecs: this reads a shape no build writes any more,
+    /// and only the parts a line needs. A declaration that was for one session is said so,
+    /// because a profile has no per-session server.
+    let legacyMcpLines (json: string) : string list =
+        let line : Decoder<string> =
+            Decode.object (fun get ->
+                let name = get.Required.At [ "server"; "name" ] Decode.string
+                let url = get.Required.At [ "server"; "transport"; "url" ] Decode.string
+                let session = get.Optional.At [ "audience"; "sessionId" ] Decode.string
+                // A JSON string is a YAML double-quoted scalar, so any description pastes as is.
+                let described =
+                    match get.Optional.At [ "server"; "description" ] Decode.string with
+                    | Some text -> sprintf ", description: %s" (Encode.toString 0 (Encode.string text))
+                    | None -> ""
+                match session with
+                | None -> sprintf "  %s: { url: %s%s }" name url described
+                | Some id -> sprintf "  %s: { url: %s%s }   # was for session %s only" name url described id)
+        match Decode.fromString (Decode.optional "mcpServers" (Decode.list line)) json with
+        | Ok (Some lines) -> lines
+        | Ok None
+        | Error _ -> []
