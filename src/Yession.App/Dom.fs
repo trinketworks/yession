@@ -243,6 +243,12 @@ module Dom =
         // `prompt` is any call to action that happens to lead there.
         let settingsToggle = "data-settings-toggle"
         let settingsPanel = "data-settings-panel"
+        /// A row of the settings menu, valued by the page it opens (`SettingsPage.word`).
+        let settingsOpen = "data-settings-open"
+        /// One settings page's body, valued by the page (`SettingsPage.word`).
+        let settingsPage = "data-settings-page"
+        /// A settings page's way back to the menu, where the menu's own way out stands.
+        let settingsBack = "data-settings-back"
         let claudePanel = "data-claude-panel"
         /// A connected credential that needs signing in again, valued by the scope it is
         /// held under ("mine" | "session") — the same value its `*-connected` row carries,

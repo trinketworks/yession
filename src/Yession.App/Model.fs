@@ -1538,11 +1538,44 @@ module TailReader =
         | ReaderMove.Stayed place, Some _
         | ReaderMove.Measured place, Some _ -> Some (behind place)
 
+/// One page of settings. The settings face is a menu of these, and a page replaces the menu
+/// in the same column (`ColumnFace.Settings`). There are three because settings holds three
+/// kinds of thing: who the agent works as, facts about this session, and facts about this
+/// browser. They were one stack, and each group pushed the others below the fold.
+[<RequireQualifiedAccess>]
+type SettingsPage =
+    /// Claude and GitHub sign-ins.
+    | Connections
+    /// The queries the session declares (`queriesSection`).
+    | SessionStatus
+    /// What this browser keeps, or cannot keep.
+    | ThisDevice
+
+module SettingsPage =
+
+    /// The word a hook carries and a menu row's name, in one place.
+    let word (page: SettingsPage) : string =
+        match page with
+        | SettingsPage.Connections -> "connections"
+        | SettingsPage.SessionStatus -> "session status"
+        | SettingsPage.ThisDevice -> "this device"
+
 /// Which of its two faces the sidebar column shows.
 [<RequireQualifiedAccess>]
 type ColumnFace =
     | Workspace
-    | Settings
+    /// `None` is the menu, and `Some page` is one page of it.
+    | Settings of SettingsPage option
+
+module ColumnFace =
+
+    /// Whether the column shows settings at all, on the menu or on a page. The root's
+    /// `settings-open` class follows this, so moving between the menu and a page never
+    /// replays the face's transition.
+    let isSettings (face: ColumnFace) : bool =
+        match face with
+        | ColumnFace.Settings _ -> true
+        | ColumnFace.Workspace -> false
 
 /// The sidebar column: whether it is on screen, and which face it shows. View state, and this
 /// browser's own — a column one person collapsed is not a thing anybody else is looking at.
@@ -2395,6 +2428,10 @@ type DomMove =
     /// Onto the settings face's counterpart control: its way back when `opened`, the way in
     /// when not.
     | FocusSettingsToggle of opened: bool
+    /// Onto the way back to the menu, on the settings page that just replaced it.
+    | FocusSettingsBack
+    /// Onto the menu's row for this page, the one the reader came back from.
+    | FocusSettingsRow of SettingsPage
 
 /// Messages that drive the client model. Connection-lifecycle messages are produced by
 /// the connection driver (Connection.fs); the suffix avoids clashing with the
@@ -2737,6 +2774,8 @@ type ClientMsg =
     /// call to action that is on screen while settings may already be open, and must not shut
     /// the panel it points at.
     | RevealSettingsMsg
+    /// Within the settings face: open one page (`Some`), or go back to the menu (`None`).
+    | OpenSettingsPageMsg of SettingsPage option
     /// The stylesheet's breakpoint was crossed: the column is now beside the chat, or not.
     | ViewportMsg of wide: bool
     /// The reader set the split: the width wanted, held to what the chat can spare.
@@ -6095,7 +6134,7 @@ module ClientModel =
         // through it: the next press into settings must not find a drawer open and a
         // pane forgotten.
         | MoveMsg (DomMove.RevealQueryRow _) ->
-            columnOn { model with Column = { model.Column with Face = ColumnFace.Settings } }
+            columnOn { model with Column = { model.Column with Face = ColumnFace.Settings (Some SettingsPage.SessionStatus) } }
         // The way back pressed: the reader follows the surface's end from here, which is
         // what takes them to it (`Tail` puts a follower at the end after the render).
         | MoveMsg (DomMove.JumpToLatest surface) -> reading surface None model
@@ -6143,16 +6182,21 @@ module ClientModel =
             if Column.shown model.Column then { model with Column = Column.hide model.Column }
             else columnOn model
         | ToggleSettingsMsg ->
-            let opening = model.Column.Face <> ColumnFace.Settings
+            let opening = not (ColumnFace.isSettings model.Column.Face)
+            // Into settings is always onto its menu: the way in names no page.
             let model =
-                { model with Column = { model.Column with Face = (if opening then ColumnFace.Settings else ColumnFace.Workspace) } }
+                { model with Column = { model.Column with Face = (if opening then ColumnFace.Settings None else ColumnFace.Workspace) } }
             if opening then columnOn model
             // Closing the face on a phone closes the drawer with it. On a desktop the column
             // stays where it was: what changed is which face it shows, not whether it is there.
             elif not model.Column.Wide then { model with Column = { model.Column with Drawer = false } }
             else model
-        // SET, not flipped, so pressing it twice is pressing it once.
-        | RevealSettingsMsg -> columnOn { model with Column = { model.Column with Face = ColumnFace.Settings } }
+        // SET, not flipped, so pressing it twice is pressing it once. Every call to action that
+        // reveals settings is about a sign-in, so it lands on the page that holds them.
+        | RevealSettingsMsg -> columnOn { model with Column = { model.Column with Face = ColumnFace.Settings (Some SettingsPage.Connections) } }
+        // Only from inside the face, whose controls are the only senders: the column is
+        // already on screen, so nothing here needs `columnOn`.
+        | OpenSettingsPageMsg page -> { model with Column = { model.Column with Face = ColumnFace.Settings page } }
         | ViewportMsg wide -> { model with Column = { model.Column with Wide = wide } }
         | PaneSplitMsg wanted -> choosing wanted model
         | ReaderMovedMsg (surface, move) -> reading surface (TailReader.next move (Map.tryFind surface model.Readers)) model
@@ -6679,11 +6723,19 @@ module ClientModel =
                 match next.PaneRoom.Chosen with
                 | Some width when model.PaneRoom.Chosen <> Some width -> [ ClientEffect.Remember (Preference.PaneWidth width) ]
                 | _ -> []
-            | ToggleSettingsMsg -> [ ClientEffect.Move (DomMove.FocusSettingsToggle (next.Column.Face = ColumnFace.Settings)) ]
-            // Only when the face actually ARRIVED: stealing focus to a control already on screen
+            | ToggleSettingsMsg -> [ ClientEffect.Move (DomMove.FocusSettingsToggle (ColumnFace.isSettings next.Column.Face)) ]
+            // Only when the page actually ARRIVED: stealing focus to a control already on screen
             // would be the prompt reaching into a panel the reader is already in.
-            | RevealSettingsMsg when model.Column.Face <> ColumnFace.Settings ->
-                [ ClientEffect.Move (DomMove.FocusSettingsToggle true) ]
+            | RevealSettingsMsg when model.Column.Face <> next.Column.Face ->
+                [ ClientEffect.Move DomMove.FocusSettingsBack ]
+            // The press replaced the control that made it, so the keyboard goes to what stands
+            // in its place: a page's way back on the way in, the page's own row on the way out.
+            | OpenSettingsPageMsg (Some _) when model.Column.Face <> next.Column.Face -> [ ClientEffect.Move DomMove.FocusSettingsBack ]
+            | OpenSettingsPageMsg None ->
+                match model.Column.Face with
+                | ColumnFace.Settings (Some left) -> [ ClientEffect.Move (DomMove.FocusSettingsRow left) ]
+                | ColumnFace.Settings None
+                | ColumnFace.Workspace -> []
             // A chip opening a preview is the same promise: the reader was moved, so their
             // keyboard is too.
             | OpenPreviewMsg _ -> [ ClientEffect.Move (paneLanding next) ]

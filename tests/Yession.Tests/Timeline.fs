@@ -4114,7 +4114,23 @@ let private tabTests =
         testCase "revealing settings twice is revealing it once" <| fun () ->
             let revealed = clientOf [] |> Support.step RevealSettingsMsg
             let again, effects = ClientModel.update RevealSettingsMsg revealed
-            Expect.equal (again.Column.Face, effects) (ColumnFace.Settings, []) "still open, and focus left where it is"
+            Expect.equal (again.Column.Face, effects) (ColumnFace.Settings (Some SettingsPage.Connections), []) "still open, and focus left where it is"
+
+        // Settings is a menu of pages in one column, so a press inside it replaces the control
+        // pressed: the keyboard has to go to whatever stands in its place, each way.
+        testCase "opening a settings page moves the keyboard to its way back" <| fun () ->
+            let menu = clientOf [] |> Support.step ToggleSettingsMsg
+            let _, effects = ClientModel.update (OpenSettingsPageMsg (Some SettingsPage.SessionStatus)) menu
+            Expect.equal effects [ ClientEffect.Move DomMove.FocusSettingsBack ] "onto the page's way back"
+
+        testCase "leaving a settings page moves the keyboard to that page's row in the menu" <| fun () ->
+            let page = clientOf [] |> Support.step ToggleSettingsMsg |> Support.step (OpenSettingsPageMsg (Some SettingsPage.ThisDevice))
+            let _, effects = ClientModel.update (OpenSettingsPageMsg None) page
+            Expect.equal effects [ ClientEffect.Move (DomMove.FocusSettingsRow SettingsPage.ThisDevice) ] "onto the row it came from"
+
+        testCase "a call to action for a sign-in lands on the connections page" <| fun () ->
+            let revealed = clientOf [] |> Support.step RevealSettingsMsg
+            Expect.equal revealed.Column.Face (ColumnFace.Settings (Some SettingsPage.Connections)) "on the page that holds the sign-ins"
 
         testCase "a jump to a message from the phone's drawer puts the drawer away" <| fun () ->
             let drawer = clientOf [] |> Support.step (ViewportMsg false) |> Support.step ToggleNavMsg

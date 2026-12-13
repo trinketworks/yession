@@ -336,7 +336,7 @@ let private focusSettingsFace (selector: string) : unit =
 let setColumn (column: Yession.App.Column) : unit =
     let classes = rootClasses ()
     if Yession.App.Column.navAlt column then classes.add "nav-alt" else classes.remove "nav-alt"
-    if column.Face = Yession.App.ColumnFace.Settings then classes.add "settings-open"
+    if Yession.App.ColumnFace.isSettings column.Face then classes.add "settings-open"
     else classes.remove "settings-open"
 
 /// Whether the stylesheet's breakpoint matches, now and each time that changes.
@@ -376,6 +376,13 @@ let private toNavToggle (shown: bool) : unit =
 /// The same rule for the settings face's pivots.
 let private toSettingsToggle (opened: bool) : unit =
     focusSettingsFace (if opened then "[data-settings-toggle=\"close\"]" else "[data-settings-toggle=\"open\"]")
+
+/// A settings page replaced the menu row that opened it: onto the page's way back.
+let private toSettingsBack () : unit = focusSettingsFace "[data-settings-back]"
+
+/// The way back replaced the page: onto the menu's row for the page that was left.
+let private toSettingsRow (page: Yession.App.SettingsPage) : unit =
+    focusSettingsFace (sprintf "[data-settings-open=\"%s\"]" (Yession.App.SettingsPage.word page))
 
 /// Scroll the conversation to one message and flash it — deliberately the same two moves
 /// `revealBlock` makes: scroll it into view, then replay the reveal animation so the eye can
@@ -637,6 +644,8 @@ and private place (asked: Yession.App.DomMove) : unit =
     | Yession.App.DomMove.FocusWatchToggle -> toWatchToggle ()
     | Yession.App.DomMove.FocusNavToggle shown -> toNavToggle shown
     | Yession.App.DomMove.FocusSettingsToggle opened -> toSettingsToggle opened
+    | Yession.App.DomMove.FocusSettingsBack -> toSettingsBack ()
+    | Yession.App.DomMove.FocusSettingsRow page -> toSettingsRow page
 
 /// The pane's open state, as a class on the shell root — the same mechanism the sidebar uses,
 /// so a Lit re-render never fights the CSS transition. A `set` rather than a toggle, because

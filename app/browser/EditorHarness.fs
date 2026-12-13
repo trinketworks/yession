@@ -1675,7 +1675,7 @@ let private withClaude (panel: ClaudePanel) (model: ClientModel) : ClientModel =
 /// The sidebar column on its Settings face and on screen, on whichever side of the breakpoint
 /// the page is: collapsed off on a desktop, the drawer open on a phone.
 let private inSettings (model: ClientModel) : ClientModel =
-    { model with Column = { model.Column with Face = ColumnFace.Settings; Collapsed = false; Drawer = true } }
+    { model with Column = { model.Column with Face = ColumnFace.Settings (Some SettingsPage.Connections); Collapsed = false; Drawer = true } }
 
 /// The pane open on `mode`.
 let private paneOn (mode: PaneMode) (model: ClientModel) : ClientModel =

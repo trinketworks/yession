@@ -1563,6 +1563,11 @@ module Style =
     /// as on the pivot; the way to the ones it does not list wears it too.
     let terminalEntry = chapterEntry
 
+    /// One page in the settings menu: the contents' entry, because the column holds one kind
+    /// of list. Its name, what the page would say if opened, and the chevron that says it goes
+    /// somewhere (`standingRowGo`).
+    let settingsEntry = chapterEntry
+
     /// The sandboxes under the environment, as one stack, for the reason `chapterEntries` gives.
     let sandboxEntries = "flex flex-col"
     /// One sandbox that has a way in: a real `<details>`, like every other disclosure in the
