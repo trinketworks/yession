@@ -121,8 +121,6 @@ module Prompting =
           Text =
             """The people here read your text. They usually do not see your tool calls, tool results or thinking.
 - Be concise and concrete.
-- Before your first tool call, say in one sentence what you will do.
-- While you work, give a one-sentence update when you find something important or change direction.
 - Do not describe your reasoning. State results and decisions.
 - In your final message, give the answer or the result first. Give details after it.
 - Write complete sentences. Do not use arrows, or names that you made up during the session.
