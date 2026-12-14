@@ -1096,6 +1096,16 @@ let private uiChecklistTests =
             let occurrences (needle: string) = (html.Split needle |> Array.length) - 1
             Expect.equal (occurrences Dom.Hooks.signInAgain) 1 "one button, not one per surface that mentions it"
 
+        // A credential stored for the session is used in every turn here, whoever starts it,
+        // ahead of their own (`GitHubConnection.turnTargets`). "This session only" read as
+        // though it were the reader's, for one session; the row says whose it is.
+        testCase "a credential for the session says it is everyone's in it" <| fun () ->
+            let working = Some { Kind = StaticConnection; SignInRequired = None; Offline = OfflineChoice.Off }
+            let html = Support.render (representativeModel |> withGitHubPanel (fun panel -> { panel with SessionCredential = working }))
+            let row = html.Substring (html.IndexOf "data-github-connected=\"session\"")
+            let row = row.Substring (0, row.IndexOf "data-github-manage")
+            Expect.isTrue (row.Contains ">everyone in this session<") "the row names who it is for"
+
         // A broken row on the Connections page carries its own way to fix it, so its status
         // used to say "sign in again" right above a button saying "Sign in again". The status
         // names the state; the verb is the button's.
