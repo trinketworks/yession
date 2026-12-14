@@ -82,6 +82,10 @@ type McpUrlRefusal =
     | NotHttps of url: string
     /// Loopback, link-local, private or unspecified, and not a host the operator opened.
     | PrivateHost of host: string
+    /// A name that resolved to nothing here, on a dial no proxy carries. Nothing was judged,
+    /// so nothing is dialled: a dial left to resolve it again would reach whatever that
+    /// second answer named.
+    | Unresolved of host: string * reason: string
 
 module McpUrlRefusal =
 
@@ -91,6 +95,7 @@ module McpUrlRefusal =
         | McpUrlRefusal.NotHttps url -> sprintf "'%s' is not https. A server you connect is reached over https" url
         | McpUrlRefusal.PrivateHost host ->
             sprintf "%s is an address on this host's own network. Only the operator can open one (mcp-people in the profile)" host
+        | McpUrlRefusal.Unresolved (host, reason) -> sprintf "%s did not resolve here (%s)" host reason
 
 /// A host as the policy judges it: a name, or an address in its one canonical spelling.
 type private HostAddress =
@@ -297,6 +302,127 @@ module McpPeopleDial =
             match addresses |> List.tryFind (fun address -> HostAddress.parse address |> Option.forall HostAddress.isPrivate) with
             | Some address -> Error (McpUrlRefusal.PrivateHost (sprintf "%s (%s)" raw address))
             | None -> Ok ()
+
+/// The proxy variables the host's own requests follow (`Http.followEnvironmentProxy`), as
+/// they stood when read. Each is the lower-case spelling where set, else the upper, as Node
+/// reads them; empty is unset.
+type ProxyEnvironment =
+    { HttpProxy : string option
+      HttpsProxy : string option
+      NoProxy : string option }
+
+module ProxyEnvironment =
+
+    let none : ProxyEnvironment = { HttpProxy = None; HttpsProxy = None; NoProxy = None }
+
+    /// The port a url names, or its scheme's.
+    let private portOf (url: string) : int option =
+        match url.IndexOf "://" with
+        | -1 -> None
+        | at ->
+            let scheme = url.Substring(0, at).ToLowerInvariant ()
+            let rest = url.Substring (at + 3)
+            let authority =
+                match rest.IndexOfAny [| '/'; '?'; '#'; '\\' |] with
+                | -1 -> rest
+                | ends -> rest.Substring (0, ends)
+            let hostPort =
+                match authority.LastIndexOf '@' with
+                | -1 -> authority
+                | userinfo -> authority.Substring (userinfo + 1)
+            let afterHost =
+                if hostPort.StartsWith "[" then
+                    match hostPort.IndexOf ']' with
+                    | -1 -> ""
+                    | close -> hostPort.Substring (close + 1)
+                else
+                    match hostPort.IndexOf ':' with
+                    | -1 -> ""
+                    | colon -> hostPort.Substring colon
+            match afterHost with
+            | "" | ":" when scheme = "https" -> Some 443
+            | "" | ":" when scheme = "http" -> Some 80
+            | written when written.StartsWith ":" ->
+                match Int32.TryParse (written.Substring 1) with
+                | true, port -> Some port
+                | _ -> None
+            | _ -> None
+
+    /// Whether `fetch`, following this environment, sends a request for `url` through a proxy.
+    /// Node's `fetch` is undici, and `setGlobalProxyFromEnv` hands it an `EnvHttpProxyAgent`,
+    /// so this is THAT agent's rule, as Node 24 bundles it: an https url takes the https proxy,
+    /// else the http one; `NO_PROXY` splits on commas and spaces, `*` alone exempts every host,
+    /// a leading `.` or `*.` is dropped, and an entry exempts its host and every name under it,
+    /// on any port or on the one it names. `node:http`'s own agent reads `NO_PROXY` a little
+    /// differently; this is the one the requests in question go through.
+    let carries (environment: ProxyEnvironment) (url: string) : bool =
+        let lower = url.ToLowerInvariant ()
+        let proxy =
+            if lower.StartsWith "https://" then Option.orElse environment.HttpProxy environment.HttpsProxy
+            elif lower.StartsWith "http://" then environment.HttpProxy
+            else None
+        match proxy |> Option.filter (fun p -> p <> ""), HostAddress.ofUrl url, portOf url with
+        | None, _, _ -> false
+        | Some _, None, _ -> true
+        | Some _, Some host, port ->
+            let host = host.ToLowerInvariant ()
+            match environment.NoProxy with
+            | None -> true
+            | Some "*" -> false
+            | Some noProxy ->
+                let entries =
+                    noProxy.Split ([| ','; ' '; '\t'; '\n'; '\r' |], StringSplitOptions.RemoveEmptyEntries)
+                    |> Array.map (fun entry ->
+                        let named, entryPort =
+                            match entry.LastIndexOf ':' with
+                            | at when at > 0 && at < entry.Length - 1 && entry.Substring (at + 1) |> Seq.forall Char.IsDigit ->
+                                entry.Substring (0, at), Some (int (entry.Substring (at + 1)))
+                            | _ -> entry, None
+                        let named =
+                            if named.StartsWith "*." then named.Substring 2
+                            elif named.StartsWith "." then named.Substring 1
+                            else named
+                        named.ToLowerInvariant (), entryPort)
+                let exempt (named: string, entryPort: int option) =
+                    (entryPort.IsNone || entryPort = port) && (host = named || host.EndsWith ("." + named))
+                not (Array.exists exempt entries)
+
+/// How a person's server is reached on this turn's dial.
+[<RequireQualifiedAccess>]
+type McpRoute =
+    /// As its url is written. Its host is an address, which the policy already judged and
+    /// which nothing resolves; or a proxy carries the request and resolves the name itself,
+    /// and this host's own networks are not behind it.
+    | AsWritten
+    /// To these addresses and no others: the ones the check admitted. The url's name is still
+    /// the request's `host` and the name TLS checks the certificate against; it is only not
+    /// looked up again, so a resolver cannot answer the check one way and the dial another.
+    | Pinned of addresses: string list
+
+module McpRoute =
+
+    /// The route a dial takes, from what the name resolved to (`looked`) and whether a proxy
+    /// carries the request (`ProxyEnvironment.carries`). Ask only for a url whose host is a
+    /// name (`McpPeopleDial.nameToResolve`).
+    ///
+    /// Every answer is judged either way (`McpPeopleDial.judge`). Direct, the dial is then
+    /// pinned to the answers judged, and a name that resolves to nothing is refused, because
+    /// letting the dial resolve it would be dialling an answer nobody judged. Through a proxy
+    /// the proxy resolves the name, so a name that does not resolve here is the proxy's to
+    /// reach or not, and the request goes as written.
+    let decide (policy: McpPeoplePolicy) (url: string) (proxied: bool) (looked: Result<string list, string>) : Result<McpRoute, McpUrlRefusal> =
+        let host = HostAddress.ofUrl url |> Option.defaultValue url
+        let opened =
+            HostAddress.parse host
+            |> Option.exists (fun parsed -> policy.Hosts |> List.exists (fun named -> HostAddress.parse named = Some parsed))
+        match looked with
+        | Ok (_ :: _ as addresses) ->
+            McpPeopleDial.judge policy url addresses
+            |> Result.map (fun () -> if proxied then McpRoute.AsWritten else McpRoute.Pinned addresses)
+        | Ok [] when proxied || opened -> Ok McpRoute.AsWritten
+        | Ok [] -> Error (McpUrlRefusal.Unresolved (host, "no address"))
+        | Error _ when proxied || opened -> Ok McpRoute.AsWritten
+        | Error reason -> Error (McpUrlRefusal.Unresolved (host, reason))
 
 /// Where a person's server applies: every session they are in, or only the one they added it
 /// in. What a person chooses; the scope it is stored under follows from it and their owner.

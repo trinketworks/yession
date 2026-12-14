@@ -1696,6 +1696,12 @@ type internal ClientRequestOptions =
     /// The request target, which a socket request carries here and not in a URL.
     abstract path : string with get, set
     abstract signal : Fetch.Types.AbortSignal with get, set
+    /// `false` for a connection of the request's own, through no agent: so not through the
+    /// global agent `setGlobalProxyFromEnv` replaces with a proxy. Only `httpRequestPinned`
+    /// sets it.
+    abstract agent : bool with get, set
+    /// How the connection resolves the url's host. Only `httpRequestPinned` sets it.
+    abstract lookup : obj with get, set
 
 /// `Readable`'s statics, opaque: `webResponse` is the one thing that reads them.
 [<AllowNullLiteral>]
@@ -1764,6 +1770,35 @@ module HttpClient =
                 o.headers <- OutgoingHeaders.ofPairs headers
                 signal |> Option.iter (fun given -> o.signal <- given))
         overHttpWith options onResponse
+
+    /// A resolver that answers every name with `addresses`, in the shape `net.connect` asks
+    /// for: all of them when it asks for all (`autoSelectFamily`, the default, does), else the
+    /// first.
+    [<Emit("(function (addresses) { const answers = addresses.map(address => ({ address, family: address.includes(':') ? 6 : 4 })); return (hostname, options, callback) => { if (typeof options === 'function') { callback = options; options = {}; } if (answers.length === 0) { const error = new Error('no address to dial ' + hostname); error.code = 'ENOTFOUND'; callback(error); } else if (options && options.all) callback(null, answers); else callback(null, answers[0].address, answers[0].family); }; })($0)")>]
+    let private answeringWith (addresses: string[]) : obj = jsNative
+
+    /// `httpRequest` to `url`, connected to `addresses` and nothing else. The url's host is
+    /// still the `host` header and, over https, the name the certificate is checked against;
+    /// it is only never resolved, so what is dialled is what the caller already judged. Through
+    /// no agent, because the global one may be a proxy's, and a proxy would resolve the name
+    /// itself.
+    let httpRequestPinned
+        (url: string)
+        (addresses: string[])
+        (``method``: string)
+        (headers: (string * HeaderValue)[])
+        (signal: Fetch.Types.AbortSignal option)
+        (onResponse: HttpResponse -> unit)
+        : HttpRequest =
+        let options =
+            jsOptions<ClientRequestOptions> (fun o ->
+                o.``method`` <- ``method``
+                o.headers <- OutgoingHeaders.ofPairs headers
+                o.agent <- false
+                o.lookup <- answeringWith addresses
+                signal |> Option.iter (fun given -> o.signal <- given))
+
+        if url.StartsWith "https:" then overHttps url options onResponse else overHttp url options onResponse
 
     /// `node:stream`'s `Readable` class, for its one static this file needs.
     [<Import("Readable", "node:stream")>]

@@ -891,7 +891,7 @@ let private mcpPeople : McpClient.McpPeople =
     | None -> McpClient.McpPeople.none
     | Some client ->
         McpClient.people
-            (McpClient.mayDial mcpPeoplePolicy lookupName)
+            (McpClient.mayDial mcpPeoplePolicy (fun url -> ProxyEnvironment.carries (Http.proxyEnvironment ()) url) lookupName)
             (fun target reason ->
                 async {
                     let! _ = client.Reject target reason

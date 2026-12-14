@@ -61,14 +61,30 @@ let postFailure (reached: bool) (status: int) (reason: string) : string option =
 /// and the body. Distinct from `Interop.postText` because all three matter: a `404` is a
 /// restarted provider rather than a failure, and `mcp-session-id` is what a stateful server
 /// asks us to quote back.
-let private post (url: string) (auth: (string * string) option) (session: string) (protocol: string) (body: string) : Async<PostOutcome> =
+///
+/// `route` is how the request reaches its server: as the url is written, which is every host
+/// server and a person's whose host is an address or whose request a proxy carries, or
+/// pinned to the addresses a person's server's name was judged at (`McpRoute.decide`).
+let private post (route: McpRoute) (url: string) (auth: (string * string) option) (session: string) (protocol: string) (body: string) : Async<PostOutcome> =
     async {
+        let headers = postHeaders session protocol @ Option.toList auth
         let! attempt =
-            Http.text
-                url
-                [ Fetch.Types.RequestProperties.Method Fetch.Types.HttpMethod.POST
-                  Http.headers (postHeaders session protocol @ Option.toList auth)
-                  Fetch.Types.RequestProperties.Body (U3.Case3 body) ]
+            match route with
+            | McpRoute.AsWritten ->
+                Http.text
+                    url
+                    [ Fetch.Types.RequestProperties.Method Fetch.Types.HttpMethod.POST
+                      Http.headers headers
+                      Fetch.Types.RequestProperties.Body (U3.Case3 body) ]
+            | McpRoute.Pinned addresses ->
+                Http.textOver
+                    (Http.Transport.Pinned addresses)
+                    url
+                    ({ Method = Fetch.Types.HttpMethod.POST
+                       Headers = headers
+                       Body = Some body
+                       Signal = None }
+                     : Http.Request)
         match attempt with
         | Http.Answered (response, text) ->
             return
@@ -109,6 +125,10 @@ type private Connection =
       /// the start of each turn that reaches it (`people`), so it is never older than the
       /// last resolve.
       mutable Auth : (string * string) option
+      /// How this turn's requests reach the server (`McpRoute.decide`): as written for the
+      /// host's servers, and for a person's whatever this turn's dial decided, set with
+      /// `Auth`, so a request never goes by a route older than the last check.
+      mutable Route : McpRoute
       /// The status of the last POST that reached the server, so a refusal of the credential
       /// (401, 403) can be told from any other failure without reading prose.
       mutable LastStatus : int
@@ -200,7 +220,7 @@ let private request (connection: Connection) (method: string) (parameters: strin
         let id = connection.NextId
         connection.NextId <- id + 1
         let body = Codec.toString McpRpc.request { Id = id; Method = method; Params = parameters }
-        let! outcome = post (urlOf connection.Server) connection.Auth connection.SessionId McpProtocol.Version body
+        let! outcome = post connection.Route (urlOf connection.Server) connection.Auth connection.SessionId McpProtocol.Version body
         if outcome.Reached then connection.LastStatus <- outcome.Status
         match postFailure outcome.Reached outcome.Status outcome.Reason with
         | Some failure -> return Error failure
@@ -219,7 +239,7 @@ let private request (connection: Connection) (method: string) (parameters: strin
 let private notify (connection: Connection) (method: string) : Async<unit> =
     async {
         let! _ =
-            post (urlOf connection.Server) connection.Auth connection.SessionId McpProtocol.Version (McpRpc.notification method)
+            post connection.Route (urlOf connection.Server) connection.Auth connection.SessionId McpProtocol.Version (McpRpc.notification method)
         return ()
     }
 
@@ -376,6 +396,7 @@ let private registriesOf (connections: Connection list) : ToolRegistry list =
 let private fresh (server: McpServerRef) : Connection =
     { Server = server
       Auth = None
+      Route = McpRoute.AsWritten
       LastStatus = 0
       SessionId = ""
       NextId = 1
@@ -492,12 +513,14 @@ module McpPeople =
 ///
 /// `mayDial` is asked before every turn's first word to a server: the url passed the policy
 /// when it was resolved (`McpPeoplePolicy.judge`), and this is where what its name RESOLVES
-/// to is judged (`McpPeopleDial.judge`), which only a lookup can know. `refused` is told when
+/// to is judged (`McpPeopleDial.judge`), which only a lookup can know, and where the route
+/// the turn's requests take is decided (`McpRoute`): pinned to what was judged, so nothing
+/// resolves the name a second time. `refused` is told when
 /// a server answers a credential with 401 or 403, the one fact about its health only the
 /// side spending it learns, so the person is asked to sign in again rather than finding
 /// their tools gone without a word.
 let people
-    (mayDial: string -> Async<Result<unit, string>>)
+    (mayDial: string -> Async<Result<McpRoute, string>>)
     (refused: ConnectionId -> string -> Async<unit>)
     : McpPeople =
     // By connection, not by server name: two people may each have a `linear`, and their
@@ -526,7 +549,8 @@ let people
                     client.Tools <- []
                     client.Status <- McpUnreachable reason
                     fault reason
-                | Ok () ->
+                | Ok route ->
+                    client.Route <- route
                     let! _ =
                         match client.Status with
                         | McpConnected _ -> refresh client
@@ -545,28 +569,28 @@ let people
 
     { ForTurn = forTurn }
 
-/// Whether a person's server may be dialled now: its name is looked up (`lookup`) and every
-/// address it answers is judged (`McpPeopleDial.judge`), so a public name that points at
-/// this host's own network is refused unless the operator opened it.
+/// Whether a person's server may be dialled now, and how (`McpRoute.decide`). Its name is
+/// looked up (`lookup`) and every address it answers is judged (`McpPeopleDial.judge`), so a
+/// public name that points at this host's own network is refused unless the operator opened
+/// it. A dial no proxy carries (`proxied`) is then pinned to the addresses judged, and a name
+/// that does not resolve here is refused rather than left to the dial to resolve: the dial
+/// would be asking the resolver again, and its second answer is the one nobody judged.
 ///
-/// A name that does not resolve HERE is let through to the dial: the dial will fail the
-/// same way, or, behind a proxy that resolves names itself, the proxy decides what it
-/// reaches, and this session's own networks are not behind it. The check is made before
-/// the dial rather than by it, so a resolver that answers differently the second time
-/// (rebinding) is not stopped by this alone; the operator who needs that closed runs the
-/// session behind an egress proxy, as srt does.
+/// Through a proxy the proxy resolves the name, so the request goes as written. An answer
+/// here is still judged when there is one, but the proxy's own resolver decides what it
+/// reaches; what its networks hold is the operator's to keep it from, as srt's does.
 let mayDial
     (policy: McpPeoplePolicy)
+    (proxied: string -> bool)
     (lookup: string -> Async<Result<string list, string>>)
     (url: string)
-    : Async<Result<unit, string>> =
+    : Async<Result<McpRoute, string>> =
     async {
         match McpPeopleDial.nameToResolve url with
-        | None -> return Ok ()
+        | None -> return Ok McpRoute.AsWritten
         | Some name ->
-            match! lookup name with
-            | Error _ -> return Ok ()
-            | Ok addresses -> return McpPeopleDial.judge policy url addresses |> Result.mapError McpUrlRefusal.describe
+            let! looked = lookup name
+            return McpRoute.decide policy url (proxied url) looked |> Result.mapError McpUrlRefusal.describe
     }
 
 /// A turn's person servers: the MCP connections in `stored` that `party` reaches in
