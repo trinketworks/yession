@@ -273,6 +273,20 @@ module Codec =
                   Yession.Domain.Access.McpEndpoint.Header =
                     get.Required.Field "header" (viaSmartCtor Yession.Domain.Access.McpAuthHeader.create Decode.string) }) }
 
+    /// The operator's `mcp-people` hosts, as a sign-in carries them to the broker and the
+    /// broker keeps them with the grant (`OAuthGrant.People`): what it judges a person's
+    /// token and registration endpoints by, on every post. Each host is read as the profile
+    /// reads it (`McpPeoplePolicy.checkHost`), so one this cannot parse is refused rather
+    /// than kept as a host that opens nothing.
+    let mcpPeoplePolicy : Codec<Yession.Domain.Access.McpPeoplePolicy> =
+        { Encode =
+            fun (policy: Yession.Domain.Access.McpPeoplePolicy) ->
+                Encode.object [ "hosts", policy.Hosts |> List.map Encode.string |> Encode.list ]
+          Decode =
+            Decode.object (fun get ->
+                { Yession.Domain.Access.McpPeoplePolicy.Hosts =
+                    get.Required.Field "hosts" (Decode.list (viaSmartCtor Yession.Domain.Access.McpPeoplePolicy.checkHost Decode.string)) }) }
+
     /// What the connection partition holds under `mcp/<name>` (`McpConnectionEntry`), over
     /// whatever codec the credential has: the broker's, which is after this project.
     /// `credential` is left out for an open server rather than written as null, so an entry

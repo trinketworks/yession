@@ -171,7 +171,9 @@ module McpSignIn =
 
     /// The begin request for a plan: no client id, so the broker registers one for its own
     /// redirect; the server as the resource; the Manager's own callback; the standard form.
-    let beginRequest (target: ConnectionId) (plan: McpSignInPlan) : ControlWire.ConnectionBeginRequest =
+    /// `policy` goes with it, because every endpoint in a plan is one a person's server named:
+    /// the broker judges and pins its posts to them by it (`ConnectionBeginRequest.People`).
+    let beginRequest (policy: McpPeoplePolicy) (target: ConnectionId) (plan: McpSignInPlan) : ControlWire.ConnectionBeginRequest =
         { Target = target
           AuthorizeUrl = plan.AuthorizeUrl
           TokenUrl = plan.TokenUrl
@@ -183,4 +185,5 @@ module McpSignIn =
           Registration = Some plan.RegistrationUrl
           // The session puts the server's address here (`McpConnect`), which a plan does not
           // carry: a plan is where to sign in, not what the sign-in is for.
-          Note = None }
+          Note = None
+          People = Some policy }

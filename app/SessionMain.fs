@@ -874,19 +874,10 @@ let private mcpServers =
 let private mcpPeoplePolicy : McpPeoplePolicy =
     resourceProfile |> Option.map (fun file -> file.McpPeople) |> Option.defaultValue McpPeoplePolicy.none
 
-/// The system resolver, as a dial asks it, for `McpClient.routeFor`.
-let private lookupName (name: string) : Async<Result<string list, string>> =
-    async {
-        try
-            let! addresses = Interop.awaitPromise (Fable.NodeExtras.Dns.addressesOf name)
-            return Ok (List.ofArray addresses)
-        with error -> return Error error.Message
-    }
-
-/// How a person's server, and every address it leads to, is reached (`McpClient.routeFor`):
-/// the one rule a turn's dial and an add both go by.
+/// How a person's server, and every address it leads to, is reached (`McpDial.routeFor`):
+/// the one rule a turn's dial, an add and the broker's posts all go by.
 let private mcpRoute : McpConnect.Route =
-    McpClient.routeFor mcpPeoplePolicy (fun url -> ProxyEnvironment.carries (Http.proxyEnvironment ()) url) lookupName
+    McpDial.routeFor mcpPeoplePolicy McpDial.proxied McpDial.lookup
 
 /// People's own MCP servers, brought up turn by turn. A credential a server refuses is
 /// reported as refused, as a Claude one is (`askProvider`), so its owner is asked to sign in

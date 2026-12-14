@@ -1853,11 +1853,13 @@ let private signInTests =
                 let! found = discover published None
                 let plan = expect found
                 let target : ConnectionId = { Scope = UserScope (user "alice"); Name = McpConnection.storageName (McpServerName.create "linear" |> expect) }
-                let request = McpSignIn.beginRequest target plan
+                let opened : McpPeoplePolicy = { Hosts = [ "wiki.internal" ] }
+                let request = McpSignIn.beginRequest opened target plan
                 Expect.equal
                     (request.ClientId, request.Registration, request.Resource)
                     ("", Some "https://auth.example/register", Some server)
                     "the broker registers, and asks for this server's token"
+                Expect.equal request.People (Some opened) "and judges what it posts to by the operator's hosts"
             }
 
         test "what a probe answers round-trips, with the outcome spelled as the page reads it" {
@@ -2007,7 +2009,7 @@ let addTests =
     /// Every address here is a literal, so the route is the url as written and no name is
     /// looked up.
     let routeOf (policy: McpPeoplePolicy) : McpConnect.Route =
-        McpClient.routeFor policy (fun _ -> false) (fun name -> async { return Error (sprintf "%s was looked up" name) })
+        McpDial.routeFor policy (fun _ -> false) (fun name -> async { return Error (sprintf "%s was looked up" name) })
     let brokered () =
         async {
             let! opened = SecretStore.openStore None (KeyStore.random ())
@@ -2075,10 +2077,10 @@ let addTests =
                 let! http = McpConnect.probe McpPeoplePolicy.none (routeOf McpPeoplePolicy.none) (theirs.Origin + "/open")
                 let! privateLiteral = McpConnect.probe McpPeoplePolicy.none (routeOf McpPeoplePolicy.none) "https://10.0.0.5/mcp"
                 let inward : McpConnect.Route =
-                    McpClient.routeFor McpPeoplePolicy.none (fun _ -> false) (fun _ -> async { return Ok [ "10.0.0.5" ] })
+                    McpDial.routeFor McpPeoplePolicy.none (fun _ -> false) (fun _ -> async { return Ok [ "10.0.0.5" ] })
                 let! pointsInward = McpConnect.probe McpPeoplePolicy.none inward "https://inward.example/mcp"
                 let unknown : McpConnect.Route =
-                    McpClient.routeFor McpPeoplePolicy.none (fun _ -> false) (fun _ -> async { return Error "ENOTFOUND" })
+                    McpDial.routeFor McpPeoplePolicy.none (fun _ -> false) (fun _ -> async { return Error "ENOTFOUND" })
                 let! unresolved = McpConnect.probe McpPeoplePolicy.none unknown "https://nowhere.example/mcp"
                 let! nothingThere = McpConnect.probe opened (routeOf opened) "http://127.0.0.1:9/mcp"
                 let kind (probed: McpConnect.Probed) =

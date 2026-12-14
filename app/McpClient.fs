@@ -57,45 +57,14 @@ let postFailure (reached: bool) (status: int) (reason: string) : string option =
     elif status < 200 || status >= 300 then Some (sprintf "the server answered %d" status)
     else None
 
-/// One request to a server, by the route decided for it: as the url is written, which is
-/// every host server and a person's whose host is an address or whose request a proxy
-/// carries, or pinned to the addresses a person's server's name was judged at
-/// (`McpRoute.decide`). What `post` sends a frame over, and what `McpConnect` asks a server
-/// it has not connected to yet with.
-let sendOver
-    (route: McpRoute)
-    (verb: Fetch.Types.HttpMethod)
-    (url: string)
-    (headers: (string * string) list)
-    (body: string option)
-    : Async<Http.Attempt<string>> =
-    match route with
-    | McpRoute.AsWritten ->
-        Http.text
-            url
-            [ yield Fetch.Types.RequestProperties.Method verb
-              yield Http.headers headers
-              match body with
-              | Some text -> yield Fetch.Types.RequestProperties.Body (U3.Case3 text)
-              | None -> () ]
-    | McpRoute.Pinned addresses ->
-        Http.textOver
-            (Http.Transport.Pinned addresses)
-            url
-            ({ Method = verb
-               Headers = headers
-               Body = body
-               Signal = None }
-             : Http.Request)
-
 /// POST one JSON-RPC frame and hand back the status, the response headers we care about,
 /// and the body. Distinct from `Interop.postText` because all three matter: a `404` is a
 /// restarted provider rather than a failure, and `mcp-session-id` is what a stateful server
-/// asks us to quote back. `route` is how the request reaches its server (`sendOver`).
+/// asks us to quote back. `route` is how the request reaches its server (`McpDial.sendOver`).
 let private post (route: McpRoute) (url: string) (auth: (string * string) option) (session: string) (protocol: string) (body: string) : Async<PostOutcome> =
     async {
         let headers = postHeaders session protocol @ Option.toList auth
-        let! attempt = sendOver route Fetch.Types.HttpMethod.POST url headers (Some body)
+        let! attempt = McpDial.sendOver route Fetch.Types.HttpMethod.POST url headers (Some body)
         match attempt with
         | Http.Answered (response, text) ->
             return
@@ -580,31 +549,7 @@ let people
 
     { ForTurn = forTurn }
 
-/// Whether a person's server may be dialled now, and how (`McpRoute.decide`). Its name is
-/// looked up (`lookup`) and every address it answers is judged (`McpPeopleDial.judge`), so a
-/// public name that points at this host's own network is refused unless the operator opened
-/// it. A dial no proxy carries (`proxied`) is then pinned to the addresses judged, and a name
-/// that does not resolve here is refused rather than left to the dial to resolve: the dial
-/// would be asking the resolver again, and its second answer is the one nobody judged.
-///
-/// Through a proxy the proxy resolves the name, so the request goes as written. An answer
-/// here is still judged when there is one, but the proxy's own resolver decides what it
-/// reaches; what its networks hold is the operator's to keep it from, as srt's does.
-let routeFor
-    (policy: McpPeoplePolicy)
-    (proxied: string -> bool)
-    (lookup: string -> Async<Result<string list, string>>)
-    (url: string)
-    : Async<Result<McpRoute, McpUrlRefusal>> =
-    async {
-        match McpPeopleDial.nameToResolve url with
-        | None -> return Ok McpRoute.AsWritten
-        | Some name ->
-            let! looked = lookup name
-            return McpRoute.decide policy url (proxied url) looked
-    }
-
-/// `routeFor`, with why it refused said as a person reads it: what a turn's dial is told.
+/// `McpDial.routeFor`, with why it refused said as a person reads it: what a turn's dial is told.
 let mayDial
     (policy: McpPeoplePolicy)
     (proxied: string -> bool)
@@ -612,7 +557,7 @@ let mayDial
     (url: string)
     : Async<Result<McpRoute, string>> =
     async {
-        let! routed = routeFor policy proxied lookup url
+        let! routed = McpDial.routeFor policy proxied lookup url
         return routed |> Result.mapError McpUrlRefusal.describe
     }
 

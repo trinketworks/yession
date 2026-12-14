@@ -57,34 +57,75 @@ type GrantFailure =
 let private isFinalRefusal (status: int) (body: string) : bool =
     status >= 400 && status < 500 && body.Contains "invalid_grant"
 
-/// One request to a token endpoint, its outcome as a value. Takes its pair as a tuple
-/// because that is the shape the resilience decorators compose over.
-let private askFor ((tokenUrl, request): string * TokenRequest) : Async<Result<string, GrantFailure>> =
-    async {
-        // The dialect the flow declared travels with the body, so the two can never
-        // disagree. A non-2xx answer becomes an Error carrying the provider's body, which
-        // OAuth error JSON is designed to be shown as.
-        let! attempt =
-            Http.text
-                tokenUrl
-                [ Fetch.Types.RequestProperties.Method Fetch.Types.HttpMethod.POST
-                  Http.headers [ "content-type", request.ContentType; "accept", "application/json" ]
-                  Fetch.Types.RequestProperties.Body (Fable.Core.U3.Case3 request.Body) ]
+/// One post to a token or registration endpoint: where, under whose rule, and what.
+///
+/// `People` is the operator's `mcp-people` hosts when a person's server named `Url`
+/// (`OAuthGrant.People`), and `None` when the session itself named it (Claude, GitHub).
+type GrantCall =
+    { Url : string
+      People : McpPeoplePolicy option
+      Request : TokenRequest }
 
-        match attempt with
-        | Http.Answered (response, said) when response.Status >= 200 && response.Status < 300 -> return Ok said
-        | Http.Answered (response, said) ->
+/// How a person-named url is reached, under the operator's hosts: refused, or the route its
+/// request takes (`McpDial.routeFor`). What the shipped leg asks this host; a case hands in
+/// its own resolver.
+type GrantRoute = McpPeoplePolicy -> string -> Async<Result<McpRoute, McpUrlRefusal>>
+
+/// The route the broker's posts take: this host's resolver and proxy settings, by the one
+/// rule a session's own dial goes by.
+let dialling : GrantRoute = fun policy url -> McpDial.routeFor policy McpDial.proxied McpDial.lookup url
+
+/// One request to a token endpoint, its outcome as a value.
+///
+/// A url a person named is judged before anything is sent: as written
+/// (`McpPeoplePolicy.judge`), then by what its name resolves to now, and the post goes only
+/// to the addresses judged (`McpRoute.Pinned`). Asked again on EVERY post, the refreshes
+/// months later included, because an endpoint's addresses may move legitimately and the only
+/// answer worth trusting is the one judged just now. A refusal sent nothing, so it reads as
+/// an endpoint not reached.
+let private askFor (route: GrantRoute) (call: GrantCall) : Async<Result<string, GrantFailure>> =
+    async {
+        let! routed =
+            match call.People with
+            | None -> async { return Ok McpRoute.AsWritten }
+            | Some policy ->
+                match McpPeoplePolicy.judge policy call.Url with
+                | Error refusal -> async { return Error refusal }
+                | Ok () -> route policy call.Url
+
+        match routed with
+        | Error refusal ->
             return
                 Error
-                    { Message = sprintf "token endpoint refused (%d): %s" response.Status said
-                      Final = isFinalRefusal response.Status said
-                      Outcome = Resilience.Http.Answered (response.Status, None) }
-        | Http.Unreachable reason ->
-            return
-                Error
-                    { Message = sprintf "token endpoint unreachable: %s" reason
+                    { Message = sprintf "not dialled: %s" (McpUrlRefusal.describe refusal)
                       Final = false
                       Outcome = Resilience.Http.Unreached }
+        | Ok route ->
+            // The dialect the flow declared travels with the body, so the two can never
+            // disagree. A non-2xx answer becomes an Error carrying the provider's body, which
+            // OAuth error JSON is designed to be shown as.
+            let! attempt =
+                McpDial.sendOver
+                    route
+                    Fetch.Types.HttpMethod.POST
+                    call.Url
+                    [ "content-type", call.Request.ContentType; "accept", "application/json" ]
+                    (Some call.Request.Body)
+
+            match attempt with
+            | Http.Answered (response, said) when response.Status >= 200 && response.Status < 300 -> return Ok said
+            | Http.Answered (response, said) ->
+                return
+                    Error
+                        { Message = sprintf "token endpoint refused (%d): %s" response.Status said
+                          Final = isFinalRefusal response.Status said
+                          Outcome = Resilience.Http.Answered (response.Status, None) }
+            | Http.Unreachable reason ->
+                return
+                    Error
+                        { Message = sprintf "token endpoint unreachable: %s" reason
+                          Final = false
+                          Outcome = Resilience.Http.Unreached }
     }
 
 /// Whether asking again can help: the shared HTTP rule, and nothing else.
@@ -114,12 +155,15 @@ let private grantThrew (error: exn) =
       Outcome = Resilience.Http.Unreached }
 
 /// Asking a token endpoint, as everything below the composition root sees it: a settled body
-/// or a failure, with whatever resilience was put behind it. A tuple because that is the
-/// shape the decorators compose over.
-type GrantLeg = string * TokenRequest -> Async<Result<string, GrantFailure>>
+/// or a failure, with whatever resilience was put behind it.
+type GrantLeg = GrantCall -> Async<Result<string, GrantFailure>>
 
-/// The unguarded leg — one request, no waiting. What the composition root wraps.
-let asking : GrantLeg = askFor
+/// The unguarded leg over a given route — one request, no waiting. What a case that hands
+/// in its own resolver asks.
+let askingBy (route: GrantRoute) : GrantLeg = askFor route
+
+/// The unguarded leg, on this host's resolver — what the composition root wraps.
+let asking : GrantLeg = askingBy dialling
 
 /// The shipped policy for a token endpoint: three retries, backed off from 300ms to a 4s
 /// ceiling, jittered — every session refreshes against the same few providers, and a Manager
@@ -229,7 +273,8 @@ let create
 
     // Every token request goes through the leg the composition root handed in, so no call
     // site below here holds a notion of retrying, waiting, or giving up.
-    let grantAt (tokenUrl: string) (request: TokenRequest) = ask (tokenUrl, request)
+    let grantAt (tokenUrl: string) (people: McpPeoplePolicy option) (request: TokenRequest) =
+        ask { Url = tokenUrl; People = people; Request = request }
 
     let pending = PendingFlows (fun () -> System.DateTimeOffset.UtcNow.ToUnixTimeSeconds ())
     let now () = System.DateTimeOffset.UtcNow
@@ -286,14 +331,14 @@ let create
             // authorize URL carried — the flow's pended one, never re-derived.
             let request =
                 BrokerFlow.exchangeRequest flow.Dialect flow.ClientId flow.RedirectUri flow.Verifier flow.Resource state code
-            match! grantAt flow.TokenUrl request with
+            match! grantAt flow.TokenUrl flow.People request with
             // Nothing is stored yet, so there is no credential to mark — a first exchange
             // that fails leaves the target exactly as empty as it was.
             | Error failure -> return Error failure.Message
             | Ok json ->
                 match BrokerFlow.decodeTokenResponse (now ()) flow.TokenUrl flow.ClientId flow.Dialect flow.Resource json with
                 | Error e -> return Error (sprintf "token response malformed: %s" e)
-                | Ok grant -> return! storeCredential flow.Target (BrokeredOAuth { grant with Note = flow.Note })
+                | Ok grant -> return! storeCredential flow.Target (BrokeredOAuth { grant with Note = flow.Note; People = flow.People })
         }
 
     let loadCredential (target: ConnectionId) : Async<Result<BrokeredCredential option, string>> =
@@ -324,7 +369,7 @@ let create
 
     let refreshGrant (target: ConnectionId) (grant: OAuthGrant) (refreshToken: string) =
         async {
-            match! grantAt grant.TokenUrl (BrokerFlow.refreshRequest grant refreshToken) with
+            match! grantAt grant.TokenUrl grant.People (BrokerFlow.refreshRequest grant refreshToken) with
             | Error failure ->
                 // Keep the old entry either way: the user can reconnect, and the
                 // stale token may still be honored briefly.
@@ -417,7 +462,8 @@ let create
             match request.ClientId, request.Registration with
             | "", Some registration ->
                 let body = ClientRegistration.request flowRedirect
-                match! ask (registration, { ContentType = "application/json"; Body = body }) with
+                let call = { Url = registration; People = request.People; Request = { ContentType = "application/json"; Body = body } }
+                match! ask call with
                 | Error failure -> return Error (sprintf "client registration failed: %s" failure.Message)
                 | Ok json ->
                     return ClientRegistration.clientIdOf json |> Result.mapError (sprintf "client registration answered malformed: %s")
@@ -449,7 +495,8 @@ let create
                           RedirectUri = flowRedirect
                           Dialect = request.TokenDialect
                           Resource = request.Resource
-                          Note = request.Note }
+                          Note = request.Note
+                          People = request.People }
                     return
                         Ok
                             { ControlWire.ConnectionBeginResponse.AuthorizeUrl =
@@ -505,7 +552,8 @@ let create
                           ClientId = request.ClientId
                           Dialect = request.TokenDialect
                           Resource = None
-                          Note = None }
+                          Note = None
+                          People = None }
                     return! storeCredential request.Target (BrokeredOAuth grant)
             }
       Disconnect =
