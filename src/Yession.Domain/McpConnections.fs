@@ -57,6 +57,15 @@ module McpAuthHeader =
 
     let value (McpAuthHeader name) = name
 
+    /// What a credential is sent as in this header. A credential is the token as the person
+    /// holds it, so in `Authorization` it is a bearer token and goes after `Bearer`, and in any
+    /// other header (an `X-Api-Key`) it is the whole value. One rule, so the page that stores
+    /// a key and the client that sends it cannot disagree about where the scheme goes.
+    let carry (header: McpAuthHeader) (credential: string) : string * string =
+        let (McpAuthHeader name) = header
+        if String.Equals (name, "Authorization", StringComparison.OrdinalIgnoreCase) then name, "Bearer " + credential
+        else name, credential
+
 /// Where a person's server answers, and the header its credential rides in. The url is the
 /// one the person wrote; whether it may be used is `McpPeoplePolicy.judge`'s, asked again on
 /// every resolve, so an operator who closes a host closes it for connections already made.
@@ -260,6 +269,34 @@ module McpPeoplePolicy =
             else Ok ()
         | Some scheme, _ when absolute && scheme <> "https" && scheme <> "http" -> Error (McpUrlRefusal.NotHttps url)
         | _ -> Error (McpUrlRefusal.NotAUrl url)
+
+module McpPeopleDial =
+
+    /// The name a dial to this url looks up, or `None` when there is nothing to look up: the
+    /// host is written as an address, which `McpPeoplePolicy.judge` has already judged, or
+    /// the url is not one.
+    let nameToResolve (url: string) : string option =
+        HostAddress.ofUrl url
+        |> Option.bind (fun raw ->
+            match HostAddress.parse raw with
+            | Some (HostName name) -> Some name
+            | _ -> None)
+
+    /// Whether a server may be dialled at the addresses its name resolved to, which is the
+    /// half of the policy `McpPeoplePolicy.judge` leaves to the dial: a public name whose DNS
+    /// answers with an address on this host's own networks is refused unless the operator
+    /// opened the host. Every address is judged, because a dial may take any of them.
+    ///
+    /// An address this cannot read is refused rather than let through: what comes back from
+    /// a resolver is an address, and one that is not is not something to dial.
+    let judge (policy: McpPeoplePolicy) (url: string) (addresses: string list) : Result<unit, McpUrlRefusal> =
+        match HostAddress.ofUrl url |> Option.bind (fun raw -> HostAddress.parse raw |> Option.map (fun h -> raw, h)) with
+        | None -> Error (McpUrlRefusal.NotAUrl url)
+        | Some (_, host) when policy.Hosts |> List.exists (fun named -> HostAddress.parse named = Some host) -> Ok ()
+        | Some (raw, _) ->
+            match addresses |> List.tryFind (fun address -> HostAddress.parse address |> Option.forall HostAddress.isPrivate) with
+            | Some address -> Error (McpUrlRefusal.PrivateHost (sprintf "%s (%s)" raw address))
+            | None -> Ok ()
 
 /// Where a person's server applies: every session they are in, or only the one they added it
 /// in. What a person chooses; the scope it is stored under follows from it and their owner.
