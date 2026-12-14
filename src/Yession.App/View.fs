@@ -912,7 +912,7 @@ module View =
         | None, None ->
             html $"""<span class="{Style.statusOk}"><span class="{Style.statusDot}"></span>connected</span>"""
         | None, Some _ ->
-            html $"""<span class="{Style.statusErr}"><span class="{Style.statusDot}"></span>{Dom.Text.signInAgainStatus}</span>"""
+            html $"""<span class="{Style.statusErr}"><span class="{Style.statusDot}"></span>{Dom.Text.signedOutStatus}</span>"""
 
     /// The disconnect's class: live, or spent while its own write is on the way.
     let private disconnectClass (going: Waiting option) : string =
@@ -1201,7 +1201,7 @@ module View =
         let heading (words: string) (value: string) (body: TemplateResult) (close: TemplateResult) =
             html $"""
                 <div class="{Style.connectionSheet}" data-connect-sheet="{value}">
-                  <h3 class="{Style.sectionLabel}" tabindex="-1" data-connect-heading>{words}</h3>
+                  <h3 class="{Style.connectionSheetHeading}" tabindex="-1" data-connect-heading>{words}</h3>
                   {body}
                   {close}
                 </div>"""
