@@ -3260,12 +3260,12 @@ let editorTests =
                 do! awaitU (page.Keyboard.TypeAsync "# Heading one")
                 do! Wait.until ".ProseMirror h1 to say exactly Heading one" (fun () -> Read.text page ".ProseMirror h1") ((=) (Some "Heading one"))
                 // `**bold**` -> a <strong> mark; `- ` -> a bullet list <ul><li>. The new line is
-                // plain Enter here because the harness mounts the editor as the COMPOSER does,
-                // where Enter is the paragraph key and Ctrl+Enter sends (asserted below).
-                do! awaitU (page.Keyboard.PressAsync "Enter")
+                // Alt+Enter here because the harness mounts the editor as the COMPOSER does, on
+                // a desktop, where Enter sends and Alt+Enter is the paragraph key.
+                do! awaitU (page.Keyboard.PressAsync "Alt+Enter")
                 do! awaitU (page.Keyboard.TypeAsync "text with **bold** now")
                 do! waitPresent ".ProseMirror strong to be on the page" page ".ProseMirror strong"
-                do! awaitU (page.Keyboard.PressAsync "Enter")
+                do! awaitU (page.Keyboard.PressAsync "Alt+Enter")
                 do! awaitU (page.Keyboard.TypeAsync "- item one")
                 do! waitPresent ".ProseMirror ul li to be on the page" page ".ProseMirror ul li"
 
@@ -3404,45 +3404,79 @@ let editorTests =
                 do! Wait.until "focus to have left the editor" (fun () -> Read.focused page "#host, #host *") not
             }
 
-        fixtureCase "Ctrl+Enter sends, Shift+Enter breaks the line, Enter opens a paragraph" <| fun page ->
+        // On a desktop (a hovering, precise pointer) the composer's Enter is the send, as
+        // every desktop chat box's is, and it leaves the document exactly as it was: a send
+        // that also split the block would look right in a screenshot and leave a stray empty
+        // paragraph in the draft every time it fired.
+        fixtureCase "on a desktop Enter sends without touching the draft" <| fun page ->
             async {
                 do! waitVisible "the editor" page ".ProseMirror"
-
                 do! awaitU (page.ClickAsync ".ProseMirror")
                 do! awaitU (page.Keyboard.TypeAsync "first line")
-                // Enter is a prose key now, not a send: it opens the PARAGRAPH a phone's
-                // return key can reach with no modifier, and asks nothing to send. A binding
-                // that both split the block AND sent would look right in a screenshot and
-                // fire a half-written message on every return keypress.
+                let! before = Harness.ask page HarnessPage.md
+                do! awaitU (page.Keyboard.PressAsync "Enter")
+                do! Wait.until "the send to have fired once" (fun () -> Harness.read page HarnessPage.sends) ((=) (Some 1))
+                let! after = Harness.ask page HarnessPage.md
+                Expect.equal after before "Enter sent without touching the document"
+            }
+
+        // The paragraph key a desktop composer gave Enter up for.
+        fixtureCase "on a desktop Alt+Enter opens a paragraph and does not send" <| fun page ->
+            async {
+                do! waitVisible "the editor" page ".ProseMirror"
+                do! awaitU (page.ClickAsync ".ProseMirror")
+                do! awaitU (page.Keyboard.TypeAsync "first line")
+                do! awaitU (page.Keyboard.PressAsync "Alt+Enter")
+                do! awaitU (page.Keyboard.TypeAsync "second block")
+                do! waitCount "exactly 2 of #host .ProseMirror > p" page "#host .ProseMirror > p" 2
+                let! sends = Harness.held page HarnessPage.sends
+                Expect.equal sends 0 "Alt+Enter did not send"
+            }
+
+        // A phone's return key has no modifier to reach for, and a person who presses it is
+        // writing, not asking to send half a thought: on a touch screen Enter stays the
+        // paragraph key, and the Send button is how a message goes.
+        fixtureCaseOnTouch 390 844 "on a touch screen Enter opens a paragraph and does not send" <| fun page ->
+            async {
+                do! waitVisible "the editor" page ".ProseMirror"
+                do! awaitU (page.ClickAsync ".ProseMirror")
+                do! awaitU (page.Keyboard.TypeAsync "first line")
                 do! awaitU (page.Keyboard.PressAsync "Enter")
                 do! awaitU (page.Keyboard.TypeAsync "second block")
                 do! waitCount "exactly 2 of #host .ProseMirror > p" page "#host .ProseMirror > p" 2
-                let! afterEnter = Harness.ask page HarnessPage.md
-                Expect.stringContains afterEnter "first line" "the first block survived"
-                Expect.stringContains afterEnter "second block" "Enter opened a second block"
-                let! sendsAfterEnter = Harness.held page HarnessPage.sends
-                Expect.equal sendsAfterEnter 0 "plain Enter did not send"
+                let! sends = Harness.held page HarnessPage.sends
+                Expect.equal sends 0 "plain Enter did not send"
+            }
 
-                // Shift+Enter breaks the LINE: a <br> inside the block it was already in, so
-                // the paragraph count does not move. This is the half a single Enter could
-                // never express, and it has to survive Markdown to be worth anything — the
-                // serializer writes a trailing backslash and the parser reads it back.
+        // Shift+Enter breaks the LINE: a <br> inside the block it was already in, so the
+        // paragraph count does not move. It has to survive Markdown to be worth anything —
+        // the serializer writes a trailing backslash and the parser reads it back.
+        fixtureCase "Shift+Enter breaks the line inside the paragraph" <| fun page ->
+            async {
+                do! waitVisible "the editor" page ".ProseMirror"
+                do! awaitU (page.ClickAsync ".ProseMirror")
+                do! awaitU (page.Keyboard.TypeAsync "first line")
                 do! awaitU (page.Keyboard.PressAsync "Shift+Enter")
                 do! awaitU (page.Keyboard.TypeAsync "same paragraph")
                 do! waitPresent ".ProseMirror br to be on the page" page ".ProseMirror br"
-                do! waitCount "exactly 2 of #host .ProseMirror > p" page "#host .ProseMirror > p" 2
+                do! waitCount "exactly 1 of #host .ProseMirror > p" page "#host .ProseMirror > p" 1
                 let! broken = Harness.ask page HarnessPage.md
-                Expect.stringContains broken "second block" "the text before the break survived"
-                Expect.stringContains broken "same paragraph" "and the text after it"
+                Expect.stringContains broken "same paragraph" "the text after the break survived"
+            }
 
-                // Ctrl+Enter (Cmd+Enter on macOS — `ControlOrMeta` picks the right one) is
-                // where SEND went, and it leaves the document exactly as it was: a send that
-                // also touched the text would look right in a screenshot and corrupt the
-                // draft every time it fired.
+        // Ctrl+Enter (Cmd+Enter on macOS — `ControlOrMeta` picks the right one) sends on every
+        // device: the send a phone with a keyboard attached reaches, and the one a desktop
+        // hand already knows. It too leaves the document as it was.
+        fixtureCase "Ctrl+Enter sends without touching the draft" <| fun page ->
+            async {
+                do! waitVisible "the editor" page ".ProseMirror"
+                do! awaitU (page.ClickAsync ".ProseMirror")
+                do! awaitU (page.Keyboard.TypeAsync "first line")
+                let! before = Harness.ask page HarnessPage.md
                 do! awaitU (page.Keyboard.PressAsync "ControlOrMeta+Enter")
                 do! Wait.until "the send to have fired once" (fun () -> Harness.read page HarnessPage.sends) ((=) (Some 1))
-                let! afterSend = Harness.ask page HarnessPage.md
-                Expect.equal afterSend broken "Ctrl+Enter sent without touching the document"
+                let! after = Harness.ask page HarnessPage.md
+                Expect.equal after before "Ctrl+Enter sent without touching the document"
             }
 
         // The prompt an empty composer shows is a node decoration: an attribute on the empty
@@ -4529,7 +4563,7 @@ let editorTests =
         // A keyboard is the visual viewport shrinking under a layout that does not, which a
         // page scale is here. iOS also lets the page scroll into the keyboard's height; the
         // room below the shell stands in for that, and is the room the double scroll spent.
-        editorCaseIn 390 844 "typing in the composer with the keyboard up never scrolls the page past the shell" <| fun page ->
+        editorCaseOnTouch 390 844 "typing in the composer with the keyboard up never scrolls the page past the shell" <| fun page ->
             async {
                 do! waitVisible "the composer" page "#shell [data-draft-editor] .ProseMirror"
                 // Focused BEFORE the room is made, while the shell is the whole document. A
@@ -6659,7 +6693,7 @@ let editorTests =
         // Both directions, because each alone has a wrong way to pass: a composer that never
         // grew would satisfy "still collapsed", and one that simply opened would satisfy
         // "shows there is more".
-        editorCaseIn 390 844 "a collapsed composer hints at the draft it cannot fit, without opening" <| fun page ->
+        editorCaseOnTouch 390 844 "a collapsed composer hints at the draft it cannot fit, without opening" <| fun page ->
             async {
                 do! awaitU (page.EmulateMediaAsync (PageEmulateMediaOptions (ReducedMotion = ReducedMotion.Reduce)))
                 let line = """#shell [data-draft-input] .ProseMirror"""

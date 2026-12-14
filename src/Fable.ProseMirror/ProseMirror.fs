@@ -401,6 +401,8 @@ module ProseMirror =
         | Mod
         | Shift
         | ModShift
+        /// Alt, which macOS labels Option.
+        | Alt
 
     /// A keystroke a command is bound to: a key and what is held with it.
     type Chord = Chord of Modifiers * Key
@@ -412,6 +414,7 @@ module ProseMirror =
         let withMod (key: Key) : Chord = Chord (Modifiers.Mod, key)
         let withShift (key: Key) : Chord = Chord (Modifiers.Shift, key)
         let withModShift (key: Key) : Chord = Chord (Modifiers.ModShift, key)
+        let withAlt (key: Key) : Chord = Chord (Modifiers.Alt, key)
 
         /// The name prosemirror-keymap reads for this chord — `Mod-Shift-z`, `Shift-Enter`.
         /// Spelled here and nowhere else, so a key name typed by hand at a call site cannot
@@ -423,6 +426,7 @@ module ProseMirror =
                 | Modifiers.Mod -> "Mod-"
                 | Modifiers.Shift -> "Shift-"
                 | Modifiers.ModShift -> "Mod-Shift-"
+                | Modifiers.Alt -> "Alt-"
             let key =
                 match key with
                 | Key.Char c -> string c
@@ -475,11 +479,25 @@ module ProseMirror =
     [<Import("exitCode", "prosemirror-commands")>]
     let exitCode : Command = jsNative
 
+    /// A new line typed INTO a code block; declines anywhere else. The first of the four
+    /// commands `baseKeymap.Enter` chains, taken alone so a key that means something else in
+    /// prose can still mean a new line in code.
+    [<Import("newlineInCode", "prosemirror-commands")>]
+    let newlineInCode : Command = jsNative
+
     /// A command that always handles the key by running an effect — how a keystroke reaches
     /// the app (Ctrl+Enter sends). Returning `true` is what stops ProseMirror inserting anything.
     /// A `System.Func` because ProseMirror calls it with three arguments, not curried.
     let effectCommand (run: unit -> unit) : Command =
         box (System.Func<EditorState, obj, obj, bool>(fun _ _ _ -> run (); true))
+
+    /// `effectCommand` for a key whose meaning depends on the device, asked at the keystroke:
+    /// where `holds` answers false it declines, and the key falls through to the next binding.
+    let effectCommandWhen (holds: unit -> bool) (run: unit -> unit) : Command =
+        box (System.Func<EditorState, obj, obj, bool>(fun _ _ _ ->
+            let applies = holds ()
+            if applies then run ()
+            applies))
 
     /// `nodeType.create()` — a leaf node to insert (the hard break).
     [<Emit("$0.create()")>]
