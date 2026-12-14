@@ -280,13 +280,13 @@ let create
             // RFC 6749 §4.1.3: the exchange repeats EXACTLY the redirect_uri the
             // authorize URL carried — the flow's pended one, never re-derived.
             let request =
-                BrokerFlow.exchangeRequest flow.Dialect flow.ClientId flow.RedirectUri flow.Verifier state code
+                BrokerFlow.exchangeRequest flow.Dialect flow.ClientId flow.RedirectUri flow.Verifier flow.Resource state code
             match! grantAt flow.TokenUrl request with
             // Nothing is stored yet, so there is no credential to mark — a first exchange
             // that fails leaves the target exactly as empty as it was.
             | Error failure -> return Error failure.Message
             | Ok json ->
-                match BrokerFlow.decodeTokenResponse (now ()) flow.TokenUrl flow.ClientId flow.Dialect json with
+                match BrokerFlow.decodeTokenResponse (now ()) flow.TokenUrl flow.ClientId flow.Dialect flow.Resource json with
                 | Error e -> return Error (sprintf "token response malformed: %s" e)
                 | Ok grant -> return! storeCredential flow.Target (BrokeredOAuth grant)
         }
@@ -335,7 +335,7 @@ let create
                 else observe (RefreshFailed (target, failure.Message))
                 return Error (sprintf "token refresh failed: %s" failure.Message)
             | Ok json ->
-                match BrokerFlow.decodeTokenResponse (now ()) grant.TokenUrl grant.ClientId grant.Dialect json with
+                match BrokerFlow.decodeTokenResponse (now ()) grant.TokenUrl grant.ClientId grant.Dialect grant.Resource json with
                 | Error e ->
                     observe (RefreshFailed (target, e))
                     return Error (sprintf "token refresh response malformed: %s" e)
@@ -402,31 +402,53 @@ let create
                             | Some refreshToken -> return! refreshOnce target grant refreshToken
         }
 
+    // The client a flow begins as: the one the session named, or, where it named none and an
+    // authorization server registers clients (RFC 7591), one registered there now for the
+    // redirect this flow uses. Registered per flow rather than remembered: the id is stored
+    // with the grant it was used for, which is all a refresh needs, and a server that forgot
+    // a client it issued is a server a remembered id would fail against anyway.
+    let clientFor (request: ControlWire.ConnectionBeginRequest) (flowRedirect: string) : Async<Result<string, string>> =
+        async {
+            match request.ClientId, request.Registration with
+            | "", Some registration ->
+                let body = ClientRegistration.request flowRedirect
+                match! ask (registration, { ContentType = "application/json"; Body = body }) with
+                | Error failure -> return Error (sprintf "client registration failed: %s" failure.Message)
+                | Ok json ->
+                    return ClientRegistration.clientIdOf json |> Result.mapError (sprintf "client registration answered malformed: %s")
+            | "", None -> return Error "no client id, and nowhere to register one"
+            | clientId, _ -> return Ok clientId
+        }
+
     { Begin =
         fun request ->
             async {
-                let verifier = randomVerifier ()
-                let state = randomVerifier ()
-                let! challenge = s256Challenge verifier |> Interop.awaitPromise
                 // Where the provider sends the code: the Manager's own public callback
                 // by default; a session-supplied URI when the provider's registered
                 // redirect set cannot include this Manager (completion arrives as a
                 // paste then — e.g. a provider-hosted code-display page).
                 let flowRedirect = defaultArg request.RedirectUri (redirectUri ())
-                pending.Add
-                    state
-                    { Verifier = verifier
-                      Target = request.Target
-                      TokenUrl = request.TokenUrl
-                      ClientId = request.ClientId
-                      Scopes = request.Scopes
-                      RedirectUri = flowRedirect
-                      Dialect = request.TokenDialect }
-                return
-                    Ok
-                        { ControlWire.ConnectionBeginResponse.AuthorizeUrl =
-                            BrokerFlow.authorizeUrl request.AuthorizeUrl request.ClientId flowRedirect request.Scopes state challenge
-                          ControlWire.ConnectionBeginResponse.State = state }
+                match! clientFor request flowRedirect with
+                | Error e -> return Error e
+                | Ok clientId ->
+                    let verifier = randomVerifier ()
+                    let state = randomVerifier ()
+                    let! challenge = s256Challenge verifier |> Interop.awaitPromise
+                    pending.Add
+                        state
+                        { Verifier = verifier
+                          Target = request.Target
+                          TokenUrl = request.TokenUrl
+                          ClientId = clientId
+                          Scopes = request.Scopes
+                          RedirectUri = flowRedirect
+                          Dialect = request.TokenDialect
+                          Resource = request.Resource }
+                    return
+                        Ok
+                            { ControlWire.ConnectionBeginResponse.AuthorizeUrl =
+                                BrokerFlow.authorizeUrl request.AuthorizeUrl clientId flowRedirect request.Scopes request.Resource state challenge
+                              ControlWire.ConnectionBeginResponse.State = state }
             }
       CompleteCallback =
         fun state code ->
@@ -475,7 +497,8 @@ let create
                             request.RefreshTokenExpiresIn |> Option.map (fun s -> issued.AddSeconds (float s))
                           TokenUrl = request.TokenUrl
                           ClientId = request.ClientId
-                          Dialect = request.TokenDialect }
+                          Dialect = request.TokenDialect
+                          Resource = None }
                     return! storeCredential request.Target (BrokeredOAuth grant)
             }
       Disconnect =

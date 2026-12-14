@@ -49,7 +49,8 @@ let private grant : OAuthGrant =
       RefreshExpiresAt = None
       TokenUrl = "http://token.example/oauth"
       ClientId = "client-1"
-      Dialect = FormEncoded }
+      Dialect = FormEncoded
+      Resource = None }
 
 // --- Pure: envelope codec ----------------------------------------------------------------
 
@@ -61,6 +62,10 @@ let private codecTests =
 
         testCase "oauth round-trips without refresh or expiry" <| fun () ->
             let credential = BrokeredOAuth { grant with RefreshToken = None; ExpiresAt = None }
+            Expect.equal (BrokeredCredentialCodec.toString credential |> BrokeredCredentialCodec.fromString |> expect) credential "identical"
+
+        testCase "a grant's resource survives the envelope" <| fun () ->
+            let credential = BrokeredOAuth { grant with Resource = Some "https://mcp.example/mcp" }
             Expect.equal (BrokeredCredentialCodec.toString credential |> BrokeredCredentialCodec.fromString |> expect) credential "identical"
 
         testCase "static round-trips" <| fun () ->
@@ -104,10 +109,16 @@ let private codecTests =
 
 let private now = DateTimeOffset.Parse "2026-07-28T10:00:00Z"
 
+/// A url's query, read as the form it is written as.
+let private queryOf (url: string) : Map<string, string> =
+    match url.IndexOf '?' with
+    | -1 -> Map.empty
+    | at -> Form.parse (url.Substring (at + 1))
+
 let private flowTests =
     testList "broker flow" [
         testCase "authorizeUrl carries the standard params and appends to an existing query" <| fun () ->
-            let url = BrokerFlow.authorizeUrl "https://p.example/authorize?code=true" "cid" "http://m/cb" "a b" "st" "ch"
+            let url = BrokerFlow.authorizeUrl "https://p.example/authorize?code=true" "cid" "http://m/cb" "a b" None "st" "ch"
             Expect.isTrue (url.StartsWith "https://p.example/authorize?code=true&") "appends with &"
             Expect.isTrue (url.Contains "response_type=code") "code flow"
             Expect.isTrue (url.Contains "client_id=cid") "client id"
@@ -116,11 +127,27 @@ let private flowTests =
             Expect.isTrue (url.Contains "state=st") "state"
             Expect.isTrue (url.Contains "code_challenge=ch") "challenge"
             Expect.isTrue (url.Contains "code_challenge_method=S256") "S256"
-            let bare = BrokerFlow.authorizeUrl "https://p.example/authorize" "cid" "r" "s" "st" "ch"
+            let bare = BrokerFlow.authorizeUrl "https://p.example/authorize" "cid" "r" "s" None "st" "ch"
             Expect.isTrue (bare.StartsWith "https://p.example/authorize?") "starts a query when none exists"
 
+        testCase "a flow's resource rides its authorize url" <| fun () ->
+            let url = BrokerFlow.authorizeUrl "https://p.example/authorize" "cid" "r" "s" (Some "https://mcp.example/mcp") "st" "ch"
+            Expect.equal (Map.tryFind "resource" (queryOf url)) (Some "https://mcp.example/mcp") "RFC 8707 §2.1"
+
+        testCase "a flow that names no scope asks for none, rather than an empty one" <| fun () ->
+            let url = BrokerFlow.authorizeUrl "https://p.example/authorize" "cid" "r" "" None "st" "ch"
+            Expect.isFalse ((queryOf url).ContainsKey "scope") "the server's default, RFC 6749 §3.3"
+
+        testCase "a flow's resource rides its code exchange" <| fun () ->
+            let exchange = BrokerFlow.exchangeRequest FormEncoded "cid" "http://m/cb" "ver" (Some "https://mcp.example/mcp") "st" "the-code"
+            Expect.equal (Map.tryFind "resource" (Form.parse exchange.Body)) (Some "https://mcp.example/mcp") "RFC 8707 §2.2"
+
+        testCase "a grant's resource rides its refresh" <| fun () ->
+            let refresh = BrokerFlow.refreshRequest { grant with Resource = Some "https://mcp.example/mcp" } "rt-1"
+            Expect.equal (Map.tryFind "resource" (Form.parse refresh.Body)) (Some "https://mcp.example/mcp") "every token request names it"
+
         testCase "grant bodies are standard form-encoded shapes" <| fun () ->
-            let exchange = BrokerFlow.exchangeRequest FormEncoded "cid" "http://m/cb" "ver" "st" "the-code"
+            let exchange = BrokerFlow.exchangeRequest FormEncoded "cid" "http://m/cb" "ver" None "st" "the-code"
             Expect.equal exchange.ContentType "application/x-www-form-urlencoded" "RFC 6749 §4.1.3"
             Expect.isTrue (exchange.Body.Contains "grant_type=authorization_code") "exchange grant"
             Expect.isTrue (exchange.Body.Contains "code_verifier=ver") "verifier"
@@ -135,7 +162,7 @@ let private flowTests =
             // The shape Anthropic's `/v1/oauth/token` requires — a form body there comes
             // back `invalid_request_error: "Invalid request format"`, which is what broke
             // every Claude sign-in at the paste step.
-            let exchange = BrokerFlow.exchangeRequest JsonEncoded "cid" "http://m/cb" "ver" "st" "the-code"
+            let exchange = BrokerFlow.exchangeRequest JsonEncoded "cid" "http://m/cb" "ver" None "st" "the-code"
             Expect.equal exchange.ContentType "application/json" "JSON content type"
             let decoded =
                 Decode.fromString
@@ -155,16 +182,16 @@ let private flowTests =
             Expect.isTrue (refresh.Body.StartsWith "{") "a JSON object, not a query string"
 
         testCase "token responses decode: full, minimal, and malformed" <| fun () ->
-            let full = BrokerFlow.decodeTokenResponse now "http://t" "cid" FormEncoded """{"access_token":"at","refresh_token":"rt","expires_in":3600}""" |> expect
+            let full = BrokerFlow.decodeTokenResponse now "http://t" "cid" FormEncoded None """{"access_token":"at","refresh_token":"rt","expires_in":3600}""" |> expect
             Expect.equal full.AccessToken "at" "access"
             Expect.equal full.RefreshToken (Some "rt") "refresh"
             Expect.equal full.ExpiresAt (Some (now.AddSeconds 3600.0)) "expiry from expires_in"
             Expect.equal full.TokenUrl "http://t" "token url captured"
-            let minimal = BrokerFlow.decodeTokenResponse now "http://t" "cid" JsonEncoded """{"access_token":"at"}""" |> expect
+            let minimal = BrokerFlow.decodeTokenResponse now "http://t" "cid" JsonEncoded None """{"access_token":"at"}""" |> expect
             Expect.equal minimal.RefreshToken None "no refresh"
             Expect.equal minimal.ExpiresAt None "no expiry"
             Expect.equal minimal.Dialect JsonEncoded "the dialect is captured for later refreshes"
-            Expect.isError (BrokerFlow.decodeTokenResponse now "http://t" "cid" FormEncoded """{"token":"x"}""") "missing access_token"
+            Expect.isError (BrokerFlow.decodeTokenResponse now "http://t" "cid" FormEncoded None """{"token":"x"}""") "missing access_token"
 
         testCase "needsRefresh: due inside the 5-minute margin, never for static or refreshless" <| fun () ->
             let expiring margin = BrokeredOAuth { grant with ExpiresAt = Some (now.AddSeconds margin) }
@@ -219,7 +246,7 @@ let private flowTests =
         testCase "pending flows are single-use and expire" <| fun () ->
             let mutable clock = 0L
             let pending = PendingFlows (fun () -> clock)
-            let flow = { Verifier = "v"; Target = target (UserScope alice); TokenUrl = "t"; ClientId = "c"; Scopes = "s"; RedirectUri = "r"; Dialect = FormEncoded }
+            let flow = { Verifier = "v"; Target = target (UserScope alice); TokenUrl = "t"; ClientId = "c"; Scopes = "s"; RedirectUri = "r"; Dialect = FormEncoded; Resource = None }
             pending.Add "st" flow
             Expect.equal (pending.Take "st") (Some flow) "first take"
             Expect.equal (pending.Take "st") None "single-use"
@@ -238,7 +265,9 @@ let private beginRequest : ControlWire.ConnectionBeginRequest =
       ClientId = "cid"
       Scopes = "a b"
       RedirectUri = None
-      TokenDialect = FormEncoded }
+      TokenDialect = FormEncoded
+      Resource = None
+      Registration = None }
 
 let private wireTests =
     testList "connection wire codecs" [
@@ -733,6 +762,12 @@ let private openEphemeral () =
         return expect (opened |> Result.mapError SecretStore.OpenError.describe)
     }
 
+/// RFC 7636's S256 of a verifier, computed here independently of the broker's own.
+let private s256Of (verifier: string) : Async<string> =
+    (webcrypto ()).subtle.digest ("SHA-256", Node.Api.buffer.Buffer.from (verifier, Node.Buffer.BufferEncoding.Ascii))
+    |> Promise.map (fun digest -> (bufferOverArrayBuffer digest).toString base64url)
+    |> Interop.awaitPromise
+
 let private brokerTests =
     testList "broker service" [
         testCaseAsync "begin → callback exchanges the code, stores the grant, and resolve returns it" <|
@@ -754,6 +789,91 @@ let private brokerTests =
                 Expect.equal (expect resolved) (OAuthConnection, "at-1") "resolves the access token"
                 let! replayed = broker.CompleteCallback began.State "another-code"
                 Expect.isError replayed "single-use state"
+            }
+
+        testCaseAsync "the code is exchanged with the verifier whose challenge the authorize url carried" <|
+            async {
+                let! endpoint = startTokenEndpoint ()
+                let! store = openEphemeral ()
+                let broker = Broker.create (fun () -> "http://m/cb") store.Connections ignore noGrantRetries
+                let! began = broker.Begin { beginRequest with TokenUrl = endpoint.Url }
+                let began = expect began
+                let! completed = broker.CompleteCallback began.State "the-code"
+                expect (completed |> Result.map ignore)
+                let challenge = Map.tryFind "code_challenge" (queryOf began.AuthorizeUrl)
+                let! derived = s256Of (Form.parse endpoint.Requests.[0]).["code_verifier"]
+                Expect.equal challenge (Some derived) "RFC 7636 §4.6: S256(verifier) is the challenge"
+            }
+
+        testCaseAsync "a begin with no client id registers one, and begins as it" <|
+            async {
+                let! registration = startTokenEndpoint ()
+                registration.SetResponse """{"client_id":"dyn-1"}"""
+                let! store = openEphemeral ()
+                let broker = Broker.create (fun () -> "http://m/cb") store.Connections ignore noGrantRetries
+                let! began = broker.Begin { beginRequest with ClientId = ""; Registration = Some registration.Url }
+                Expect.equal (Map.tryFind "client_id" (queryOf (expect began).AuthorizeUrl)) (Some "dyn-1") "the registered client"
+            }
+
+        testCaseAsync "a registration asks for the broker's own redirect, as a client with no secret" <|
+            async {
+                let! registration = startTokenEndpoint ()
+                registration.SetResponse """{"client_id":"dyn-1"}"""
+                let! store = openEphemeral ()
+                let broker = Broker.create (fun () -> "http://manager.local/connections/callback") store.Connections ignore noGrantRetries
+                let! _ = broker.Begin { beginRequest with ClientId = ""; Registration = Some registration.Url }
+                let asked =
+                    Decode.fromString
+                        (Decode.object (fun get ->
+                            get.Required.Field "redirect_uris" (Decode.list Decode.string),
+                            get.Required.Field "token_endpoint_auth_method" Decode.string))
+                        registration.Requests.[0]
+                Expect.equal asked (Ok ([ "http://manager.local/connections/callback" ], "none")) "RFC 7591, a public client"
+            }
+
+        testCaseAsync "a begin with no client id and nowhere to register one is refused" <|
+            async {
+                let! store = openEphemeral ()
+                let broker = Broker.create (fun () -> "http://m/cb") store.Connections ignore noGrantRetries
+                let! began = broker.Begin { beginRequest with ClientId = ""; Registration = None }
+                Expect.isError began "no client to begin as"
+            }
+
+        testCaseAsync "a flow's resource is stored with the grant it got, for every refresh after" <|
+            async {
+                let! endpoint = startTokenEndpoint ()
+                let! store = openEphemeral ()
+                let broker = Broker.create (fun () -> "http://m/cb") store.Connections ignore noGrantRetries
+                let request = { beginRequest with TokenUrl = endpoint.Url; Resource = Some "https://mcp.example/mcp" }
+                let! began = broker.Begin request
+                let! _ = broker.CompleteCallback (expect began).State "the-code"
+                let! raw = store.Connections.Resolve request.Target
+                let resource =
+                    match raw with
+                    | Ok (Some value) ->
+                        match BrokeredCredentialCodec.fromString value with
+                        | Ok (BrokeredOAuth grant) -> grant.Resource
+                        | _ -> None
+                    | _ -> None
+                Expect.equal resource (Some "https://mcp.example/mcp") "the grant knows its audience"
+            }
+
+        testCaseAsync "an MCP connection's key comes back from a resolve as the entry it was put as" <|
+            async {
+                let! store = openEphemeral ()
+                let broker = Broker.create (fun () -> "http://m/cb") store.Connections ignore noGrantRetries
+                let server = McpServerName.create "linear" |> expect
+                let id : ConnectionId = { Scope = UserScope alice; Name = McpConnection.storageName server }
+                let header = McpAuthHeader.create "X-Api-Key" |> expect
+                let entry : McpConnectionEntry<string> =
+                    { Endpoint = { Url = "https://mcp.example/mcp"; Header = header }; Credential = Some "k-1" }
+                let! put = broker.Put id (Codec.toString (Codec.mcpConnectionEntry Codec.string) entry)
+                expect put
+                let! resolved = broker.Resolve id
+                let back =
+                    resolved
+                    |> Result.bind (fun (_, value) -> Codec.fromString (Codec.mcpConnectionEntry Codec.string) value)
+                Expect.equal back (Ok entry) "the endpoint and the key, together"
             }
 
         testCaseAsync "a json-dialect provider gets JSON on both the exchange and the refresh" <|
@@ -783,7 +903,8 @@ let private brokerTests =
                           RefreshExpiresAt = None
                           TokenUrl = endpoint.Url
                           ClientId = "cid"
-                          Dialect = JsonEncoded }
+                          Dialect = JsonEncoded
+                          Resource = None }
                 let! seeded = store.Connections.Set request.Target (BrokeredCredentialCodec.toString stored)
                 expect (seeded |> Result.map ignore)
                 let! resolved = broker.Resolve request.Target
@@ -876,7 +997,8 @@ let private brokerTests =
                           RefreshExpiresAt = None
                           TokenUrl = endpoint.Url
                           ClientId = "cid"
-                          Dialect = FormEncoded }
+                          Dialect = FormEncoded
+                          Resource = None }
                 let! _ = store.Connections.Set t (BrokeredCredentialCodec.toString stale)
                 endpoint.SetResponse """{"access_token":"at-fresh","expires_in":3600}"""
                 let! resolved = broker.Resolve t
@@ -910,7 +1032,8 @@ let private brokerTests =
                           RefreshExpiresAt = None
                           TokenUrl = endpoint.Url
                           ClientId = "cid"
-                          Dialect = FormEncoded }
+                          Dialect = FormEncoded
+                          Resource = None }
                 let! _ = store.Connections.Set t (BrokeredCredentialCodec.toString stale)
                 let! _ = store.Offline.Set t (Some OfflineGrant.AllMySessions)
                 endpoint.SetResponse """{"access_token":"at-fresh","expires_in":3600}"""
@@ -937,7 +1060,8 @@ let private brokerTests =
                           RefreshExpiresAt = None
                           TokenUrl = endpoint.Url
                           ClientId = "cid"
-                          Dialect = FormEncoded }
+                          Dialect = FormEncoded
+                          Resource = None }
                 let! _ = store.Connections.Set t (BrokeredCredentialCodec.toString stale)
                 endpoint.SetResponse "refused"
                 let! resolved = broker.Resolve t
@@ -978,7 +1102,8 @@ let private brokerTests =
                           RefreshExpiresAt = None
                           TokenUrl = endpoint.Url
                           ClientId = "cid"
-                          Dialect = FormEncoded }
+                          Dialect = FormEncoded
+                          Resource = None }
                 let! _ = store.Connections.Set t (BrokeredCredentialCodec.toString due)
                 endpoint.FailNext 2
                 endpoint.SetResponse """{"access_token":"at-fresh","refresh_token":"rt-2","expires_in":3600}"""
@@ -1004,7 +1129,8 @@ let private brokerTests =
                           RefreshExpiresAt = None
                           TokenUrl = endpoint.Url
                           ClientId = "cid"
-                          Dialect = FormEncoded }
+                          Dialect = FormEncoded
+                          Resource = None }
                 let! _ = store.Connections.Set t (BrokeredCredentialCodec.toString due)
                 endpoint.SetResponse "error=invalid_grant"
                 let! resolved = broker.Resolve t
@@ -1027,7 +1153,8 @@ let private brokerTests =
                           RefreshExpiresAt = None
                           TokenUrl = endpoint.Url
                           ClientId = "cid"
-                          Dialect = FormEncoded }
+                          Dialect = FormEncoded
+                          Resource = None }
                 let! _ = store.Connections.Set t (BrokeredCredentialCodec.toString due)
                 endpoint.SetResponse "error=invalid_grant"
                 let! resolved = broker.Resolve t
@@ -1091,7 +1218,8 @@ let private brokerTests =
                           RefreshExpiresAt = Some (DateTimeOffset.UtcNow.AddSeconds -1.0)
                           TokenUrl = endpoint.Url
                           ClientId = "cid"
-                          Dialect = FormEncoded }
+                          Dialect = FormEncoded
+                          Resource = None }
                 let! _ = store.Connections.Set t (BrokeredCredentialCodec.toString finished)
                 let! resolved = broker.Resolve t
                 match resolved with
@@ -1121,7 +1249,8 @@ let private brokerTests =
                           RefreshExpiresAt = Some (DateTimeOffset.UtcNow.AddSeconds -1.0)
                           TokenUrl = endpoint.Url
                           ClientId = "cid"
-                          Dialect = FormEncoded }
+                          Dialect = FormEncoded
+                          Resource = None }
                 let! _ = store.Connections.Set t (BrokeredCredentialCodec.toString finished)
                 match! broker.Resolve t with
                 | Error reason -> Expect.stringContains reason ". Sign in again." "the refusal says what to DO"
@@ -1203,7 +1332,8 @@ let private brokerTests =
                                   RefreshExpiresAt = Some (DateTimeOffset.UtcNow.AddSeconds -1.0)
                                   TokenUrl = "http://t"
                                   ClientId = "cid"
-                                  Dialect = FormEncoded }))
+                                  Dialect = FormEncoded
+                                  Resource = None }))
                 let! _ = store.Connections.Set live (BrokeredCredentialCodec.toString (BrokeredStatic "ghp_ok"))
                 let! list = broker.StatusOf offlineOff [ dead; live ]
                 let healthOf id =
@@ -1229,7 +1359,8 @@ let private brokerTests =
                           RefreshExpiresAt = None
                           TokenUrl = endpoint.Url
                           ClientId = "cid"
-                          Dialect = FormEncoded }
+                          Dialect = FormEncoded
+                          Resource = None }
                 let! _ = store.Connections.Set t (BrokeredCredentialCodec.toString stale)
                 endpoint.SetResponse """{"access_token":"at-fresh","refresh_token":"rt-fresh","expires_in":3600}"""
                 // A provider that rotates spends the refresh token it answers for. Two

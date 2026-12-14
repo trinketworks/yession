@@ -1602,4 +1602,183 @@ let private personTurnTests =
         }
     ]
 
-let tests = testList "Mcp" [ nameTests; profileTests; noteTests; urlTests; resolveTests; storeTests; peopleProfileTests; personTurnTests ]
+// ---------------------------------------------------------------------------------------
+// Signing in to a person's server: from its address to a begin request (RFC 9728, RFC 8414,
+// RFC 7591, RFC 8707). Pure: the documents are a map, and `get` remembers what it was asked.
+// ---------------------------------------------------------------------------------------
+
+open Yession.Manager
+
+let private signInTests =
+    let server = "https://mcp.example/mcp"
+    let resourceDoc (resource: string) (issuer: string) =
+        sprintf """{"resource":"%s","authorization_servers":["%s"],"scopes_supported":["read","write"]}""" resource issuer
+    let issuerDoc (issuer: string) (token: string) (methods: string) (registration: string option) =
+        sprintf
+            """{"issuer":"%s","authorization_endpoint":"%s/authorize","token_endpoint":"%s","code_challenge_methods_supported":%s%s}"""
+            issuer issuer token methods
+            (match registration with Some r -> sprintf ""","registration_endpoint":"%s" """ r | None -> "")
+    /// The documents a well-behaved server and its authorization server publish.
+    let published =
+        [ "https://mcp.example/.well-known/oauth-protected-resource", resourceDoc server "https://auth.example"
+          "https://auth.example/.well-known/oauth-authorization-server",
+          issuerDoc "https://auth.example" "https://auth.example/token" """["S256"]""" (Some "https://auth.example/register") ]
+    /// A `get` over `documents`, answering 404 for anything else and remembering each url.
+    let over (documents: (string * string) list) =
+        let asked = ResizeArray<string> ()
+        let get (url: string) =
+            async {
+                asked.Add url
+                match List.tryFind (fst >> (=) url) documents with
+                | Some (_, body) -> return Ok (200, body)
+                | None -> return Ok (404, "")
+            }
+        asked, get
+    let discover documents challenge =
+        let _, get = over documents
+        McpSignIn.discover McpPeoplePolicy.none get server challenge
+    let replacing (url: string) (body: string) =
+        published |> List.map (fun (u, b) -> if u = url then u, body else u, b)
+
+    testList "signing in to a person's server" [
+
+        test "a Bearer challenge's parameters are read, quoted or bare" {
+            let parsed = BearerChallenge.parse """Bearer realm="mcp", error=invalid_token, scope="read write" """
+            Expect.equal
+                parsed
+                (Some (Map.ofList [ "realm", "mcp"; "error", "invalid_token"; "scope", "read write" ]))
+                "each parameter, unquoted"
+        }
+
+        test "a header without a Bearer challenge has no parameters to read" {
+            Expect.equal (BearerChallenge.parse """Basic realm="mcp" """) None "another scheme's are not Bearer's"
+        }
+
+        test "a resource's metadata is looked for under its path, then at the root" {
+            Expect.equal
+                (OAuthDiscovery.protectedResourceUrls "https://mcp.example/mcp/")
+                [ "https://mcp.example/.well-known/oauth-protected-resource/mcp"
+                  "https://mcp.example/.well-known/oauth-protected-resource" ]
+                "RFC 9728's insertion first"
+        }
+
+        test "an issuer with a path is looked up as RFC 8414, then OpenID Connect, inserted and appended" {
+            Expect.equal
+                (OAuthDiscovery.authorizationServerUrls "https://auth.example/tenant")
+                [ "https://auth.example/.well-known/oauth-authorization-server/tenant"
+                  "https://auth.example/.well-known/openid-configuration/tenant"
+                  "https://auth.example/tenant/.well-known/openid-configuration" ]
+                "the three places, in order"
+        }
+
+        test "a resource covers its server and what is below it, never a sibling path" {
+            let verdicts =
+                [ "https://mcp.example"; "https://mcp.example/mcp"; "https://mcp.example/m"; "https://other.example/mcp" ]
+                |> List.map (fun resource -> OAuthDiscovery.covers resource server)
+            Expect.equal verdicts [ true; true; false; false ] "the origin, then whole segments"
+        }
+
+        testCaseAsync "a server's address leads to where to sign in, and as what" <|
+            async {
+                let! found = discover published None
+                Expect.equal
+                    found
+                    (Ok
+                        { Resource = server
+                          Issuer = "https://auth.example"
+                          AuthorizeUrl = "https://auth.example/authorize"
+                          TokenUrl = "https://auth.example/token"
+                          RegistrationUrl = "https://auth.example/register"
+                          Scopes = "read write" })
+                    "the resource's metadata, then its authorization server's"
+            }
+
+        testCaseAsync "the challenge's pointer and scope are what a server that gives them is asked by" <|
+            async {
+                let pointer = "https://mcp.example/meta/here"
+                let documents = (pointer, resourceDoc server "https://auth.example") :: published.Tail
+                let challenge = sprintf """Bearer resource_metadata="%s", scope="read" """ pointer
+                let! found = discover documents (Some challenge)
+                let plan = expect found
+                Expect.equal plan.Scopes "read" "the challenge's scope, not every scope the server lists"
+            }
+
+        testCaseAsync "a metadata pointer to this host's own network is refused before it is asked" <|
+            async {
+                let asked, get = over published
+                let challenge = Some """Bearer resource_metadata="http://127.0.0.1:9/meta" """
+                let! outcome = McpSignIn.discover McpPeoplePolicy.none get server challenge
+                Expect.equal (Result.isError outcome, List.ofSeq asked) (true, []) "nothing on the loopback was fetched"
+            }
+
+        testCaseAsync "a token endpoint on this host's own network is refused, so the broker never posts there" <|
+            async {
+                let documents =
+                    replacing
+                        "https://auth.example/.well-known/oauth-authorization-server"
+                        (issuerDoc "https://auth.example" "http://10.0.0.5/token" """["S256"]""" (Some "https://auth.example/register"))
+                let! found = discover documents None
+                Expect.equal
+                    found
+                    (Error (McpSignInFailure.Refused (McpUrlRefusal.NotHttps "http://10.0.0.5/token")))
+                    "the endpoint is judged as the server was"
+            }
+
+        testCaseAsync "a server whose metadata names another server's resource is refused" <|
+            async {
+                let documents =
+                    replacing "https://mcp.example/.well-known/oauth-protected-resource" (resourceDoc "https://other.example/mcp" "https://auth.example")
+                let! found = discover documents None
+                Expect.equal
+                    found
+                    (Error (McpSignInFailure.WrongResource (server, "https://other.example/mcp")))
+                    "a token for another audience is not asked for"
+            }
+
+        testCaseAsync "an authorization server that does not offer PKCE with S256 is refused" <|
+            async {
+                let documents =
+                    replacing
+                        "https://auth.example/.well-known/oauth-authorization-server"
+                        (issuerDoc "https://auth.example" "https://auth.example/token" """["plain"]""" (Some "https://auth.example/register"))
+                let! found = discover documents None
+                Expect.equal found (Error (McpSignInFailure.NoPkce "https://auth.example")) "S256 or nothing"
+            }
+
+        testCaseAsync "an authorization server answering as another issuer is refused" <|
+            async {
+                let documents =
+                    replacing
+                        "https://auth.example/.well-known/oauth-authorization-server"
+                        (issuerDoc "https://evil.example" "https://auth.example/token" """["S256"]""" (Some "https://auth.example/register"))
+                let! found = discover documents None
+                Expect.equal
+                    found
+                    (Error (McpSignInFailure.WrongIssuer ("https://auth.example", "https://evil.example")))
+                    "RFC 8414 §3.3"
+            }
+
+        testCaseAsync "an authorization server that registers no clients is refused" <|
+            async {
+                let documents =
+                    replacing
+                        "https://auth.example/.well-known/oauth-authorization-server"
+                        (issuerDoc "https://auth.example" "https://auth.example/token" """["S256"]""" None)
+                let! found = discover documents None
+                Expect.equal found (Error (McpSignInFailure.NoRegistration "https://auth.example")) "no client to be"
+            }
+
+        testCaseAsync "a plan begins as a client to be registered, for the server as the resource" <|
+            async {
+                let! found = discover published None
+                let plan = expect found
+                let target : ConnectionId = { Scope = UserScope (user "alice"); Name = McpConnection.storageName (McpServerName.create "linear" |> expect) }
+                let request = McpSignIn.beginRequest target plan
+                Expect.equal
+                    (request.ClientId, request.Registration, request.Resource)
+                    ("", Some "https://auth.example/register", Some server)
+                    "the broker registers, and asks for this server's token"
+            }
+    ]
+
+let tests = testList "Mcp" [ nameTests; profileTests; noteTests; urlTests; resolveTests; storeTests; peopleProfileTests; personTurnTests; signInTests ]

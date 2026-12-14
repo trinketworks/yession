@@ -65,7 +65,9 @@ let beginRequest (target: ConnectionId) : ControlWire.ConnectionBeginRequest =
       ClientId = envOr "YESSION_CLAUDE_CLIENT_ID" clientId
       Scopes = scopes
       RedirectUri = Some (envOr "YESSION_CLAUDE_REDIRECT_URI" redirectUri)
-      TokenDialect = JsonEncoded }
+      TokenDialect = JsonEncoded
+      Resource = None
+      Registration = None }
 
 /// Validate a pasted static credential: a `claude setup-token` token
 /// (`sk-ant-oat01-…`) or a Console API key (`sk-ant-…`). Anything else is a paste

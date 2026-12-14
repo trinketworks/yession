@@ -78,7 +78,12 @@ type OAuthGrant =
       RefreshExpiresAt : DateTimeOffset option
       TokenUrl : string
       ClientId : string
-      Dialect : TokenRequestDialect }
+      Dialect : TokenRequestDialect
+      /// The resource the grant is for (RFC 8707), where the flow named one: an MCP server's
+      /// own identifier. Repeated on every refresh, because a token minted without it is a
+      /// token for whatever audience the server picks, and the MCP authorization spec asks for
+      /// it on every token request.
+      Resource : string option }
 
 /// What the broker stores: brokered OAuth tokens it can refresh, or a pasted static
 /// token/key it returns verbatim and never touches.
@@ -98,7 +103,8 @@ module BrokeredCredentialCodec =
                       "refreshExpiresAt", Encode.option Codec.timestamp.Encode g.RefreshExpiresAt
                       "tokenUrl", Encode.string g.TokenUrl
                       "clientId", Encode.string g.ClientId
-                      "dialect", TokenRequestDialect.codec.Encode g.Dialect ]
+                      "dialect", TokenRequestDialect.codec.Encode g.Dialect
+                      "resource", Encode.option Encode.string g.Resource ]
           Decode =
             Decode.object (fun get ->
                 { OAuthGrant.AccessToken = get.Required.Field "accessToken" Decode.string
@@ -111,7 +117,9 @@ module BrokeredCredentialCodec =
                     |> Option.flatten
                   OAuthGrant.TokenUrl = get.Required.Field "tokenUrl" Decode.string
                   OAuthGrant.ClientId = get.Required.Field "clientId" Decode.string
-                  OAuthGrant.Dialect = TokenRequestDialect.field "dialect" get }) }
+                  OAuthGrant.Dialect = TokenRequestDialect.field "dialect" get
+                  // Absent on every grant stored before resources existed, which named none.
+                  OAuthGrant.Resource = get.Optional.Field "resource" (Decode.option Decode.string) |> Option.flatten }) }
 
     let credential : Codec<BrokeredCredential> =
         { Encode =
@@ -143,6 +151,7 @@ module BrokerFlow =
         (clientId: string)
         (redirectUri: string)
         (scopes: string)
+        (resource: string option)
         (state: string)
         (challenge: string)
         : string =
@@ -153,13 +162,18 @@ module BrokerFlow =
         // RFC 6749 §3.1 says so in as many words — so they are written by the same writer
         // (`Access.Form`), rather than by a copy of it that lived here.
         + Form.encode
-            [ "response_type", "code"
-              "client_id", clientId
-              "redirect_uri", redirectUri
-              "scope", scopes
-              "state", state
-              "code_challenge", challenge
-              "code_challenge_method", "S256" ]
+            [ yield "response_type", "code"
+              yield "client_id", clientId
+              yield "redirect_uri", redirectUri
+              // No scope at all, rather than an empty one, where the flow names none: RFC 6749
+              // §3.3 leaves the default to the server, and `scope=` asks for nothing.
+              if scopes <> "" then yield "scope", scopes
+              yield "state", state
+              yield "code_challenge", challenge
+              yield "code_challenge_method", "S256"
+              match resource with
+              | Some resource -> yield "resource", resource
+              | None -> () ]
 
     /// The same parameters in whichever dialect the provider speaks. The parameter NAMES
     /// are the standard ones in both — only the envelope differs.
@@ -187,6 +201,7 @@ module BrokerFlow =
         (clientId: string)
         (redirectUri: string)
         (verifier: string)
+        (resource: string option)
         (state: string)
         (code: string)
         : TokenRequest =
@@ -197,6 +212,9 @@ module BrokerFlow =
               yield "redirect_uri", redirectUri
               yield "client_id", clientId
               yield "code_verifier", verifier
+              match resource with
+              | Some resource -> yield "resource", resource
+              | None -> ()
               match dialect with
               | JsonEncoded -> yield "state", state
               | FormEncoded -> () ]
@@ -206,9 +224,12 @@ module BrokerFlow =
     let refreshRequest (grant: OAuthGrant) (refreshToken: string) : TokenRequest =
         encoded
             grant.Dialect
-            [ "grant_type", "refresh_token"
-              "refresh_token", refreshToken
-              "client_id", grant.ClientId ]
+            [ yield "grant_type", "refresh_token"
+              yield "refresh_token", refreshToken
+              yield "client_id", grant.ClientId
+              match grant.Resource with
+              | Some resource -> yield "resource", resource
+              | None -> () ]
 
     /// Decode a standard token response (`access_token`, optional `refresh_token`,
     /// optional `expires_in` seconds) into a stored grant.
@@ -217,6 +238,7 @@ module BrokerFlow =
         (tokenUrl: string)
         (clientId: string)
         (dialect: TokenRequestDialect)
+        (resource: string option)
         (json: string)
         : Result<OAuthGrant, string> =
         let decoder =
@@ -231,7 +253,8 @@ module BrokerFlow =
                     |> Option.map (fun seconds -> now.AddSeconds seconds)
                   OAuthGrant.TokenUrl = tokenUrl
                   OAuthGrant.ClientId = clientId
-                  OAuthGrant.Dialect = dialect })
+                  OAuthGrant.Dialect = dialect
+                  OAuthGrant.Resource = resource })
         Decode.fromString decoder json
 
     /// A refresh response may omit `refresh_token`; the previous one stays valid then
@@ -318,7 +341,10 @@ type PendingFlow =
       RedirectUri : string
       /// The dialect the session declared at begin; the exchange (and every later
       /// refresh, through the grant) speaks it.
-      Dialect : TokenRequestDialect }
+      Dialect : TokenRequestDialect
+      /// The resource the session named at begin (RFC 8707); the exchange repeats it, and so
+      /// does every refresh, through the grant.
+      Resource : string option }
 
 /// Flows redirected to a provider and not yet called back. Single-use and short-lived
 /// (10 minutes — the human is clicking through a consent screen, not parking a tab);
