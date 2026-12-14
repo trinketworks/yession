@@ -886,14 +886,14 @@ module View =
 
     /// Where a row's credential reaches, in the words of the reach choice that put it there.
     let private reachLabel (scopeChoice: string) (owner: SharedOwner option) : string =
-        if scopeChoice = "session" then "this session"
+        if scopeChoice = "session" then "everyone in this session"
         else (sharedScopeLabel owner).ToLowerInvariant ()
 
     /// The page's sentence about whose connections a turn uses. A turn runs on the connections
-    /// of the person who started it, so the list is this reader's alone, and the person beside
-    /// them reads their own.
+    /// of the person who started it, except one made for everyone in this session, which every
+    /// turn here uses ahead of the starter's own (`turnTargets` puts the session's scope first).
     let private connectionsIntro : TemplateResult =
-        html $"""<span class="{Style.connectionsIntro}">Used in turns you start. Others here use their own.</span>"""
+        html $"""<span class="{Style.connectionsIntro}">Used in turns you start. One for everyone in this session is used in every turn here.</span>"""
 
     /// A row of "yours": one service's credential under one reach. Its name and where it
     /// reaches, its state, and when it needs signing in again, why and the way to.
@@ -1051,7 +1051,7 @@ module View =
               <select id="claude-scope" class="{Style.fieldSelect}" data-claude-scope aria-label="Use Claude in"
                       @change={EvVal(fun v -> dispatch (ClaudeScopeChosen v))}>
                 <option value="mine" ?selected={claude.Scope = "mine"}>{sharedScopeLabel (claude.Status |> Option.map (fun panel -> panel.Owner))}</option>
-                <option value="session" ?selected={claude.Scope = "session"}>This session only</option>
+                <option value="session" ?selected={claude.Scope = "session"}>Everyone in this session</option>
               </select>
               <span class="{Style.fieldSelectMark}">{Icon.caret}</span>
             </div>"""
@@ -1063,7 +1063,7 @@ module View =
               <select id="github-scope" class="{Style.fieldSelect}" data-github-scope aria-label="Use GitHub in"
                       @change={EvVal(fun v -> dispatch (GitHubScopeChosen v))}>
                 <option value="mine" ?selected={github.Scope = "mine"}>{sharedScopeLabel (github.Status |> Option.map (fun panel -> panel.Owner))}</option>
-                <option value="session" ?selected={github.Scope = "session"}>This session only</option>
+                <option value="session" ?selected={github.Scope = "session"}>Everyone in this session</option>
               </select>
               <span class="{Style.fieldSelectMark}">{Icon.caret}</span>
             </div>"""
