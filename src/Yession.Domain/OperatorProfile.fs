@@ -2,6 +2,7 @@ namespace Yession.Domain.Sandboxes
 
 open System
 open Yession.Domain
+open Yession.Domain.Access
 open Yession.Domain.Agent
 open Yession.Domain.Tools
 
@@ -88,7 +89,11 @@ type ProfileFile =
       Container : ContainerCeiling
       /// The MCP servers every session on this host connects to (`mcp:`). In the order the
       /// file names them, and unique by name because the file keys them by name.
-      Mcp : McpServerRef list }
+      Mcp : McpServerRef list
+      /// Which hosts on this host's own networks a person may connect an MCP server of their
+      /// own at (`mcp-people:`). None, unless the operator names them: a person names public
+      /// https servers only (`McpPeoplePolicy.judge`).
+      McpPeople : McpPeoplePolicy }
 
 module ProfileFile =
 
@@ -99,4 +104,5 @@ module ProfileFile =
           Sandboxes = Map.empty
           Maintenance = Map.empty
           Container = ContainerCeiling.none
-          Mcp = [] }
+          Mcp = []
+          McpPeople = McpPeoplePolicy.none }

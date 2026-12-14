@@ -1,0 +1,439 @@
+namespace Yession.Domain.Access
+
+open System
+open Yession.Domain
+open Yession.Domain.Sandboxes
+open Yession.Domain.Tools
+
+// ---------------------------------------------------------------------------------------
+// A person's own MCP servers.
+//
+// The host's servers are the operator's (`mcp:` in the profile, `McpServerRef`), and every
+// turn on the host has them. A person may also connect a server of their own, by its url and
+// with their own credential: Linear, Notion, one their team runs. That is a CONNECTION, kept
+// in the store's connection partition like a Claude or GitHub sign-in
+// (docs/decisions/2026-10-26-secrets-and-connections-are-two-families.md), not a new store.
+//
+// Three rules, each a type or one function here:
+//
+//   * Only somebody verified adds one (`McpConnection.add` takes a `CredentialOwner`, which a
+//     peer never has: `CredentialOwner.ofPrincipal`).
+//   * A turn sees the host's servers and the connections its own party reaches, and no one
+//     else's (`McpResolution.resolve`). Alice's server is never in Bob's turn.
+//   * A person names a public https server. A loopback, link-local or private address is the
+//     operator's to open, by host (`McpPeoplePolicy`): otherwise a person could use the
+//     session process to reach what only this host can.
+//
+// Nothing here talks to a server or a store. The session's per-turn registry, the broker's
+// sign-in and the page that adds one are their own changes, and they call these.
+// ---------------------------------------------------------------------------------------
+
+/// The request header a credential rides in to a server: `Authorization` unless the server
+/// asks for another (an `X-Api-Key`). A field NAME, so it is held to what HTTP lets a name be
+/// (RFC 9110 §5.6.2, a token), and never a header a client cannot set for itself.
+type McpAuthHeader = private McpAuthHeader of string
+
+module McpAuthHeader =
+
+    /// Where a bearer token goes, and what an OAuth sign-in always uses.
+    let authorization : McpAuthHeader = McpAuthHeader "Authorization"
+
+    let private tchar (c: char) =
+        (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || "!#$%&'*+-.^_`|~".IndexOf c >= 0
+
+    /// Headers the transport owns. A credential written over one of these would be the
+    /// session's request saying something else about itself, not a credential.
+    let private owned =
+        [ "host"; "content-length"; "content-type"; "transfer-encoding"; "connection"; "accept"
+          McpProtocol.SessionIdHeader; McpProtocol.VersionHeader ]
+
+    let create (raw: string) : Result<McpAuthHeader, string> =
+        match Option.ofObj raw |> Option.map (fun r -> r.Trim ()) with
+        | None | Some "" -> Error "a header name cannot be empty"
+        | Some name when not (name |> Seq.forall tchar) -> Error (sprintf "'%s' is not a header name" name)
+        | Some name when List.contains (name.ToLowerInvariant ()) owned ->
+            Error (sprintf "'%s' is a header the connection itself sets, not one a credential can ride in" name)
+        | Some name -> Ok (McpAuthHeader name)
+
+    let value (McpAuthHeader name) = name
+
+/// Where a person's server answers, and the header its credential rides in. The url is the
+/// one the person wrote; whether it may be used is `McpPeoplePolicy.judge`'s, asked again on
+/// every resolve, so an operator who closes a host closes it for connections already made.
+type McpEndpoint = { Url : string; Header : McpAuthHeader }
+
+/// Why a url is not one a person may connect.
+[<RequireQualifiedAccess>]
+type McpUrlRefusal =
+    /// Not an absolute url, or a host written in a form this does not read (a number for an
+    /// address, a percent escape, a character no host name has). Refused rather than guessed
+    /// at, because what the session would dial is what a browser's url parser makes of it,
+    /// and `0x7f.1` is 127.0.0.1 to that parser.
+    | NotAUrl of url: string
+    | NotHttps of url: string
+    /// Loopback, link-local, private or unspecified, and not a host the operator opened.
+    | PrivateHost of host: string
+
+module McpUrlRefusal =
+
+    let describe (refusal: McpUrlRefusal) : string =
+        match refusal with
+        | McpUrlRefusal.NotAUrl url -> sprintf "'%s' is not a server address (an absolute https url)" url
+        | McpUrlRefusal.NotHttps url -> sprintf "'%s' is not https. A server you connect is reached over https" url
+        | McpUrlRefusal.PrivateHost host ->
+            sprintf "%s is an address on this host's own network. Only the operator can open one (mcp-people in the profile)" host
+
+/// A host as the policy judges it: a name, or an address in its one canonical spelling.
+type private HostAddress =
+    | HostName of string
+    | HostV4 of byte * byte * byte * byte
+    | HostV6 of uint16 list
+
+module private HostAddress =
+
+    let private digits (s: string) = s <> "" && s |> Seq.forall Char.IsDigit
+
+    let private hexDigit (c: char) : int option =
+        if c >= '0' && c <= '9' then Some (int c - int '0')
+        elif c >= 'a' && c <= 'f' then Some (int c - int 'a' + 10)
+        elif c >= 'A' && c <= 'F' then Some (int c - int 'A' + 10)
+        else None
+
+    let private isHex (s: string) = s |> Seq.forall (hexDigit >> Option.isSome)
+
+    /// A dotted quad in decimal, each part 0-255 with no leading zero. Anything else that
+    /// ends in a number is an address in a spelling a url parser reads differently from how
+    /// it looks (`010` octal, `0x7f` hex, `2130706433` one number), and is refused.
+    let private v4 (s: string) : (byte * byte * byte * byte) option =
+        match s.Split '.' with
+        | [| a; b; c; d |] ->
+            let part (p: string) =
+                if digits p && p.Length <= 3 && (p = "0" || not (p.StartsWith "0")) then
+                    let n = int p
+                    if n <= 255 then Some (byte n) else None
+                else None
+            match part a, part b, part c, part d with
+            | Some a, Some b, Some c, Some d -> Some (a, b, c, d)
+            | _ -> None
+        | _ -> None
+
+    let private hexGroup (g: string) : uint16 option =
+        if g.Length >= 1 && g.Length <= 4 && isHex g then
+            Some (g |> Seq.fold (fun n c -> n * 16 + (hexDigit c |> Option.defaultValue 0)) 0 |> uint16)
+        else None
+
+    /// Eight groups, with `::` expanded and a trailing dotted quad read as the last two.
+    let private v6 (s: string) : uint16 list option =
+        let groups (part: string) : uint16 list option =
+            if part = "" then Some []
+            else
+                let pieces = part.Split ':' |> List.ofArray
+                let last = List.last pieces
+                let head = pieces |> List.take (pieces.Length - 1)
+                let tail =
+                    match v4 last with
+                    | Some (a, b, c, d) -> Some [ uint16 a * 256us + uint16 b; uint16 c * 256us + uint16 d ]
+                    | None -> hexGroup last |> Option.map List.singleton
+                let read = head |> List.map hexGroup
+                if read |> List.forall Option.isSome then tail |> Option.map (fun t -> (read |> List.choose id) @ t)
+                else None
+        match s.IndexOf "::" with
+        | -1 -> groups s |> Option.filter (fun g -> g.Length = 8)
+        | at when s.IndexOf ("::", at + 1) >= 0 -> None
+        | at ->
+            match groups (s.Substring (0, at)), groups (s.Substring (at + 2)) with
+            | Some front, Some back when front.Length + back.Length < 8 ->
+                Some (front @ List.replicate (8 - front.Length - back.Length) 0us @ back)
+            | _ -> None
+
+    let private nameChar (c: char) = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c = '-' || c = '.'
+
+    /// A host as written in a url's authority or an operator's list: lowercased, without a
+    /// trailing dot or IPv6 brackets. `None` for one this does not read.
+    let parse (raw: string) : HostAddress option =
+        let host = raw.ToLowerInvariant ()
+        if host.StartsWith "[" && host.EndsWith "]" then
+            v6 (host.Substring (1, host.Length - 2)) |> Option.map HostV6
+        else
+            let host = if host.EndsWith "." then host.Substring (0, host.Length - 1) else host
+            let labels = host.Split '.'
+            let lastIsNumber =
+                let last = Array.last labels
+                digits last || (last.StartsWith "0x" && isHex (last.Substring 2))
+            if host = "" || not (host |> Seq.forall nameChar) || labels |> Array.exists ((=) "") then
+                // An operator may write a bare IPv6 address; a url never can.
+                if host.Contains ":" then v6 host |> Option.map HostV6 else None
+            elif lastIsNumber then v4 host |> Option.map HostV4
+            else Some (HostName host)
+
+    let private v4Private (a: byte, b: byte, _: byte, _: byte) : bool =
+        a = 0uy                                     // this network, and 0.0.0.0
+        || a = 10uy                                 // RFC 1918
+        || a = 127uy                                // loopback
+        || (a = 100uy && b >= 64uy && b <= 127uy)   // carrier-grade NAT, RFC 6598
+        || (a = 169uy && b = 254uy)                 // link-local
+        || (a = 172uy && b >= 16uy && b <= 31uy)    // RFC 1918
+        || (a = 192uy && b = 168uy)                 // RFC 1918
+
+    /// Whether this is an address on the host's own networks rather than one a person can
+    /// name to anybody. An address that carries an IPv4 one (mapped, compatible, NAT64) is
+    /// judged by the address it carries.
+    let isPrivate (host: HostAddress) : bool =
+        match host with
+        | HostName name -> name = "localhost" || name.EndsWith ".localhost"
+        | HostV4 (a, b, c, d) -> v4Private (a, b, c, d)
+        | HostV6 groups ->
+            let g = Array.ofList groups
+            let embedded () =
+                v4Private (byte (g.[6] >>> 8), byte (g.[6] &&& 0xffus), byte (g.[7] >>> 8), byte (g.[7] &&& 0xffus))
+            let zeros n = g |> Array.take n |> Array.forall ((=) 0us)
+            if zeros 7 && (g.[7] = 0us || g.[7] = 1us) then true                // unspecified, loopback
+            elif zeros 5 && g.[5] = 0xffffus then embedded ()                   // IPv4-mapped
+            elif zeros 6 then embedded ()                                       // IPv4-compatible
+            elif g.[0] = 0x64us && g.[1] = 0xff9bus && g.[2..5] |> Array.forall ((=) 0us) then embedded () // NAT64
+            elif g.[0] &&& 0xffc0us = 0xfe80us then true                        // link-local
+            elif g.[0] &&& 0xfe00us = 0xfc00us then true                        // unique local
+            else false
+
+    /// The authority's host in a url, as a url parser would take it: after any user info,
+    /// before any port.
+    let ofUrl (url: string) : string option =
+        match url.IndexOf "://" with
+        | -1 -> None
+        | at ->
+            let rest = url.Substring (at + 3)
+            let authority =
+                match rest.IndexOfAny [| '/'; '?'; '#'; '\\' |] with
+                | -1 -> rest
+                | ends -> rest.Substring (0, ends)
+            let hostPort =
+                match authority.LastIndexOf '@' with
+                | -1 -> authority
+                | userinfo -> authority.Substring (userinfo + 1)
+            if hostPort.StartsWith "[" then
+                match hostPort.IndexOf ']' with
+                | -1 -> None
+                | close -> Some (hostPort.Substring (0, close + 1))
+            else
+                match hostPort.IndexOf ':' with
+                | -1 -> Some hostPort
+                | port -> Some (hostPort.Substring (0, port))
+
+/// The operator's say over which servers a person may connect: the hosts on this host's own
+/// networks that a person may name anyway (`mcp-people: { hosts: [...] }` in the profile). A
+/// host named here is the operator vouching for it, so it is admitted over `http` too, which
+/// is what a server on the loopback almost always speaks.
+type McpPeoplePolicy = { Hosts : string list }
+
+module McpPeoplePolicy =
+
+    /// No host opened: public https servers only.
+    let none : McpPeoplePolicy = { Hosts = [] }
+
+    /// Whether an operator's host entry is one this reads, and so one that can ever match.
+    /// Refused at the profile's boot, with its key path, rather than matching nothing.
+    let checkHost (raw: string) : Result<string, string> =
+        match Option.ofObj raw |> Option.map (fun r -> r.Trim ()) with
+        | Some host when (HostAddress.parse host).IsSome -> Ok host
+        | _ -> Error (sprintf "'%s' is not a host name or an address" raw)
+
+    let private opens (policy: McpPeoplePolicy) (host: HostAddress) : bool =
+        policy.Hosts |> List.exists (fun named -> HostAddress.parse named = Some host)
+
+    /// Whether a person may connect a server at this url. Asked when one is added and on
+    /// every resolve after.
+    ///
+    /// It judges the address as WRITTEN. A public name whose DNS answers with a private
+    /// address is the dial's to refuse, where the address is known; this is the check that
+    /// costs nothing and needs no network.
+    let judge (policy: McpPeoplePolicy) (url: string) : Result<unit, McpUrlRefusal> =
+        let scheme =
+            match url.IndexOf "://" with
+            | -1 -> None
+            | at -> Some (url.Substring(0, at).ToLowerInvariant ())
+        let absolute, _ = Uri.TryCreate (url, UriKind.Absolute)
+        match scheme, HostAddress.ofUrl url |> Option.bind (fun raw -> HostAddress.parse raw |> Option.map (fun h -> raw, h)) with
+        | Some scheme, Some (raw, host) when absolute && (scheme = "https" || scheme = "http") ->
+            if opens policy host then Ok ()
+            elif scheme <> "https" then Error (McpUrlRefusal.NotHttps url)
+            elif HostAddress.isPrivate host then Error (McpUrlRefusal.PrivateHost raw)
+            else Ok ()
+        | Some scheme, _ when absolute && scheme <> "https" && scheme <> "http" -> Error (McpUrlRefusal.NotHttps url)
+        | _ -> Error (McpUrlRefusal.NotAUrl url)
+
+/// Where a person's server applies: every session they are in, or only the one they added it
+/// in. What a person chooses; the scope it is stored under follows from it and their owner.
+[<RequireQualifiedAccess>]
+type McpReach =
+    | AllMySessions
+    | ThisSession of SessionId
+
+/// One of a person's MCP servers, value-free: the scope it is stored under, the name its tools
+/// are prefixed with, and where it answers. What a resolve reads. The credential, if it has
+/// one, is resolved per call through the connection it is stored as (`McpConnection.id`), as
+/// a Claude or GitHub credential is, and never travels with this.
+type McpConnection =
+    { Scope : SecretScope
+      Server : McpServerName
+      Endpoint : McpEndpoint }
+
+/// What the connection partition holds, sealed, under `mcp/<name>`: where the server answers
+/// and the credential it wants, if any (an open server has none). One entry, so a disconnect
+/// takes the address with the credential.
+///
+/// The offline grant is NOT here. Every connection entry already carries its owner's grant
+/// beside the value, as cleartext the Manager decides on without opening anything
+/// (`SecretEntry.Offline`), and an MCP connection is one more entry. A second copy inside the
+/// value would be a second answer to "may this work while they are away".
+///
+/// Generic in the credential, because what a credential IS (a brokered grant, a pasted key)
+/// is the broker's type, after this project.
+type McpConnectionEntry<'credential> =
+    { Endpoint : McpEndpoint
+      Credential : 'credential option }
+
+module McpConnection =
+
+    /// What every MCP connection's storage name starts with. `/` cannot occur in a server
+    /// name (`McpServerName.create` admits lowercase letters, digits and underscores), nor in
+    /// the names Claude and GitHub are stored under (`claude-code`, `github`), so `mcp/<name>`
+    /// is never another connection's name, nor one server's another's.
+    [<Literal>]
+    let StoragePrefix = "mcp/"
+
+    /// The storage name: `mcp/<name>`.
+    let storageName (server: McpServerName) : SecretName =
+        match SecretName.create (StoragePrefix + McpServerName.value server) with
+        | Ok name -> name
+        | Error e -> failwithf "mcp storage name invariant violated: %s" e
+
+    /// The server a storage name is for, or `None` for a name that is not an MCP connection's.
+    /// Only the exact spelling `storageName` writes is one: `McpServerName.create` trims, and
+    /// a padded name read back would be a different entry's.
+    let serverOfName (name: SecretName) : McpServerName option =
+        let raw = SecretName.value name
+        if raw.StartsWith (StoragePrefix, StringComparison.Ordinal) then
+            match McpServerName.create (raw.Substring StoragePrefix.Length) with
+            | Ok server when storageName server = name -> Some server
+            | _ -> None
+        else None
+
+    let id (connection: McpConnection) : ConnectionId =
+        { ConnectionId.Scope = connection.Scope; ConnectionId.Name = storageName connection.Server }
+
+    /// A connection a verified owner adds. There is no way to add one without an owner, which
+    /// is what keeps a peer from naming a url at all: `CredentialOwner.ofPrincipal` gives a peer
+    /// none. "This session only" is stored under the session's scope, which is the session's
+    /// rather than the person's, the same as a session-scoped Claude or GitHub sign-in.
+    let add (owner: CredentialOwner) (reach: McpReach) (server: McpServerName) (endpoint: McpEndpoint) : McpConnection =
+        { Scope =
+            match reach with
+            | McpReach.AllMySessions -> CredentialOwner.scope owner
+            | McpReach.ThisSession sessionId -> SessionScope sessionId
+          Server = server
+          Endpoint = endpoint }
+
+    /// The scopes a party's turn in a session reaches, most specific first: the session's own,
+    /// then the party's own if they are somebody verified, then the deployment's. The order
+    /// `ClaudeConnection.turnTargets` dispatches a turn by.
+    ///
+    /// `LocalScope` is named on every turn, as there: only a launch the Manager granted
+    /// unattributed access ever reads a `LocalScope` connection, so on an attributed deployment
+    /// none is ever among what a session can read, and nothing needs to ask here.
+    let scopesFor (sessionId: SessionId) (party: CredentialFor) : SecretScope list =
+        [ Some (SessionScope sessionId)
+          CredentialFor.person party |> Option.bind CredentialOwner.ofPrincipal |> Option.map CredentialOwner.scope
+          Some LocalScope ]
+        |> List.choose (fun scope -> scope)
+
+/// Where a server in a turn's set came from.
+[<RequireQualifiedAccess>]
+type McpSource =
+    /// The operator's, from the profile. No credential.
+    | Host
+    /// A connection, whose credential (if it has one) is resolved per call by its id and sent
+    /// in its header.
+    | Connection of ConnectionId * McpAuthHeader
+
+/// One server a turn has, and where it came from.
+type McpResolvedServer = { Server : McpServerRef; Source : McpSource }
+
+/// Why a connection is not in a turn's set.
+[<RequireQualifiedAccess>]
+type McpRefusal =
+    /// Its name is already the namespace of a server earlier in the set: the host's, or a more
+    /// specific scope's. Two servers cannot share a tool prefix (`ToolRegistry.merge`).
+    | NameTaken of McpServerName * heldBy: McpSource
+    | UrlRefused of McpUrlRefusal
+
+module McpRefusal =
+
+    let describe (refusal: McpRefusal) : string =
+        match refusal with
+        | McpRefusal.NameTaken (name, McpSource.Host) ->
+            sprintf "%s is already a server this host provides" (McpServerName.value name)
+        | McpRefusal.NameTaken (name, McpSource.Connection _) ->
+            sprintf "%s is already the name of another server here" (McpServerName.value name)
+        | McpRefusal.UrlRefused refusal -> McpUrlRefusal.describe refusal
+
+/// A turn's servers, and the connections it could read and did not take, with why.
+type McpResolution =
+    { Servers : McpResolvedServer list
+      Refused : (McpConnection * McpRefusal) list }
+
+module McpResolution =
+
+    let private hostServer (server: McpServerRef) : McpResolvedServer = { Server = server; Source = McpSource.Host }
+
+    let private connectionServer (connection: McpConnection) : McpResolvedServer =
+        { Server =
+            { Name = connection.Server
+              Transport = McpHttp connection.Endpoint.Url
+              Description = None }
+          Source = McpSource.Connection (McpConnection.id connection, connection.Endpoint.Header) }
+
+    /// Whether a connection may join a set that already holds `taken`: its url passes the
+    /// policy, and its name is nobody's yet. The check a page makes before it adds one, and the
+    /// one each connection meets in a resolve.
+    let admit
+        (policy: McpPeoplePolicy)
+        (taken: McpResolvedServer list)
+        (connection: McpConnection)
+        : Result<unit, McpRefusal> =
+        match McpPeoplePolicy.judge policy connection.Endpoint.Url with
+        | Error refusal -> Error (McpRefusal.UrlRefused refusal)
+        | Ok () ->
+            match taken |> List.tryFind (fun held -> held.Server.Name = connection.Server) with
+            | Some held -> Error (McpRefusal.NameTaken (connection.Server, held.Source))
+            | None -> Ok ()
+
+    /// The servers a party's turn in `sessionId` has: the host's, then each connection the
+    /// party reaches (`McpConnection.scopesFor`), most specific scope first. `readable` is what
+    /// the session can read, which may hold other sessions' and other people's: those are not
+    /// this party's, and are passed over without a word. A connection this party does reach
+    /// and that cannot join is refused, with why, and the rest of the set stands.
+    ///
+    /// The host's servers come first and keep their names: a person cannot put their tools
+    /// behind a prefix the operator's server answers to.
+    let resolve
+        (policy: McpPeoplePolicy)
+        (sessionId: SessionId)
+        (party: CredentialFor)
+        (host: McpServerRef list)
+        (readable: McpConnection list)
+        : McpResolution =
+        let scopes = McpConnection.scopesFor sessionId party
+        let reached =
+            scopes
+            |> List.collect (fun scope ->
+                readable
+                |> List.filter (fun connection -> connection.Scope = scope)
+                |> List.sortBy (fun connection -> McpServerName.value connection.Server))
+        let start = { Servers = host |> List.map hostServer; Refused = [] }
+        reached
+        |> List.fold
+            (fun resolution connection ->
+                match admit policy resolution.Servers connection with
+                | Ok () -> { resolution with Servers = resolution.Servers @ [ connectionServer connection ] }
+                | Error refusal -> { resolution with Refused = resolution.Refused @ [ connection, refusal ] })
+            start

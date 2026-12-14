@@ -154,6 +154,261 @@ let private noteTests =
     ]
 
 // ---------------------------------------------------------------------------------------
+// A person's own servers (`McpConnections.fs`): which urls a person may name, whose servers a
+// turn has, and what the store keeps for one.
+// ---------------------------------------------------------------------------------------
+
+open Yession.Domain.Access
+open Yession.Codecs
+
+let private session (raw: string) = SessionId.create raw |> expect
+let private user (raw: string) = UserId.create raw |> expect
+let private server (raw: string) = McpServerName.create raw |> expect
+
+let private endpoint (url: string) : McpEndpoint = { Url = url; Header = McpAuthHeader.authorization }
+
+let private hostServer (name: string) : McpServerRef =
+    { Name = server name; Transport = McpHttp "http://127.0.0.1:7333"; Description = None }
+
+let private judged (policy: McpPeoplePolicy) (url: string) = McpPeoplePolicy.judge policy url
+
+let private urlTests =
+    testList "a person names public https servers, and the operator opens the rest" [
+
+        test "a public https server is admitted" {
+            Expect.equal (judged McpPeoplePolicy.none "https://mcp.linear.app/mcp") (Ok ()) "a public name"
+            Expect.equal (judged McpPeoplePolicy.none "https://8.8.8.8/mcp") (Ok ()) "a public address"
+            Expect.equal (judged McpPeoplePolicy.none "https://[2606:4700::1111]/mcp") (Ok ()) "a public IPv6 address"
+            Expect.equal (judged McpPeoplePolicy.none "https://[64:ff9b:1::a00:1]/") (Ok ()) "outside NAT64's prefix, a public address"
+        }
+
+        test "plain http is refused, because a credential would cross the wire in the clear" {
+            Expect.equal
+                (judged McpPeoplePolicy.none "http://mcp.linear.app/mcp")
+                (Error (McpUrlRefusal.NotHttps "http://mcp.linear.app/mcp"))
+                "http"
+            Expect.equal
+                (judged McpPeoplePolicy.none "ftp://mcp.linear.app/")
+                (Error (McpUrlRefusal.NotHttps "ftp://mcp.linear.app/"))
+                "any other scheme"
+        }
+
+        // The session process would be the one dialling, so each of these is a person reaching
+        // what only this host can.
+        test "an address on the host's own networks is refused" {
+            let refused url =
+                match judged McpPeoplePolicy.none url with
+                | Error (McpUrlRefusal.PrivateHost _) -> ()
+                | other -> failwithf "%s was not refused as private: %A" url other
+            refused "https://127.0.0.1:7333/mcp"
+            refused "https://127.8.9.10/"
+            refused "https://[::1]:7333/mcp"
+            refused "https://[::]/"
+            refused "https://10.1.2.3/"
+            refused "https://172.16.0.1/"
+            refused "https://192.168.1.1/"
+            refused "https://169.254.169.254/latest"
+            refused "https://100.64.0.1/"
+            refused "https://0.0.0.0/"
+            refused "https://localhost:7333/mcp"
+            refused "https://LOCALHOST./"
+            refused "https://printer.localhost/"
+            refused "https://[fe80::1]/"
+            refused "https://[fd12:3456::1]/"
+            refused "https://[::ffff:127.0.0.1]/"
+            refused "https://[::ffff:7f00:1]/"
+            refused "https://[64:ff9b::a00:1]/"
+            // The host is after the LAST `@`, as a url parser takes it, not the first.
+            Expect.isError (judged McpPeoplePolicy.none "https://user@example.com@127.0.0.1/") "a host behind user info"
+        }
+
+        // What the session dials is what a url parser makes of the host, and `0x7f.1`,
+        // `2130706433` and `0177.0.0.1` are all 127.0.0.1 to that parser.
+        test "an address in a spelling a url parser reads differently is refused" {
+            let notAUrl url =
+                match judged McpPeoplePolicy.none url with
+                | Error (McpUrlRefusal.NotAUrl _) -> ()
+                | other -> failwithf "%s was not refused: %A" url other
+            notAUrl "https://2130706433/"
+            notAUrl "https://0x7f.1/"
+            notAUrl "https://0177.0.0.1/"
+            notAUrl "https://127.1/"
+            notAUrl "https://%31%32%37.0.0.1/"
+            notAUrl "mcp.linear.app/mcp"
+            notAUrl ""
+        }
+
+        test "a host the operator names is admitted, over http too" {
+            let policy : McpPeoplePolicy = { Hosts = [ "127.0.0.1"; "mcp.internal.example"; "::1" ] }
+            Expect.equal (judged policy "http://127.0.0.1:7333/mcp") (Ok ()) "a loopback address the operator opened"
+            Expect.equal (judged policy "https://mcp.internal.example/mcp") (Ok ()) "a name the operator opened"
+            Expect.equal (judged policy "http://[0:0:0:0:0:0:0:1]/mcp") (Ok ()) "an address however it is spelled"
+            Expect.isError (judged policy "https://127.0.0.2/") "and no other address"
+            Expect.isError (judged policy "http://mcp.linear.app/") "and http stays refused for a host nobody opened"
+        }
+
+        test "a header a credential rides in is a header name, and not one the connection sets" {
+            Expect.isOk (McpAuthHeader.create "X-Api-Key" |> Result.map ignore) "a custom header"
+            Expect.isError (McpAuthHeader.create "x api key" |> Result.map ignore) "not a token"
+            Expect.isError (McpAuthHeader.create "Content-Type" |> Result.map ignore) "the transport's own"
+            Expect.isError (McpAuthHeader.create "Mcp-Session-Id" |> Result.map ignore) "the protocol's own"
+        }
+    ]
+
+let private resolveTests =
+    let here = session "here"
+    let alice = user "alice"
+    let bob = user "bob"
+    let aliceTurn = CredentialFor.Person (Principal.User alice)
+    let bobTurn = CredentialFor.Person (Principal.User bob)
+    let linear = McpConnection.add (UserOwner alice) McpReach.AllMySessions (server "linear") (endpoint "https://mcp.linear.app/mcp")
+    let resolvedNames (resolution: McpResolution) =
+        resolution.Servers |> List.map (fun resolved -> McpServerName.value resolved.Server.Name)
+
+    testList "a turn has the host's servers and its own party's, and nobody else's" [
+
+        test "Alice's server is in her turn and not in Bob's" {
+            let host = [ hostServer "serial" ]
+            Expect.equal
+                (resolvedNames (McpResolution.resolve McpPeoplePolicy.none here aliceTurn host [ linear ]))
+                [ "serial"; "linear" ]
+                "Alice has the host's and her own"
+            let bobs = McpResolution.resolve McpPeoplePolicy.none here bobTurn host [ linear ]
+            Expect.equal (resolvedNames bobs) [ "serial" ] "Bob has the host's only"
+            Expect.isEmpty bobs.Refused "and is not told anything about Alice's"
+        }
+
+        test "a server for this session only is in this session and no other" {
+            let here' = McpConnection.add (UserOwner alice) (McpReach.ThisSession here) (server "notion") (endpoint "https://mcp.notion.com/mcp")
+            Expect.equal
+                (resolvedNames (McpResolution.resolve McpPeoplePolicy.none here aliceTurn [] [ here' ]))
+                [ "notion" ]
+                "it is in the session it was added in"
+            Expect.equal
+                (resolvedNames (McpResolution.resolve McpPeoplePolicy.none (session "elsewhere") aliceTurn [] [ here' ]))
+                []
+                "and not in another of hers"
+        }
+
+        test "a peer owns no server of their own" {
+            let peer = CredentialFor.Person (Principal.Peer (PeerId.create "p1" |> expect))
+            let local = McpConnection.add LocalOwner McpReach.AllMySessions (server "shared") (endpoint "https://shared.example/mcp")
+            Expect.equal
+                (resolvedNames (McpResolution.resolve McpPeoplePolicy.none here peer [] [ linear; local ]))
+                [ "shared" ]
+                "only what the deployment shares, which the Manager lets a launch read only when it grants unattributed access"
+        }
+
+        test "a name already taken is refused, and the rest of the set stands" {
+            let clash = McpConnection.add (UserOwner alice) McpReach.AllMySessions (server "serial") (endpoint "https://serial.example/mcp")
+            let resolution = McpResolution.resolve McpPeoplePolicy.none here aliceTurn [ hostServer "serial" ] [ clash; linear ]
+            Expect.equal (resolvedNames resolution) [ "serial"; "linear" ] "the host keeps its name, and linear still joins"
+            Expect.equal
+                (resolution.Refused |> List.map snd)
+                [ McpRefusal.NameTaken (server "serial", McpSource.Host) ]
+                "the person's is refused, saying whose the name is"
+            Expect.equal
+                (resolution.Servers |> List.map (fun resolved -> resolved.Source))
+                [ McpSource.Host; McpSource.Connection (McpConnection.id linear, McpAuthHeader.authorization) ]
+                "each server says where its credential comes from"
+        }
+
+        test "the session's own server wins a name over a person's" {
+            let mine = McpConnection.add (UserOwner alice) McpReach.AllMySessions (server "linear") (endpoint "https://a.example/mcp")
+            let sessions = McpConnection.add (UserOwner bob) (McpReach.ThisSession here) (server "linear") (endpoint "https://b.example/mcp")
+            let resolution = McpResolution.resolve McpPeoplePolicy.none here aliceTurn [] [ mine; sessions ]
+            Expect.equal
+                (resolution.Servers |> List.map (fun resolved -> resolved.Server.Transport))
+                [ McpHttp "https://b.example/mcp" ]
+                "the more specific scope first, as a Claude or GitHub sign-in"
+            Expect.equal (resolution.Refused |> List.map fst) [ mine ] "and Alice's is refused"
+        }
+
+        test "a url the operator has since closed is refused on resolve" {
+            let internal' = McpConnection.add (UserOwner alice) McpReach.AllMySessions (server "wiki") (endpoint "http://10.0.0.5/mcp")
+            let opened = McpResolution.resolve ({ Hosts = [ "10.0.0.5" ] } : McpPeoplePolicy) here aliceTurn [] [ internal' ]
+            Expect.equal (resolvedNames opened) [ "wiki" ] "admitted while the host is open"
+            let closed = McpResolution.resolve McpPeoplePolicy.none here aliceTurn [] [ internal' ]
+            Expect.equal
+                (closed.Refused |> List.map snd)
+                [ McpRefusal.UrlRefused (McpUrlRefusal.NotHttps "http://10.0.0.5/mcp") ]
+                "refused, with why, once it is not"
+        }
+    ]
+
+let private storeTests =
+    // A stand-in for the broker's credential, which is after this project: what matters here is
+    // that whatever it is rides the entry and comes back.
+    let key : Codec<string> = Codec.string
+    let roundTrip (entry: McpConnectionEntry<string>) =
+        Codec.fromString (Codec.mcpConnectionEntry key) (Codec.toString (Codec.mcpConnectionEntry key) entry)
+
+    testList "what the store keeps for one" [
+
+        test "a server's storage name is mcp/<name>, and reads back as that server" {
+            let name = McpConnection.storageName (server "linear")
+            Expect.equal (SecretName.value name) "mcp/linear" "the name"
+            Expect.equal (McpConnection.serverOfName name) (Some (server "linear")) "and back"
+        }
+
+        test "no other connection's name reads as a server" {
+            let read raw = McpConnection.serverOfName (SecretName.create raw |> expect)
+            Expect.isNone (read "github") "GitHub's"
+            Expect.isNone (read "claude-code") "Claude's"
+            Expect.isNone (read "mcp/") "a prefix with no name"
+            Expect.isNone (read "mcp/Linear") "a name no server can have"
+            Expect.isNone (read "mcp/ linear") "a padded one, which would be another entry"
+        }
+
+        test "an entry reads back as written, with its credential or without one" {
+            let keyed : McpConnectionEntry<string> =
+                { Endpoint = { Url = "https://mcp.linear.app/mcp"; Header = McpAuthHeader.create "X-Api-Key" |> expect }
+                  Credential = Some "k" }
+            Expect.equal (roundTrip keyed) (Ok keyed) "a keyed server"
+            let open' : McpConnectionEntry<string> = { Endpoint = endpoint "https://mcp.example.dev/mcp"; Credential = None }
+            Expect.equal (roundTrip open') (Ok open') "an open server"
+            Expect.isFalse
+                ((Codec.toString (Codec.mcpConnectionEntry key) open').Contains "credential")
+                "and an open server's entry says nothing about a credential"
+        }
+
+        test "a stored header that is not one is refused on the way in" {
+            Expect.isError
+                (Codec.fromString (Codec.mcpConnectionEntry key) """{ "endpoint": { "url": "https://x.example", "header": "Host" } }""")
+                "a header the connection sets"
+        }
+    ]
+
+let private peopleProfileTests =
+    let withPeople (block: string) =
+        OperatorProfile.parse (sprintf """{ "version": 1, "resources": { "x": { "endpoint": "example.com" } }, "mcp-people": %s }""" block)
+
+    testList "the operator opens hosts to people in the profile" [
+
+        test "mcp-people names the hosts a person may connect beyond public https" {
+            let profile = withPeople """{ "hosts": [ "127.0.0.1", " mcp.internal.example " ] }""" |> expect
+            Expect.equal profile.McpPeople.Hosts [ "127.0.0.1"; "mcp.internal.example" ] "each host, trimmed"
+        }
+
+        test "a profile with no mcp-people opens nothing" {
+            let profile = OperatorProfile.parse """{ "version": 1, "resources": { "x": { "endpoint": "example.com" } } }""" |> expect
+            Expect.equal profile.McpPeople McpPeoplePolicy.none "public https only"
+        }
+
+        test "a host that can never match is refused with its path" {
+            match withPeople """{ "hosts": [ "https://127.0.0.1/" ] }""" with
+            | Ok _ -> failwith "a url was read as a host"
+            | Error reason -> Expect.stringContains reason "mcp-people.hosts" "it names where"
+        }
+
+        test "a key the schema does not define is refused" {
+            match withPeople """{ "urls": [ "x" ] }""" with
+            | Ok _ -> failwith "an unknown key was read"
+            | Error reason -> Expect.stringContains reason "unknown key: urls" "it names the key"
+        }
+    ]
+
+// ---------------------------------------------------------------------------------------
 // Talking to one (Plan 17, step 3), against a loopback MCP server written by hand.
 //
 // By hand, and that is the point rather than an inconvenience — the same reason Plan 16's
@@ -1138,4 +1393,4 @@ let serialTests =
             }
     ]
 
-let tests = testList "Mcp" [ nameTests; profileTests; noteTests ]
+let tests = testList "Mcp" [ nameTests; profileTests; noteTests; urlTests; resolveTests; storeTests; peopleProfileTests ]
