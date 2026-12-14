@@ -57,34 +57,45 @@ let postFailure (reached: bool) (status: int) (reason: string) : string option =
     elif status < 200 || status >= 300 then Some (sprintf "the server answered %d" status)
     else None
 
+/// One request to a server, by the route decided for it: as the url is written, which is
+/// every host server and a person's whose host is an address or whose request a proxy
+/// carries, or pinned to the addresses a person's server's name was judged at
+/// (`McpRoute.decide`). What `post` sends a frame over, and what `McpConnect` asks a server
+/// it has not connected to yet with.
+let sendOver
+    (route: McpRoute)
+    (verb: Fetch.Types.HttpMethod)
+    (url: string)
+    (headers: (string * string) list)
+    (body: string option)
+    : Async<Http.Attempt<string>> =
+    match route with
+    | McpRoute.AsWritten ->
+        Http.text
+            url
+            [ yield Fetch.Types.RequestProperties.Method verb
+              yield Http.headers headers
+              match body with
+              | Some text -> yield Fetch.Types.RequestProperties.Body (U3.Case3 text)
+              | None -> () ]
+    | McpRoute.Pinned addresses ->
+        Http.textOver
+            (Http.Transport.Pinned addresses)
+            url
+            ({ Method = verb
+               Headers = headers
+               Body = body
+               Signal = None }
+             : Http.Request)
+
 /// POST one JSON-RPC frame and hand back the status, the response headers we care about,
 /// and the body. Distinct from `Interop.postText` because all three matter: a `404` is a
 /// restarted provider rather than a failure, and `mcp-session-id` is what a stateful server
-/// asks us to quote back.
-///
-/// `route` is how the request reaches its server: as the url is written, which is every host
-/// server and a person's whose host is an address or whose request a proxy carries, or
-/// pinned to the addresses a person's server's name was judged at (`McpRoute.decide`).
+/// asks us to quote back. `route` is how the request reaches its server (`sendOver`).
 let private post (route: McpRoute) (url: string) (auth: (string * string) option) (session: string) (protocol: string) (body: string) : Async<PostOutcome> =
     async {
         let headers = postHeaders session protocol @ Option.toList auth
-        let! attempt =
-            match route with
-            | McpRoute.AsWritten ->
-                Http.text
-                    url
-                    [ Fetch.Types.RequestProperties.Method Fetch.Types.HttpMethod.POST
-                      Http.headers headers
-                      Fetch.Types.RequestProperties.Body (U3.Case3 body) ]
-            | McpRoute.Pinned addresses ->
-                Http.textOver
-                    (Http.Transport.Pinned addresses)
-                    url
-                    ({ Method = Fetch.Types.HttpMethod.POST
-                       Headers = headers
-                       Body = Some body
-                       Signal = None }
-                     : Http.Request)
+        let! attempt = sendOver route Fetch.Types.HttpMethod.POST url headers (Some body)
         match attempt with
         | Http.Answered (response, text) ->
             return
@@ -579,6 +590,21 @@ let people
 /// Through a proxy the proxy resolves the name, so the request goes as written. An answer
 /// here is still judged when there is one, but the proxy's own resolver decides what it
 /// reaches; what its networks hold is the operator's to keep it from, as srt's does.
+let routeFor
+    (policy: McpPeoplePolicy)
+    (proxied: string -> bool)
+    (lookup: string -> Async<Result<string list, string>>)
+    (url: string)
+    : Async<Result<McpRoute, McpUrlRefusal>> =
+    async {
+        match McpPeopleDial.nameToResolve url with
+        | None -> return Ok McpRoute.AsWritten
+        | Some name ->
+            let! looked = lookup name
+            return McpRoute.decide policy url (proxied url) looked
+    }
+
+/// `routeFor`, with why it refused said as a person reads it: what a turn's dial is told.
 let mayDial
     (policy: McpPeoplePolicy)
     (proxied: string -> bool)
@@ -586,17 +612,25 @@ let mayDial
     (url: string)
     : Async<Result<McpRoute, string>> =
     async {
-        match McpPeopleDial.nameToResolve url with
-        | None -> return Ok McpRoute.AsWritten
-        | Some name ->
-            let! looked = lookup name
-            return McpRoute.decide policy url (proxied url) looked |> Result.mapError McpUrlRefusal.describe
+        let! routed = routeFor policy proxied lookup url
+        return routed |> Result.mapError McpUrlRefusal.describe
     }
+
+/// What one resolve of an MCP connection holds, as the entry it stands for. A key or an open
+/// server was put as the whole entry, so the value is the entry. A sign-in's value is the
+/// grant's access token, and the entry (its address, `Credential = None`) is the note the
+/// sign-in was begun with (`McpConnect.beginSignIn`), so the token is that entry's credential.
+let entryOfResolved (value: string) (note: string option) : Result<McpConnectionEntry<string>, string> =
+    match note with
+    | None -> Codec.fromString (Codec.mcpConnectionEntry Codec.string) value
+    | Some note ->
+        Codec.fromString (Codec.mcpConnectionEntry Codec.string) note
+        |> Result.map (fun entry -> { entry with Credential = Some value })
 
 /// A turn's person servers: the MCP connections in `stored` that `party` reaches in
 /// `sessionId`, each resolved through `resolve` (the per-turn route) and read as the entry it
-/// was stored as, then admitted beside the host's (`McpResolution.resolve`), with the header
-/// each one's credential rides in.
+/// was stored as (`entryOfResolved`), then admitted beside the host's (`McpResolution.resolve`),
+/// with the header each one's credential rides in.
 ///
 /// Only the connections the party reaches are resolved. Another person's are never asked
 /// for: the Manager would refuse them, and asking would be this session trying.
@@ -610,7 +644,7 @@ let turnServers
     (party: CredentialFor)
     (host: McpServerRef list)
     (stored: ConnectionId list)
-    (resolve: ConnectionId -> Async<Result<ConnectionKind * string, string>>)
+    (resolve: ConnectionId -> Async<Result<ConnectionKind * string * string option, string>>)
     : Async<PersonServer list * PersonServerFault list> =
     async {
         let scopes = McpConnection.scopesFor sessionId party
@@ -623,8 +657,8 @@ let turnServers
         for id, server in reached do
             match! resolve id with
             | Error reason -> faults.Add { Server = server; Reason = sprintf "could not be read: %s" reason }
-            | Ok (_, value) ->
-                match Codec.fromString (Codec.mcpConnectionEntry Codec.string) value with
+            | Ok (_, value, note) ->
+                match entryOfResolved value note with
                 | Error reason -> faults.Add { Server = server; Reason = sprintf "is not a server this session can read: %s" reason }
                 | Ok entry -> opened.Add ({ Scope = id.Scope; Server = server; Endpoint = entry.Endpoint }, entry.Credential)
         let credentials = opened |> Seq.map (fun (connection, credential) -> McpConnection.id connection, credential) |> Map.ofSeq

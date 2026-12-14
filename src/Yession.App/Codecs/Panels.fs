@@ -134,3 +134,47 @@ module DisconnectAnswered =
           Decode =
             Decode.object (fun get ->
                 { DisconnectAnswered.Existed = get.Required.Field "disconnected" Decode.bool }) }
+
+/// What a person's MCP server wants, as a probe found it: what the page offers next. `Open`
+/// answered an unauthenticated request; `KeyNeeded` refused one and names no sign-in this
+/// session can drive, so a key is how in; `SignInNeeded` names an authorization server to sign
+/// in at (its issuer); `Unreachable` gave no usable answer; `Refused` is an address a person
+/// may not name here, which no key or sign-in changes. Each but `Open` says why.
+[<RequireQualifiedAccess>]
+type McpProbeAnswered =
+    | Open
+    | KeyNeeded of reason: string
+    | SignInNeeded of issuer: string
+    | Unreachable of reason: string
+    | Refused of reason: string
+
+module McpProbeAnswered =
+
+    let codec : Codec<McpProbeAnswered> =
+        { Encode =
+            fun (answered: McpProbeAnswered) ->
+                let said (outcome: string) (detail: string option) =
+                    Encode.object
+                        [ yield "outcome", Encode.string outcome
+                          match detail with
+                          | Some text -> yield "detail", Encode.string text
+                          | None -> () ]
+                match answered with
+                | McpProbeAnswered.Open -> said "open" None
+                | McpProbeAnswered.KeyNeeded reason -> said "key-needed" (Some reason)
+                | McpProbeAnswered.SignInNeeded issuer -> said "sign-in-needed" (Some issuer)
+                | McpProbeAnswered.Unreachable reason -> said "unreachable" (Some reason)
+                | McpProbeAnswered.Refused reason -> said "refused-by-policy" (Some reason)
+          Decode =
+            // Every outcome but `open` says why, so its detail is required: a refusal that
+            // arrived without its reason is not one the page can show.
+            let because (case: string -> McpProbeAnswered) = Decode.field "detail" Decode.string |> Decode.map case
+            Decode.field "outcome" Decode.string
+            |> Decode.andThen (fun outcome ->
+                match outcome with
+                | "open" -> Decode.succeed McpProbeAnswered.Open
+                | "key-needed" -> because McpProbeAnswered.KeyNeeded
+                | "sign-in-needed" -> because McpProbeAnswered.SignInNeeded
+                | "unreachable" -> because McpProbeAnswered.Unreachable
+                | "refused-by-policy" -> because McpProbeAnswered.Refused
+                | other -> Decode.fail (sprintf "unknown probe outcome '%s'" other)) }

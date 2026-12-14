@@ -269,7 +269,11 @@ type SessionConnections =
       /// they are away. Refused unless the owner is signed in here, and for any connection
       /// that is not a person's.
       SetOffline : ConnectionId -> OfflineChoice -> Async<Result<unit, string>>
-      Resolve : ConnectionId -> Async<Result<ConnectionKind * string, string>> }
+      Resolve : ConnectionId -> Async<Result<ConnectionKind * string, string>>
+      /// `Resolve`, with the note the credential was begun with (`ConnectionResolveResponse.Note`):
+      /// a person's OAuth MCP server's address, which its token alone does not say. One
+      /// route; only the reader that has a use for the note asks for it.
+      ResolveNoted : ConnectionId -> Async<Result<ConnectionKind * string * string option, string>> }
 
 let connections (endpoint: ControlEndpoint) (secret: string) : SessionConnections =
     let post (route: ControlRoute) (body: string) (decode: string -> Result<'a, string>) : Async<Result<'a, string>> =
@@ -313,7 +317,12 @@ let connections (endpoint: ControlEndpoint) (secret: string) : SessionConnection
         fun target ->
             post ControlRoute.ResolveConnection
                 (ControlWire.toString ControlWire.connectionResolveRequest { Target = target })
-                (ControlWire.fromString ControlWire.connectionResolveResponse >> Result.map (fun r -> r.Kind, r.Value)) }
+                (ControlWire.fromString ControlWire.connectionResolveResponse >> Result.map (fun r -> r.Kind, r.Value))
+      ResolveNoted =
+        fun target ->
+            post ControlRoute.ResolveConnection
+                (ControlWire.toString ControlWire.connectionResolveRequest { Target = target })
+                (ControlWire.fromString ControlWire.connectionResolveResponse >> Result.map (fun r -> r.Kind, r.Value, r.Note)) }
 
 /// The session side of records: values this session's code keeps for a person across their
 /// sessions, which the Manager stores and never reads. The code that owns a record's schema

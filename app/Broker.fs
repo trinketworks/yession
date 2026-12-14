@@ -211,7 +211,12 @@ type BrokerService =
       StatusOf : (ConnectionId -> OfflineGrant option -> OfflineChoice) -> ConnectionId list -> Async<ConnectionStatusList>
       /// The credential's current value, refreshing a due OAuth grant first (standard
       /// refresh grant at the envelope's own token URL). The ONLY value-returning path.
-      Resolve : ConnectionId -> Async<Result<ConnectionKind * string, string>> }
+      Resolve : ConnectionId -> Async<Result<ConnectionKind * string, string>>
+      /// The note the flow that got this credential was begun with (`OAuthGrant.Note`), or
+      /// `None`: for a static value, a grant begun without one, or nothing stored. Beside
+      /// `Resolve` rather than in its answer, because no credential before MCP's has one and
+      /// every reader of a resolve would otherwise carry a field that is always empty.
+      NoteOf : ConnectionId -> Async<string option> }
 
 // The redirect URI arrives as a thunk: it derives from the Manager's public origin,
 // which is only known once its server listens — flows begin well after that.
@@ -288,7 +293,7 @@ let create
             | Ok json ->
                 match BrokerFlow.decodeTokenResponse (now ()) flow.TokenUrl flow.ClientId flow.Dialect flow.Resource json with
                 | Error e -> return Error (sprintf "token response malformed: %s" e)
-                | Ok grant -> return! storeCredential flow.Target (BrokeredOAuth grant)
+                | Ok grant -> return! storeCredential flow.Target (BrokeredOAuth { grant with Note = flow.Note })
         }
 
     let loadCredential (target: ConnectionId) : Async<Result<BrokeredCredential option, string>> =
@@ -443,7 +448,8 @@ let create
                           Scopes = request.Scopes
                           RedirectUri = flowRedirect
                           Dialect = request.TokenDialect
-                          Resource = request.Resource }
+                          Resource = request.Resource
+                          Note = request.Note }
                     return
                         Ok
                             { ControlWire.ConnectionBeginResponse.AuthorizeUrl =
@@ -498,7 +504,8 @@ let create
                           TokenUrl = request.TokenUrl
                           ClientId = request.ClientId
                           Dialect = request.TokenDialect
-                          Resource = None }
+                          Resource = None
+                          Note = None }
                     return! storeCredential request.Target (BrokeredOAuth grant)
             }
       Disconnect =
@@ -549,4 +556,13 @@ let create
                     | Ok None | Error _ -> ()
                 return { Connections = statuses }
             }
-      Resolve = fun target -> resolve target } 
+      Resolve = fun target -> resolve target
+      NoteOf =
+        fun target ->
+            async {
+                match! loadCredential target with
+                | Ok (Some (BrokeredOAuth grant)) -> return grant.Note
+                | Ok (Some (BrokeredStatic _))
+                | Ok None
+                | Error _ -> return None
+            } } 

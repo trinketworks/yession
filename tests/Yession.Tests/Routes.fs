@@ -64,6 +64,10 @@ let private every =
       Claude ClaudeAction.Token
       Claude ClaudeAction.Disconnect
       Claude ClaudeAction.Offline
+      Mcp McpAction.Probe
+      Mcp McpAction.Connect
+      Mcp McpAction.SignIn
+      Mcp McpAction.Disconnect
       // The repo picker's two reads: the listing, and one repo's branches — a path that
       // shares its head with the listing's and is told apart by depth.
       GitHubRepos
@@ -76,7 +80,8 @@ let private methodOf (route: SessionRoute) =
     match route with
     | Signal
     | OpenReported
-    | Claude _ -> "POST"
+    | Claude _
+    | Mcp _ -> "POST"
     | _ -> "GET"
 
 let private routeTests =

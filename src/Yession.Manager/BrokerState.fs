@@ -83,7 +83,11 @@ type OAuthGrant =
       /// own identifier. Repeated on every refresh, because a token minted without it is a
       /// token for whatever audience the server picks, and the MCP authorization spec asks for
       /// it on every token request.
-      Resource : string option }
+      Resource : string option
+      /// What the session began the flow with beside it (`ConnectionBeginRequest.Note`),
+      /// handed back on every resolve. Kept across refreshes: a refresh renews the token, not
+      /// what the token is for.
+      Note : string option }
 
 /// What the broker stores: brokered OAuth tokens it can refresh, or a pasted static
 /// token/key it returns verbatim and never touches.
@@ -104,7 +108,8 @@ module BrokeredCredentialCodec =
                       "tokenUrl", Encode.string g.TokenUrl
                       "clientId", Encode.string g.ClientId
                       "dialect", TokenRequestDialect.codec.Encode g.Dialect
-                      "resource", Encode.option Encode.string g.Resource ]
+                      "resource", Encode.option Encode.string g.Resource
+                      "note", Encode.option Encode.string g.Note ]
           Decode =
             Decode.object (fun get ->
                 { OAuthGrant.AccessToken = get.Required.Field "accessToken" Decode.string
@@ -119,7 +124,9 @@ module BrokeredCredentialCodec =
                   OAuthGrant.ClientId = get.Required.Field "clientId" Decode.string
                   OAuthGrant.Dialect = TokenRequestDialect.field "dialect" get
                   // Absent on every grant stored before resources existed, which named none.
-                  OAuthGrant.Resource = get.Optional.Field "resource" (Decode.option Decode.string) |> Option.flatten }) }
+                  OAuthGrant.Resource = get.Optional.Field "resource" (Decode.option Decode.string) |> Option.flatten
+                  // Absent on every grant stored before notes existed, which had none.
+                  OAuthGrant.Note = get.Optional.Field "note" (Decode.option Decode.string) |> Option.flatten }) }
 
     let credential : Codec<BrokeredCredential> =
         { Encode =
@@ -254,12 +261,16 @@ module BrokerFlow =
                   OAuthGrant.TokenUrl = tokenUrl
                   OAuthGrant.ClientId = clientId
                   OAuthGrant.Dialect = dialect
-                  OAuthGrant.Resource = resource })
+                  OAuthGrant.Resource = resource
+                  // What a token endpoint answers never says it: the flow's note is put on the
+                  // grant by whoever stores it (`Broker`'s exchange), and `merged` keeps it.
+                  OAuthGrant.Note = None })
         Decode.fromString decoder json
 
     /// A refresh response may omit `refresh_token`; the previous one stays valid then
     /// (providers that rotate always send the successor).
     let merged (previous: OAuthGrant) (fresh: OAuthGrant) : OAuthGrant =
+        let fresh = { fresh with Note = previous.Note }
         match fresh.RefreshToken with
         | Some _ -> fresh
         // The lifetime travels with the token it describes: keeping the old refresh token
@@ -344,7 +355,9 @@ type PendingFlow =
       Dialect : TokenRequestDialect
       /// The resource the session named at begin (RFC 8707); the exchange repeats it, and so
       /// does every refresh, through the grant.
-      Resource : string option }
+      Resource : string option
+      /// The session's note at begin, stored on the grant the exchange gets.
+      Note : string option }
 
 /// Flows redirected to a provider and not yet called back. Single-use and short-lived
 /// (10 minutes — the human is clicking through a consent screen, not parking a tab);

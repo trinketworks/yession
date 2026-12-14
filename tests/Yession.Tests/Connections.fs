@@ -50,7 +50,8 @@ let private grant : OAuthGrant =
       TokenUrl = "http://token.example/oauth"
       ClientId = "client-1"
       Dialect = FormEncoded
-      Resource = None }
+      Resource = None
+      Note = None }
 
 // --- Pure: envelope codec ----------------------------------------------------------------
 
@@ -243,10 +244,14 @@ let private flowTests =
             let rotated = { grant with AccessToken = "at-2"; RefreshToken = Some "rt-2" }
             Expect.equal (BrokerFlow.merged grant rotated).RefreshToken (Some "rt-2") "rotation wins"
 
+        testCase "merged keeps the note a grant was begun with: a token response never carries one" <| fun () ->
+            let fresh = { grant with AccessToken = "at-2"; Note = None }
+            Expect.equal (BrokerFlow.merged { grant with Note = Some "n" } fresh).Note (Some "n") "the note outlives the token"
+
         testCase "pending flows are single-use and expire" <| fun () ->
             let mutable clock = 0L
             let pending = PendingFlows (fun () -> clock)
-            let flow = { Verifier = "v"; Target = target (UserScope alice); TokenUrl = "t"; ClientId = "c"; Scopes = "s"; RedirectUri = "r"; Dialect = FormEncoded; Resource = None }
+            let flow = { Verifier = "v"; Target = target (UserScope alice); TokenUrl = "t"; ClientId = "c"; Scopes = "s"; RedirectUri = "r"; Dialect = FormEncoded; Resource = None; Note = None }
             pending.Add "st" flow
             Expect.equal (pending.Take "st") (Some flow) "first take"
             Expect.equal (pending.Take "st") None "single-use"
@@ -267,7 +272,8 @@ let private beginRequest : ControlWire.ConnectionBeginRequest =
       RedirectUri = None
       TokenDialect = FormEncoded
       Resource = None
-      Registration = None }
+      Registration = None
+      Note = None }
 
 let private wireTests =
     testList "connection wire codecs" [
@@ -305,8 +311,19 @@ let private wireTests =
             Expect.equal (ControlWire.toString ControlWire.connectionPutRequest put |> ControlWire.fromString ControlWire.connectionPutRequest |> expect) put "put"
             let disc : ControlWire.ConnectionDisconnectRequest = { Target = target (UserScope alice) }
             Expect.equal (ControlWire.toString ControlWire.connectionDisconnectRequest disc |> ControlWire.fromString ControlWire.connectionDisconnectRequest |> expect) disc "disconnect"
-            let resolve : ControlWire.ConnectionResolveResponse = { Kind = OAuthConnection; Value = "at" }
+            let resolve : ControlWire.ConnectionResolveResponse = { Kind = OAuthConnection; Value = "at"; Note = None }
             Expect.equal (ControlWire.toString ControlWire.connectionResolveResponse resolve |> ControlWire.fromString ControlWire.connectionResolveResponse |> expect) resolve "resolve response"
+            let noted = { resolve with Note = Some "the server's address" }
+            Expect.equal (ControlWire.toString ControlWire.connectionResolveResponse noted |> ControlWire.fromString ControlWire.connectionResolveResponse |> expect) noted "resolve response with a note"
+
+        // Additive both ways: a Manager from before notes sends none, and a session from
+        // before them reads past one, so neither side has to move first.
+        testCase "a note is optional on the wire, in both directions" <| fun () ->
+            let older = """{"kind":"oauth","value":"at"}"""
+            Expect.equal (ControlWire.fromString ControlWire.connectionResolveResponse older |> expect).Note None "no note from an older Manager"
+            let noted = ControlWire.toString ControlWire.connectionBeginRequest { beginRequest with Note = Some "n" }
+            Expect.equal (ControlWire.fromString ControlWire.connectionBeginRequest noted |> expect).Note (Some "n") "the begin carries it"
+            Expect.equal (ControlWire.fromString ControlWire.connectionBeginRequest (ControlWire.toString ControlWire.connectionBeginRequest beginRequest) |> expect).Note None "and leaves it out when there is none"
 
         testCase "the status list frame is value-free by type and round-trips" <| fun () ->
             let list : ConnectionStatusList =
@@ -904,7 +921,8 @@ let private brokerTests =
                           TokenUrl = endpoint.Url
                           ClientId = "cid"
                           Dialect = JsonEncoded
-                          Resource = None }
+                          Resource = None
+                          Note = None }
                 let! seeded = store.Connections.Set request.Target (BrokeredCredentialCodec.toString stored)
                 expect (seeded |> Result.map ignore)
                 let! resolved = broker.Resolve request.Target
@@ -998,7 +1016,8 @@ let private brokerTests =
                           TokenUrl = endpoint.Url
                           ClientId = "cid"
                           Dialect = FormEncoded
-                          Resource = None }
+                          Resource = None
+                          Note = None }
                 let! _ = store.Connections.Set t (BrokeredCredentialCodec.toString stale)
                 endpoint.SetResponse """{"access_token":"at-fresh","expires_in":3600}"""
                 let! resolved = broker.Resolve t
@@ -1033,7 +1052,8 @@ let private brokerTests =
                           TokenUrl = endpoint.Url
                           ClientId = "cid"
                           Dialect = FormEncoded
-                          Resource = None }
+                          Resource = None
+                          Note = None }
                 let! _ = store.Connections.Set t (BrokeredCredentialCodec.toString stale)
                 let! _ = store.Offline.Set t (Some OfflineGrant.AllMySessions)
                 endpoint.SetResponse """{"access_token":"at-fresh","expires_in":3600}"""
@@ -1061,7 +1081,8 @@ let private brokerTests =
                           TokenUrl = endpoint.Url
                           ClientId = "cid"
                           Dialect = FormEncoded
-                          Resource = None }
+                          Resource = None
+                          Note = None }
                 let! _ = store.Connections.Set t (BrokeredCredentialCodec.toString stale)
                 endpoint.SetResponse "refused"
                 let! resolved = broker.Resolve t
@@ -1103,7 +1124,8 @@ let private brokerTests =
                           TokenUrl = endpoint.Url
                           ClientId = "cid"
                           Dialect = FormEncoded
-                          Resource = None }
+                          Resource = None
+                          Note = None }
                 let! _ = store.Connections.Set t (BrokeredCredentialCodec.toString due)
                 endpoint.FailNext 2
                 endpoint.SetResponse """{"access_token":"at-fresh","refresh_token":"rt-2","expires_in":3600}"""
@@ -1130,7 +1152,8 @@ let private brokerTests =
                           TokenUrl = endpoint.Url
                           ClientId = "cid"
                           Dialect = FormEncoded
-                          Resource = None }
+                          Resource = None
+                          Note = None }
                 let! _ = store.Connections.Set t (BrokeredCredentialCodec.toString due)
                 endpoint.SetResponse "error=invalid_grant"
                 let! resolved = broker.Resolve t
@@ -1154,7 +1177,8 @@ let private brokerTests =
                           TokenUrl = endpoint.Url
                           ClientId = "cid"
                           Dialect = FormEncoded
-                          Resource = None }
+                          Resource = None
+                          Note = None }
                 let! _ = store.Connections.Set t (BrokeredCredentialCodec.toString due)
                 endpoint.SetResponse "error=invalid_grant"
                 let! resolved = broker.Resolve t
@@ -1219,7 +1243,8 @@ let private brokerTests =
                           TokenUrl = endpoint.Url
                           ClientId = "cid"
                           Dialect = FormEncoded
-                          Resource = None }
+                          Resource = None
+                          Note = None }
                 let! _ = store.Connections.Set t (BrokeredCredentialCodec.toString finished)
                 let! resolved = broker.Resolve t
                 match resolved with
@@ -1250,7 +1275,8 @@ let private brokerTests =
                           TokenUrl = endpoint.Url
                           ClientId = "cid"
                           Dialect = FormEncoded
-                          Resource = None }
+                          Resource = None
+                          Note = None }
                 let! _ = store.Connections.Set t (BrokeredCredentialCodec.toString finished)
                 match! broker.Resolve t with
                 | Error reason -> Expect.stringContains reason ". Sign in again." "the refusal says what to DO"
@@ -1333,7 +1359,8 @@ let private brokerTests =
                                   TokenUrl = "http://t"
                                   ClientId = "cid"
                                   Dialect = FormEncoded
-                                  Resource = None }))
+                                  Resource = None
+                                  Note = None }))
                 let! _ = store.Connections.Set live (BrokeredCredentialCodec.toString (BrokeredStatic "ghp_ok"))
                 let! list = broker.StatusOf offlineOff [ dead; live ]
                 let healthOf id =
@@ -1360,7 +1387,8 @@ let private brokerTests =
                           TokenUrl = endpoint.Url
                           ClientId = "cid"
                           Dialect = FormEncoded
-                          Resource = None }
+                          Resource = None
+                          Note = None }
                 let! _ = store.Connections.Set t (BrokeredCredentialCodec.toString stale)
                 endpoint.SetResponse """{"access_token":"at-fresh","refresh_token":"rt-fresh","expires_in":3600}"""
                 // A provider that rotates spends the refresh token it answers for. Two
@@ -2162,7 +2190,8 @@ let private recordingConnections () : RecordingConnections =
           Disconnect = fun target -> async { disconnects.Add target; return Ok true }
           Reject = fun target reason -> async { rejects.Add (target, reason); return Ok true }
           SetOffline = fun target choice -> async { offlines.Add (target, choice); return Ok () }
-          Resolve = fun _ -> async { return Error "not under test" } }
+          Resolve = fun _ -> async { return Error "not under test" }
+          ResolveNoted = fun _ -> async { return Error "not under test" } }
       Puts = puts
       Grants = grants
       Disconnects = disconnects
