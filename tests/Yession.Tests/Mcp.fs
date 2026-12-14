@@ -513,6 +513,8 @@ let private toolOf (name: string) (description: string) (schema: JsonValue) =
 ///   `/restarts`    — forgets its session id once, answering one 404, then behaves.
 ///   `/amnesiac`    — forgets it every single time: 404 forever.
 ///   `/ancient`     — answers `initialize` with a protocol version we do not speak.
+///   `/keyed`       — `/mcp`, behind a key: 401 to any request without
+///                    `authorization: Bearer k1`, as a person's own server would.
 ///   `/streams`     — two more tools, which offer a byte stream in the result's `_meta`
 ///                    (Plan 19): `attach` offers one on this server's own host, `elsewhere`
 ///                    offers one on somebody else's.
@@ -572,6 +574,10 @@ let private startProvider () : Async<Provider> =
 
                     match Decode.fromString rpcDecoder body with
                     | Error _ -> plainly 400 "not a json-rpc frame"
+                    // A person's server that wants a key, and answers anything without it the
+                    // way a real one does: 401, before it reads the frame at all.
+                    | Ok _ when path = "/keyed" && Interop.headerOf req "authorization" <> Some "Bearer k1" ->
+                        plainly 401 "a key is wanted"
                     | Ok rpc ->
                         let result (extra: (string * string) list) (value: JsonValue) =
                             reply
@@ -718,6 +724,13 @@ let private at (port: int) (path: string) (name: string) : McpServerRef =
     { Name = McpServerName.create name |> expect
       Transport = McpHttp (sprintf "http://127.0.0.1:%d%s" port path)
       Description = None }
+
+/// A person's server on the loopback provider, as a turn resolved it, with the key it is
+/// sent (`McpAuthHeader.carry`), or none.
+let private personAt (port: int) (path: string) (name: string) (key: string option) : McpClient.PersonServer =
+    { Connection = McpConnection.id (McpConnection.add (UserOwner (user "alice")) McpReach.AllMySessions (server name) (endpoint "https://unused.example"))
+      Server = at port path name
+      Auth = key |> Option.map (McpAuthHeader.carry McpAuthHeader.authorization) }
 
 let private toolNames (registries: ToolRegistry list) =
     registries |> List.collect ToolRegistry.allowedTools
@@ -993,6 +1006,77 @@ let portsTests =
                     Expect.isNone answer.Stream "nothing to attach"
                     Expect.stringContains answer.Text "ttyACM0 is yours." "the tool still answered"
                     Expect.stringContains answer.Text "10.0.0.9" "and the model is told what was refused"
+                do! provider.Stop ()
+            }
+
+        // A person's server is talked to with their credential, in their turn, by the same
+        // client code the host's servers use: the difference is the header.
+        testCaseAsync "a person's server is sent their credential, and its tools join their turn" <|
+            async {
+                let! provider = startProvider ()
+                let people = McpClient.people (fun _ -> async { return Ok () }) (fun _ _ -> async { return () })
+                let! registries, faults = people.ForTurn [ personAt provider.Port "/keyed" "linear" (Some "k1") ]
+                Expect.isEmpty faults "nothing went wrong"
+                Expect.equal
+                    (toolNames registries)
+                    [ "mcp__linear__echo"; "mcp__linear__boom" ]
+                    "the tools arrive under the server's name, as a host server's do"
+                match! call registries "linear" "echo" """{"text":"hi"}""" with
+                | Ok answer -> Expect.equal answer.Text "echo:hi" "and a call carries the key too"
+                | Error e -> failwithf "the call should have reached the tool: %s" e
+                do! provider.Stop ()
+            }
+
+        testCaseAsync "a turn after the first reuses the client, and does not handshake again" <|
+            async {
+                let! provider = startProvider ()
+                let people = McpClient.people (fun _ -> async { return Ok () }) (fun _ _ -> async { return () })
+                let linear = personAt provider.Port "/keyed" "linear" (Some "k1")
+                let! _ = people.ForTurn [ linear ]
+                let! registries, _ = people.ForTurn [ linear ]
+                Expect.equal (provider.Initializes ()) 1 "one handshake across two turns"
+                Expect.isNonEmpty registries "and the second turn still has the tools"
+                do! provider.Stop ()
+            }
+
+        testCaseAsync "a credential the server refuses is reported, so its owner can sign in again" <|
+            async {
+                let! provider = startProvider ()
+                let refused = ref []
+                let people =
+                    McpClient.people
+                        (fun _ -> async { return Ok () })
+                        (fun target reason -> async { refused.Value <- refused.Value @ [ target, reason ] })
+                let wrong = personAt provider.Port "/keyed" "linear" (Some "nope")
+                let! registries, faults = people.ForTurn [ wrong ]
+                Expect.isEmpty registries "no tools from a server that refused the key"
+                Expect.equal (faults |> List.map (fun fault -> McpServerName.value fault.Server)) [ "linear" ] "the turn is told why, by name"
+                Expect.equal (refused.Value |> List.map fst) [ wrong.Connection ] "and the connection is reported refused"
+                Expect.stringContains (snd refused.Value.Head) "401" "saying how"
+                do! provider.Stop ()
+            }
+
+        testCaseAsync "a server that is down is not a refused credential" <|
+            async {
+                let refused = ref 0
+                let people =
+                    McpClient.people (fun _ -> async { return Ok () }) (fun _ _ -> async { refused.Value <- refused.Value + 1 })
+                // Nothing listens on port 9: the dial never reaches a server to refuse anything.
+                let! registries, faults = people.ForTurn [ personAt 9 "/keyed" "linear" (Some "k1") ]
+                Expect.isEmpty registries "no tools"
+                Expect.equal faults.Length 1 "a fault"
+                Expect.equal refused.Value 0 "and nobody is asked to sign in again over an outage"
+            }
+
+        testCaseAsync "a server the dial refuses is never sent a word" <|
+            async {
+                let! provider = startProvider ()
+                let people =
+                    McpClient.people (fun _ -> async { return Error "it points at this host's network" }) (fun _ _ -> async { return () })
+                let! registries, faults = people.ForTurn [ personAt provider.Port "/keyed" "linear" (Some "k1") ]
+                Expect.isEmpty registries "no tools"
+                Expect.equal (faults |> List.map (fun fault -> fault.Reason)) [ "it points at this host's network" ] "the refusal is why"
+                Expect.equal (provider.Initializes ()) 0 "and the server heard nothing, the credential least of all"
                 do! provider.Stop ()
             }
     ]
@@ -1393,4 +1477,129 @@ let serialTests =
             }
     ]
 
-let tests = testList "Mcp" [ nameTests; profileTests; noteTests; urlTests; resolveTests; storeTests; peopleProfileTests ]
+// ---------------------------------------------------------------------------------------
+// A person's servers for one turn: which connections are resolved, what each is sent, and
+// what a dial is allowed to reach. No socket: the resolve and the resolver are stand-ins.
+// ---------------------------------------------------------------------------------------
+
+let private personTurnTests =
+    let here = session "here"
+    let alice = user "alice"
+    let bob = user "bob"
+    let aliceTurn = CredentialFor.Person (Principal.User alice)
+    let stored (scope: SecretScope) (name: string) : ConnectionId =
+        { Scope = scope; Name = McpConnection.storageName (server name) }
+    let entry (url: string) (header: string) (key: string option) : string =
+        let header = McpAuthHeader.create header |> expect
+        Codec.toString (Codec.mcpConnectionEntry Codec.string) { Endpoint = { Url = url; Header = header }; Credential = key }
+    /// A resolve over a fixed set of entries, which remembers what it was asked for.
+    let store (entries: (ConnectionId * string) list) =
+        let asked = ref []
+        let resolve (id: ConnectionId) =
+            async {
+                asked.Value <- asked.Value @ [ id ]
+                match List.tryFind (fst >> (=) id) entries with
+                | Some (_, value) -> return Ok (StaticConnection, value)
+                | None -> return Error "no such connection"
+            }
+        asked, resolve
+    let named (servers: McpClient.PersonServer list) = servers |> List.map (fun s -> McpServerName.value s.Server.Name)
+
+    testList "a person's servers, for one of their turns" [
+
+        testCaseAsync "only the turn's party's connections are resolved, and Bob's is never asked for" <|
+            async {
+                let alices = stored (UserScope alice) "linear"
+                let bobs = stored (UserScope bob) "notion"
+                let sessions = stored (SessionScope here) "wiki"
+                let asked, resolve =
+                    store
+                        [ alices, entry "https://mcp.linear.app/mcp" "Authorization" (Some "k1")
+                          bobs, entry "https://mcp.notion.com/mcp" "Authorization" (Some "k2")
+                          sessions, entry "https://wiki.example/mcp" "Authorization" None ]
+                // A generic name in the same scope is not a server, and is not resolved either.
+                let claude : ConnectionId = { Scope = UserScope alice; Name = SecretName.create "claude-code" |> expect }
+                let! servers, faults =
+                    McpClient.turnServers McpPeoplePolicy.none here aliceTurn [] [ alices; bobs; sessions; claude ] resolve
+                Expect.equal (named servers) [ "wiki"; "linear" ] "the session's, then hers, most specific first"
+                Expect.isEmpty faults "nothing went wrong"
+                Expect.isFalse (List.contains bobs asked.Value) "Bob's connection was never resolved on Alice's turn"
+                Expect.isFalse (List.contains claude asked.Value) "nor anything that is not a server"
+            }
+
+        testCaseAsync "each server is sent its credential in its own header, and an open one none" <|
+            async {
+                let bearer = stored (UserScope alice) "linear"
+                let keyed = stored (UserScope alice) "notion"
+                let open' = stored (UserScope alice) "wiki"
+                let _, resolve =
+                    store
+                        [ bearer, entry "https://mcp.linear.app/mcp" "Authorization" (Some "k1")
+                          keyed, entry "https://mcp.notion.com/mcp" "X-Api-Key" (Some "k2")
+                          open', entry "https://wiki.example/mcp" "Authorization" None ]
+                let! servers, _ = McpClient.turnServers McpPeoplePolicy.none here aliceTurn [] [ bearer; keyed; open' ] resolve
+                Expect.equal
+                    (servers |> List.map (fun s -> McpServerName.value s.Server.Name, s.Auth))
+                    [ "linear", Some ("Authorization", "Bearer k1")
+                      "notion", Some ("X-Api-Key", "k2")
+                      "wiki", None ]
+                    "a bearer token after its scheme, a key as it is, and nothing for an open server"
+            }
+
+        testCaseAsync "a server whose name the host already has is left out, saying so, and the rest stand" <|
+            async {
+                let clash = stored (UserScope alice) "serial"
+                let linear = stored (UserScope alice) "linear"
+                let _, resolve =
+                    store
+                        [ clash, entry "https://serial.example/mcp" "Authorization" None
+                          linear, entry "https://mcp.linear.app/mcp" "Authorization" None ]
+                let! servers, faults = McpClient.turnServers McpPeoplePolicy.none here aliceTurn [ hostServer "serial" ] [ clash; linear ] resolve
+                Expect.equal (named servers) [ "linear" ] "the host's servers are not the person's to return"
+                Expect.equal (faults |> List.map (fun f -> McpServerName.value f.Server)) [ "serial" ] "and the clash is said, by name"
+            }
+
+        testCaseAsync "an entry that cannot be read is said, and the rest stand" <|
+            async {
+                let broken = stored (UserScope alice) "broken"
+                let gone = stored (UserScope alice) "gone"
+                let linear = stored (UserScope alice) "linear"
+                let _, resolve =
+                    store
+                        [ broken, "not json"
+                          linear, entry "https://mcp.linear.app/mcp" "Authorization" None ]
+                let! servers, faults = McpClient.turnServers McpPeoplePolicy.none here aliceTurn [] [ broken; gone; linear ] resolve
+                Expect.equal (named servers) [ "linear" ] "the one that reads"
+                Expect.equal (faults |> List.map (fun f -> McpServerName.value f.Server)) [ "broken"; "gone" ] "and both that did not"
+            }
+
+        testCaseAsync "a dial is refused when a public name points at this host's network" <|
+            async {
+                let lookup (answers: string list) = fun (_: string) -> async { return Ok answers }
+                let dial policy answers url = McpClient.mayDial policy (lookup answers) url
+                let! public' = dial McpPeoplePolicy.none [ "203.0.113.7" ] "https://mcp.linear.app/mcp"
+                Expect.equal public' (Ok ()) "a public name at a public address"
+                let! rebound = dial McpPeoplePolicy.none [ "203.0.113.7"; "10.0.0.5" ] "https://mcp.linear.app/mcp"
+                Expect.isError rebound "any private address among the answers refuses it"
+                let! loopback = dial McpPeoplePolicy.none [ "::1" ] "https://sneaky.example/mcp"
+                Expect.isError loopback "an IPv6 loopback too"
+                let! opened = dial ({ Hosts = [ "wiki.internal" ] } : McpPeoplePolicy) [ "10.0.0.5" ] "https://wiki.internal/mcp"
+                Expect.equal opened (Ok ()) "unless the operator opened the host"
+            }
+
+        testCaseAsync "a dial does not look up an address, and lets a name that resolves to nothing through" <|
+            async {
+                let never = fun (_: string) -> async { return failwith "an address is not looked up" }
+                let! literal = McpClient.mayDial McpPeoplePolicy.none never "https://203.0.113.7/mcp"
+                Expect.equal literal (Ok ()) "an address was judged when the url was"
+                let! unknown = McpClient.mayDial McpPeoplePolicy.none (fun _ -> async { return Error "ENOTFOUND" }) "https://nowhere.example/mcp"
+                Expect.equal unknown (Ok ()) "the dial fails the same way, or a proxy decides"
+            }
+
+        test "a bearer token goes after its scheme in Authorization, however the header is spelled" {
+            let lower = McpAuthHeader.create "authorization" |> expect
+            Expect.equal (McpAuthHeader.carry lower "k1") ("authorization", "Bearer k1") "the scheme is the header's, not its spelling's"
+        }
+    ]
+
+let tests = testList "Mcp" [ nameTests; profileTests; noteTests; urlTests; resolveTests; storeTests; peopleProfileTests; personTurnTests ]

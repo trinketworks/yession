@@ -387,6 +387,30 @@ module WebSockets =
 /// one writing file per assembly. Those rules recognise an access by the macro on its callee,
 /// so these ARE the macros, and a wrapper that hands its parameter to one of them is a reader
 /// in its own right.
+/// Name resolution, as a dial does it: the system resolver, every address it answers.
+/// `Fable.Node` binds `node:dns` without its promise half.
+[<RequireQualifiedAccess>]
+module Dns =
+
+    type private LookupOptions =
+        abstract all : bool with get, set
+        abstract verbatim : bool with get, set
+
+    type private LookupAddress =
+        abstract address : string
+
+    [<Import("lookup", "node:dns/promises")>]
+    let private lookupAll (host: string) (options: LookupOptions) : JS.Promise<LookupAddress array> = jsNative
+
+    /// Every address `host` resolves to, in the resolver's order. Rejects as the lookup does
+    /// (`ENOTFOUND` and the rest), so a caller decides what a name that resolves to nothing
+    /// means.
+    [<Emit("$0.then(found => found.map(entry => entry.address))")>]
+    let private addresses (found: JS.Promise<LookupAddress array>) : JS.Promise<string array> = jsNative
+
+    let addressesOf (host: string) : JS.Promise<string array> =
+        addresses (lookupAll host (jsOptions<LookupOptions> (fun o -> o.all <- true; o.verbatim <- true)))
+
 [<RequireQualifiedAccess>]
 module ProcessEnv =
 

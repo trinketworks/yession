@@ -172,6 +172,24 @@ mcp:
 A session reads the profile when it starts, so a change reaches a session at its next start.
 The server's address carries no credential: a server that needs one is not yet supported.
 
+A person can also connect an MCP server of their own, with their own credential. Its tools
+reach only the turns that person starts. A person names a public `https` server. A session
+refuses a server whose address, or whose name's DNS answer, is on this host's own networks
+(loopback, link-local, private), because otherwise a person could use the session to reach
+what only this host can. `mcp-people:` lists the hosts a person may name anyway, over `http`
+or `https`:
+
+```yaml
+mcp-people:
+  hosts:
+    - wiki.internal
+    - 10.0.0.5
+```
+
+The DNS answer is checked before the session dials, so a resolver that answers differently
+the second time is not stopped by this check alone. A host that needs that closed runs its
+sessions behind an egress proxy.
+
 A resource can hold rules for a Seatbelt profile, under `seatbelt:`:
 
 ```yaml

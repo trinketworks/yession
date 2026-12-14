@@ -869,6 +869,35 @@ let private mcpServers =
     | [] -> McpClient.McpConnections.none
     | _ -> McpClient.create ()
 
+/// What the operator lets a person connect (`mcp-people:` in the profile): public https
+/// servers, and the hosts on this host's networks the operator opened.
+let private mcpPeoplePolicy : McpPeoplePolicy =
+    resourceProfile |> Option.map (fun file -> file.McpPeople) |> Option.defaultValue McpPeoplePolicy.none
+
+/// The system resolver, as a dial asks it, for `McpClient.mayDial`.
+let private lookupName (name: string) : Async<Result<string list, string>> =
+    async {
+        try
+            let! addresses = Interop.awaitPromise (Fable.NodeExtras.Dns.addressesOf name)
+            return Ok (List.ofArray addresses)
+        with error -> return Error error.Message
+    }
+
+/// People's own MCP servers, brought up turn by turn. A credential a server refuses is
+/// reported as refused, as a Claude one is (`askProvider`), so its owner is asked to sign in
+/// again.
+let private mcpPeople : McpClient.McpPeople =
+    match connectionsClient with
+    | None -> McpClient.McpPeople.none
+    | Some client ->
+        McpClient.people
+            (McpClient.mayDial mcpPeoplePolicy lookupName)
+            (fun target reason ->
+                async {
+                    let! _ = client.Reject target reason
+                    return ()
+                })
+
 /// The stored credential a repo verb would spend for this actor, if any — the one rule,
 /// `GitHubConnection.spentTarget`, over what this session has heard.
 let private githubTargetFor (credentialActor: CredentialFor) : ConnectionId option =
@@ -1121,6 +1150,32 @@ let private modelCatalogue : ModelCatalogueCache =
 
 let private listModels : ListModels = modelCatalogue.List
 
+let private logPersonServerFaults (faults: McpClient.PersonServerFault list) : unit =
+    for fault in faults do
+        eprintfn "[session %s] mcp server %s" (SessionId.value sessionId) (McpClient.PersonServerFault.describe fault)
+
+/// The registries of `person`'s own MCP servers for one turn in this session
+/// (`McpClient.turnServers`, then `McpClient.people`). Why any of theirs gave nothing is
+/// logged, by server name only: the turn goes on with what answered, as it does when a host
+/// server is down.
+let private mcpServersFor (person: Principal) : Async<ToolRegistry list> =
+    async {
+        match connectionsClient with
+        | None -> return []
+        | Some client ->
+            let! servers, unread =
+                McpClient.turnServers
+                    mcpPeoplePolicy
+                    sessionId
+                    (CredentialFor.Person person)
+                    mcpDeclared.Servers
+                    (connectionStatus |> Map.toList |> List.map fst)
+                    client.Resolve
+            let! registries, faults = mcpPeople.ForTurn servers
+            logPersonServerFaults (unread @ faults)
+            return registries
+    }
+
 /// Per-turn credential dispatch (Plan 08): the turn runs on `resolveCredential`'s answer
 /// for its actor. With no credential at all the turn fails gracefully, saying so.
 ///
@@ -1156,6 +1211,13 @@ let private dispatching (inner: (unit -> Async<(string * string) option>) -> (st
                                     (fun () -> openedLog)
                                     freshMessageId
                                     context.TurnActor ] } }
+            // The turn's person's own MCP servers, beside the host's the Host already gave
+            // it. Resolved here, at the turn's start, because a person's credential is
+            // released for one turn and this is where a turn first knows whose it is.
+            let! personal = mcpServersFor context.TurnActor
+            let capabilities =
+                { capabilities with
+                    Tools = { capabilities.Tools with Foreign = capabilities.Tools.Foreign @ personal } }
             // A dispatch-level failure says nothing of its own: the reason is carried by
             // `AgentFailed`, and the conversation projection gives it an item where the turn
             // stopped. This used to stream the reason as a delta first, back when a turn that
