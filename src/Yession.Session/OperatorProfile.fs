@@ -2,6 +2,7 @@ namespace Yession.Session
 
 open System
 open Yession.Domain
+open Yession.Domain.Access
 open Yession.Domain.Agent
 open Yession.Domain.Sandboxes
 open Yession.Domain.Tools
@@ -28,8 +29,9 @@ module OperatorProfile =
     [<Literal>]
     let Version = 1
 
-    let private fileKeys = [ "version"; "resources"; "always"; "agent"; "sandboxes"; "container"; "mcp" ]
+    let private fileKeys = [ "version"; "resources"; "always"; "agent"; "sandboxes"; "container"; "mcp"; "mcp-people" ]
     let private mcpServerKeys = [ "url"; "description" ]
+    let private mcpPeopleKeys = [ "hosts" ]
     let private containerKeys = [ "mem_limit"; "pids_limit"; "cgroup_parent" ]
     let private agentKeys = [ "guidance"; "prompt"; "network"; "web-search"; "web-fetch" ]
     let private networkKeys = [ "allow" ]
@@ -491,6 +493,19 @@ module OperatorProfile =
                 | Error e -> Decode.fail (sprintf "mcp: %s" e))
             |> List.fold (fun acc one -> Decode.map2 (fun taken x -> taken @ [ x ]) acc one) (Decode.succeed []))
 
+    /// `mcp-people:` — what a person may connect beyond public https servers: the hosts on
+    /// this host's own networks the operator opens to them. A host this cannot read is refused
+    /// here, with its path, rather than kept as an entry that can never match.
+    let private mcpPeople : Decoder<McpPeoplePolicy> =
+        noUnknownKeys mcpPeopleKeys
+        |> Decode.andThen (fun () ->
+            Decode.optional "hosts" (Decode.list Decode.string)
+            |> Decode.map (Option.defaultValue [])
+            |> Decode.andThen (fun hosts ->
+                match hosts |> List.map McpPeoplePolicy.checkHost |> List.tryPick (function Error e -> Some e | Ok _ -> None) with
+                | Some reason -> Decode.fail (sprintf "mcp-people.hosts: %s" reason)
+                | None -> Decode.succeed { Hosts = hosts |> List.map (fun host -> host.Trim ()) }))
+
     /// A value judged after it is read, so a refused one is refused in the one sentence
     /// that says why.
     let private judged (read: Decoder<'raw>) (judge: 'raw -> Result<'T, string>) : Decoder<'T> =
@@ -541,8 +556,8 @@ module OperatorProfile =
                 failIf
                     (version <> Version)
                     (sprintf "this build speaks %s version %d, not %d" FileName Version version)
-                    (Decode.map3
-                        (fun read ceiling servers -> read, ceiling, servers)
+                    (Decode.map4
+                        (fun read ceiling servers people -> read, ceiling, servers, people)
                         (Decode.map5
                             (fun declared selection said sandboxes maintained ->
                                 declared, selection, said, sandboxes, maintained)
@@ -559,8 +574,9 @@ module OperatorProfile =
                                      | Error e -> Decode.fail (sprintf "sandboxes: %s" e)))
                             (Decode.field "resources" maintenance))
                         (Decode.optional "container" container |> Decode.map (Option.defaultValue ContainerCeiling.none))
-                        (Decode.optional "mcp" mcp |> Decode.map (Option.defaultValue [])))))
-        |> Decode.andThen (fun ((declared, selection, said, sandboxes, maintained), ceiling, servers) ->
+                        (Decode.optional "mcp" mcp |> Decode.map (Option.defaultValue []))
+                        (Decode.optional "mcp-people" mcpPeople |> Decode.map (Option.defaultValue McpPeoplePolicy.none)))))
+        |> Decode.andThen (fun ((declared, selection, said, sandboxes, maintained), ceiling, servers, people) ->
             // The algebra's own refusals — a cycle, a dangling name, a name declared twice, a
             // resource that contradicts itself — reached through `load` and NOT re-checked
             // here. A decoder with its own copy of those rules is the redundant spare that
@@ -582,6 +598,7 @@ module OperatorProfile =
                           Sandboxes = sandboxes
                           Maintenance = maintained
                           Container = ceiling
-                          Mcp = servers })
+                          Mcp = servers
+                          McpPeople = people })
 
     let parse (json: string) : Result<ProfileFile, string> = Decode.fromString decoder json

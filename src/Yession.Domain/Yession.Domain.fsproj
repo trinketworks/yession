@@ -115,6 +115,10 @@
     <Compile Include="Webhooks.fs" />
     <Compile Include="Notifications.fs" />
     <Compile Include="Mcp.fs" />
+    <!-- A person's own MCP servers: a connection with an endpoint, and the resolve that joins
+         them to the host's for one party's turn. After Mcp.fs (the host's servers) and
+         Connections.fs (owners and scopes). -->
+    <Compile Include="McpConnections.fs" />
     <!-- The agent's tools as data (Plan 16, part A). Depends on nothing but Thoth: a
          descriptor is a name, a schema and a namespace, and knows nothing of sessions. -->
     <Compile Include="Tools.fs" />
