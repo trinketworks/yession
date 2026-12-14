@@ -1096,6 +1096,18 @@ let private uiChecklistTests =
             let occurrences (needle: string) = (html.Split needle |> Array.length) - 1
             Expect.equal (occurrences Dom.Hooks.signInAgain) 1 "one button, not one per surface that mentions it"
 
+        // A broken row on the Connections page carries its own way to fix it, so its status
+        // used to say "sign in again" right above a button saying "Sign in again". The status
+        // names the state; the verb is the button's.
+        testCase "a broken connection's row names its state and leaves the verb to its button" <| fun () ->
+            let html = Support.render (private' "claude" "the refresh token has expired")
+            let row = html.Substring (html.IndexOf "data-claude-connected=\"mine\"")
+            let row = row.Substring (0, row.IndexOf "data-claude-manage")
+            Expect.isTrue (row.Contains (">" + Dom.Text.signedOutStatus + "<")) "the status says what state it is in"
+            Expect.isFalse (row.Contains Dom.Text.signInAgainStatus) "not the verb in the status's caps"
+            Expect.isTrue (row.Contains (Dom.attr Dom.Hooks.claudeSignInAgain "mine")) "and the button offers the fix"
+            Expect.isTrue (row.Contains (">" + Dom.Text.signInAgain + "<")) "in words"
+
         // Two dead credentials are still one instruction, and the panel it opens shows both.
         // A panel offers a SHARED scope, and on a deployment that attributes nobody that
         // scope is everyone who can reach the Manager. Both panels have to say which, and

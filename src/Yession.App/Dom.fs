@@ -904,8 +904,10 @@ module Dom =
         /// Why it is still trying, behind the disclosure: the last attempt's fault and how many
         /// have failed, in the shape the history feed's retries already use.
         let retryingWhy (reason: string) (failures: int) = sprintf "%s · attempt %d" reason failures
-        /// A session that would not have this page: its sign-in has lapsed, and only signing in
-        /// again lets it back (`signInAgain`, which is the line's verb).
+        /// A sign-in that has lapsed: this page's own, which the session would not have, or a
+        /// connection's on the Connections page. Only signing in again lets it back
+        /// (`signInAgain`, the verb beside it), so the status names the state and leaves the
+        /// verb to the button rather than saying it twice.
         let signedOutStatus = "signed out"
         /// What being signed out costs, said under the status: nothing is lost, and nothing
         /// syncs until the sign-in is back.
@@ -917,13 +919,12 @@ module Dom =
         /// The way back to a session this page cannot reach, behind the status line's
         /// disclosure (Plan 11).
         let reopenSession = "Reopen session"
-        /// What a credential that stopped working asks for. The panel row says it as a
-        /// STATUS, in the caps the other status words use; the prompt over the timeline says
-        /// it on a button, in the sentence case the other actions use. One phrase either
-        /// way, because it is one thing to do.
+        /// What a credential that stopped working asks for, on a button, in the sentence case
+        /// the other actions use: the prompt over the timeline and a broken connection's row.
+        /// The row's status beside it says `signedOutStatus`, the state, not this verb again.
         let signInAgain = "Sign in again"
-        /// The agent's standing says the same state with the same word, on the Manager's
-        /// roster and in this page's header.
+        /// The agent's standing: a status in the caps the other status words use, on the
+        /// Manager's roster and in this page's header, where no button sits beside it.
         let signInAgainStatus = Yession.Domain.Standings.AgentStatus.signInAgain
         /// What opens the pasted-token fallback, behind its own disclosure: signing in is
         /// the way in, and the token is the exception for where that flow does not reach, so

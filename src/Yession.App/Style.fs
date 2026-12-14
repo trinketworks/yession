@@ -1512,6 +1512,10 @@ module Style =
     /// The connect sheet under the page's head, set off from "yours" by a hairline so its
     /// heading does not stack on the list's label, and one service's sign-in inside it.
     let connectionSheet = "flex flex-col gap-2 pt-3 " + Stroke.dividerTop
+    /// The sheet's heading: where the keyboard LANDS when the sheet opens or changes, not a
+    /// control, so it wears no ring, as `askQuestion` does. The UA's own ring hugged the caps
+    /// and cut the first letter on a phone, and the screen reader names the heading anyway.
+    let connectionSheetHeading = sectionLabel + " outline-none"
     /// The page's one line on whose connections these are, with room under it before the
     /// list's label.
     let connectionsIntro = small + " pb-2"
