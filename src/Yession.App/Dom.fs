@@ -977,11 +977,10 @@ module Dom =
         let historyUnread = "This device's copy of the session could not be read."
         let historyUnreadWhy =
             "The conversation comes from the session instead, and may not be kept here until the page reopens."
-        /// What the composer's keys do, shown in the composer while you are in it. Enter
-        /// stays a prose key, same as a plain textarea, because a phone's return key has no
-        /// modifier to reach for; sending is the explicit second key beside it, reachable
-        /// without letting go of the line just written.
-        let composerKeys = "Ctrl+Enter sends, Shift+Enter line, Enter paragraph"
+        /// What the composer's keys do, as the send button's tooltip. A tooltip is a hover,
+        /// and only a desktop hovers, so it names the desktop's keys (`Editor.editorKeymap`);
+        /// a phone's return key opens a paragraph and its Send is the button itself.
+        let composerKeys = "Enter sends, Alt+Enter paragraph, Shift+Enter line"
         /// What an empty composer says, so that a thin unmarked bar reads as somewhere to
         /// write. Lowercase and wordless of instruction, like every other prompt on the
         /// surface — `composerKeys` above teaches the keys, and this only says what the bar

@@ -29,9 +29,10 @@ module HarnessPage =
     let pushRemote : PageGlobal<string -> unit> = PageGlobal.named "__pushRemote"
     /// Mount the chaptered replay (`#replay-chapters`) at the end of the page.
     let chapters : PageGlobal<unit -> unit> = PageGlobal.named "__chapters"
-    /// How many times Ctrl+Enter has asked to send. The harness mounts the editor exactly as
-    /// the COMPOSER does (`onSubmit` supplied), so the E2E drives the real binding: plain
-    /// Enter opens a paragraph and Ctrl+Enter (Cmd+Enter on macOS) sends. A counter rather
+    /// How many times a key has asked to send. The harness mounts the editor exactly as
+    /// the COMPOSER does (`onSubmit` supplied), so the E2E drives the real binding: on a
+    /// desktop Enter sends and Alt+Enter opens a paragraph, on a touch screen Enter opens a
+    /// paragraph, and Ctrl+Enter (Cmd+Enter on macOS) sends on both. A counter rather
     /// than a callback because what the test needs to know is "did it fire", and the send
     /// itself belongs to the app.
     let sends : PageGlobal<int> = PageGlobal.named "__sends"

@@ -199,27 +199,34 @@ module Editor =
                 let tr = ((state.tr).delete (at.contentEnd - 1, at.contentEnd)).insert (below, nodeCreate paragraph)
                 Some (trScrollIntoView (tr.setSelection (caretAt (trDoc tr) (below + 1)))))
 
+    /// A device with a physical keyboard: a pointer that hovers and is precise. A phone or a
+    /// tablet answers false (`hover: none`, `pointer: coarse`), and its return key has no
+    /// modifier to reach for. Asked at each keystroke, not at mount, so a tablet that gains or
+    /// loses a trackpad follows it.
+    let private keyboardMedia = "(hover: hover) and (pointer: fine)"
+
     /// Base editing keys + list handling + Yjs-aware undo/redo, and Enter's jobs.
     ///
-    /// Enter is a PROSE key here, not a send: it does what Enter always did in text, splitting
-    /// the list item when in one, else splitting the block, because a phone's return key has
-    /// no modifier to reach for, and a person who presses it is writing, not asking to send
-    /// half a thought. Sending is a deliberate second key or the visible Send control:
+    /// What Enter means depends on the device, because a phone's return key has no modifier
+    /// to reach for and a desktop keyboard does:
     ///
-    ///   Enter        — a new PARAGRAPH. Plain prose, the same as a plain textarea. After a
-    ///                  fence line (```` ```lang ````) it opens a code block; on the empty
-    ///                  last line of one it leaves it.
-    ///   Mod-Enter    — SEND, in a COMPOSER: Ctrl-Enter or Cmd-Enter, reachable without
-    ///                  letting go of the line just written, and never fired by a return key
-    ///                  alone.
+    ///   Enter        — on a DESKTOP (`keyboardMedia`), in a COMPOSER: SEND, as every chat
+    ///                  box on a desktop does. Everywhere else, a new PARAGRAPH: a person
+    ///                  pressing a phone's return key is writing, not asking to send half a
+    ///                  thought. Either way, Markdown keeps it where sending is never meant:
+    ///                  after a fence line (```` ```lang ````) it opens a code block, inside
+    ///                  one it types a new line, and on the empty last line of one it leaves.
+    ///   Alt-Enter    — a new PARAGRAPH, on every device: the paragraph key a desktop
+    ///                  composer gave Enter up for.
+    ///   Mod-Enter    — SEND, in a COMPOSER: Ctrl-Enter or Cmd-Enter. The send a phone with
+    ///                  a keyboard attached reaches, and kept on a desktop because a shortcut
+    ///                  a person already has muscle memory for should not stop working.
     ///   Shift-Enter  — a LINE BREAK within the block. Bound in every body, composer or not:
-    ///                  it is an editing key, not part of the send bargain — and stays even
-    ///                  though plain Enter now reaches the same result, because a shortcut a
-    ///                  person already has muscle memory for should not stop working under
-    ///                  them.
+    ///                  it is an editing key, not part of the send bargain.
     ///
     /// A body with nothing to send (a queued message being edited in place) passes `None` for
-    /// `onSubmit` and binds no send key: an action that does not exist gets no shortcut.
+    /// `onSubmit` and binds no send key: an action that does not exist gets no shortcut, and
+    /// its Enter is the paragraph key on every device.
     let private editorKeymap (schema: Schema) (onSubmit: (unit -> unit) option) : KeyBindings =
         // What a plain Enter always meant in prose: split the list item when in one, else
         // whatever ProseMirror's own Enter does.
@@ -230,10 +237,18 @@ module Editor =
             | None -> baseKeymap.Enter
         // Ahead of that, the two places Enter means Markdown: a fence line, and the empty line
         // that closes a code block.
-        let newParagraph =
+        let markdownThen (otherwise: Command) =
             match nodeType schema "code_block", nodeType schema "paragraph" with
-            | Some code, Some paragraph -> chain (openFence code) (chain (leaveCodeBlock paragraph) prose)
-            | _ -> prose
+            | Some code, Some paragraph -> chain (openFence code) (chain (leaveCodeBlock paragraph) otherwise)
+            | _ -> otherwise
+        let newParagraph = markdownThen prose
+        // A desktop composer's Enter: the Markdown jobs and a new line in code first, then
+        // the send, which declines on a touch device so the key falls through to the prose.
+        let enter =
+            match onSubmit with
+            | Some submit ->
+                markdownThen (chain newlineInCode (chain (effectCommandWhen (fun () -> mediaMatches keyboardMedia) submit) prose))
+            | None -> newParagraph
         KeyBindings.ofList [
             Chord.withMod (Key.Char 'z'), yUndo
             Chord.withMod (Key.Char 'y'), yRedo
@@ -256,7 +271,8 @@ module Editor =
             match lineBreak schema with
             | Some command -> Chord.withShift Key.Enter, command
             | None -> ()
-            Chord.plain Key.Enter, newParagraph
+            Chord.plain Key.Enter, enter
+            Chord.withAlt Key.Enter, newParagraph
             // Ahead of the base keymap's Backspace: right after `> ` or `# ` became a block,
             // Backspace gives back the characters typed, so a rule nobody meant is one key to
             // undo. Anywhere else it declines and Backspace deletes as always.
