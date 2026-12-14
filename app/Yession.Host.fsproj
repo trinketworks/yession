@@ -104,6 +104,9 @@
     <Compile Include="SecretsCipher.fs" />
     <Compile Include="KeyStore.fs" />
     <Compile Include="SecretStore.fs" />
+    <!-- How a url a person named is reached, judged and pinned: shared by the broker's posts
+         and a session's MCP dial, so before Broker.fs. -->
+    <Compile Include="McpDial.fs" />
     <Compile Include="Broker.fs" />
     <Compile Include="NotificationHub.fs" />
     <Compile Include="RetainedHub.fs" />

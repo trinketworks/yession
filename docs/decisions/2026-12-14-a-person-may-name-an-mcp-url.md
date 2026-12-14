@@ -2,7 +2,8 @@
 
 > Decided 2026-12-14 · Related: `McpPeoplePolicy`, `McpPeopleDial`, `McpConnection` and
 > `McpResolution` in `src/Yession.Domain/McpConnections.fs`, `McpClient.turnServers` and
-> `McpClient.mayDial` in `app/McpClient.fs`, `McpConnect` in `app/McpConnect.fs`,
+> `McpClient.mayDial` in `app/McpClient.fs`, `McpDial` in `app/McpDial.fs`,
+> `McpConnect` in `app/McpConnect.fs`, `GrantCall` in `app/Broker.fs`,
 > `McpSignIn` in `src/Yession.Manager/McpSignIn.fs`,
 > `OAuthDiscovery` and `ClientRegistration` in `src/Yession.Manager/OAuthDiscovery.fs`,
 > [secrets and connections are two families](2026-10-26-secrets-and-connections-are-two-families.md)
@@ -60,11 +61,21 @@ removes both.
 - A person's tool descriptions are untrusted text read by the model in that person's turns
   only. The GAPS entry on MCP tool descriptions narrows to "a person's own server can steer
   their own turns".
-- The broker posts to endpoints a person's server named. Before the session begins a sign-in,
-  it judges them, and also the addresses their names resolve to now (`McpConnect.signIn`). The
-  broker's own post is still not pinned to those addresses, so a resolver that answers
-  differently the second time could still turn it inward. Pinning the broker's post closes
-  that. It is a change of its own, because the Manager does not hold the operator's
-  `mcp-people` policy that the judgement needs.
+- The broker posts to endpoints a person's server named, so it holds them to the same rule.
+  The Manager does not read the operator's profile, so the session sends the `mcp-people`
+  hosts with the begin request (`ConnectionBeginRequest.People`), and the broker keeps them
+  with the grant (`OAuthGrant.People`). Before every post, the registration, the exchange
+  and each refresh, it judges the endpoint as written, looks its name up, judges every
+  answer, and dials only the addresses judged (`McpDial.routeFor`, `McpRoute.Pinned`), the
+  mechanism a session's own dial uses. A resolver that answers the check one way cannot
+  answer the post another.
+- A refresh is judged afresh, not held to the addresses of the sign-in. An endpoint's
+  addresses move legitimately over a grant's months, and the answer worth trusting is the
+  one judged at the post. What is kept is the rule (the operator's hosts at sign-in), so an
+  operator who later closes a host closes it for sessions at once and for a grant at its
+  next sign-in.
+- The session still checks the token and registration endpoints before it sends a person
+  to sign in (`McpConnect.signIn`). That is the early answer, so nobody consents at a
+  provider whose token endpoint will be refused afterwards; the broker's check is the guard.
 - An operator who wants no person-named servers at all has, today, no switch beyond opening no
   hosts: public https servers stay admitted. A switch is a later change if one is asked for.

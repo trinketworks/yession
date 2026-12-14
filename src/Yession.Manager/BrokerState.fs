@@ -87,7 +87,13 @@ type OAuthGrant =
       /// What the session began the flow with beside it (`ConnectionBeginRequest.Note`),
       /// handed back on every resolve. Kept across refreshes: a refresh renews the token, not
       /// what the token is for.
-      Note : string option }
+      Note : string option
+      /// The operator's `mcp-people` hosts, where a person named this grant's endpoints
+      /// (`ConnectionBeginRequest.People`): every post to `TokenUrl` is judged by them and
+      /// dialled only to the addresses judged, refreshes included. `None` for an endpoint the
+      /// session itself names (Claude, GitHub), which is posted to as written. Kept across
+      /// refreshes, as `Note` is.
+      People : McpPeoplePolicy option }
 
 /// What the broker stores: brokered OAuth tokens it can refresh, or a pasted static
 /// token/key it returns verbatim and never touches.
@@ -109,7 +115,8 @@ module BrokeredCredentialCodec =
                       "clientId", Encode.string g.ClientId
                       "dialect", TokenRequestDialect.codec.Encode g.Dialect
                       "resource", Encode.option Encode.string g.Resource
-                      "note", Encode.option Encode.string g.Note ]
+                      "note", Encode.option Encode.string g.Note
+                      "mcpPeople", Encode.option Codec.mcpPeoplePolicy.Encode g.People ]
           Decode =
             Decode.object (fun get ->
                 { OAuthGrant.AccessToken = get.Required.Field "accessToken" Decode.string
@@ -126,7 +133,11 @@ module BrokeredCredentialCodec =
                   // Absent on every grant stored before resources existed, which named none.
                   OAuthGrant.Resource = get.Optional.Field "resource" (Decode.option Decode.string) |> Option.flatten
                   // Absent on every grant stored before notes existed, which had none.
-                  OAuthGrant.Note = get.Optional.Field "note" (Decode.option Decode.string) |> Option.flatten }) }
+                  OAuthGrant.Note = get.Optional.Field "note" (Decode.option Decode.string) |> Option.flatten
+                  // Absent on every grant stored before a person could name endpoints: those
+                  // were all a session's own, posted to as written.
+                  OAuthGrant.People =
+                    get.Optional.Field "mcpPeople" (Decode.option Codec.mcpPeoplePolicy.Decode) |> Option.flatten }) }
 
     let credential : Codec<BrokeredCredential> =
         { Encode =
@@ -264,13 +275,14 @@ module BrokerFlow =
                   OAuthGrant.Resource = resource
                   // What a token endpoint answers never says it: the flow's note is put on the
                   // grant by whoever stores it (`Broker`'s exchange), and `merged` keeps it.
-                  OAuthGrant.Note = None })
+                  OAuthGrant.Note = None
+                  OAuthGrant.People = None })
         Decode.fromString decoder json
 
     /// A refresh response may omit `refresh_token`; the previous one stays valid then
     /// (providers that rotate always send the successor).
     let merged (previous: OAuthGrant) (fresh: OAuthGrant) : OAuthGrant =
-        let fresh = { fresh with Note = previous.Note }
+        let fresh = { fresh with Note = previous.Note; People = previous.People }
         match fresh.RefreshToken with
         | Some _ -> fresh
         // The lifetime travels with the token it describes: keeping the old refresh token
@@ -357,7 +369,10 @@ type PendingFlow =
       /// does every refresh, through the grant.
       Resource : string option
       /// The session's note at begin, stored on the grant the exchange gets.
-      Note : string option }
+      Note : string option
+      /// The `mcp-people` hosts the session began with (`ConnectionBeginRequest.People`):
+      /// the exchange is judged and pinned by them, and the grant keeps them.
+      People : McpPeoplePolicy option }
 
 /// Flows redirected to a provider and not yet called back. Single-use and short-lived
 /// (10 minutes — the human is clicking through a consent screen, not parking a tab);

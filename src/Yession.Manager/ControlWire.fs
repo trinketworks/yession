@@ -355,6 +355,13 @@ module ControlWire =
     /// address, which a turn needs with the token and which the token alone cannot say. The
     /// broker stores it and never reads it. Not secret: it is in the store's sealed value,
     /// as everything a grant holds is, but nothing about it needs to be.
+    ///
+    /// `People` is present when a PERSON named the endpoints, as a person's MCP server's
+    /// metadata does: the operator's `mcp-people` hosts, which the Manager does not hold
+    /// itself. The broker then judges the token and registration endpoints by them before
+    /// every post, the exchange and each refresh included, and dials only the addresses it
+    /// judged (`McpPeoplePolicy`, `McpRoute`). Absent for an endpoint the session names
+    /// (Claude, GitHub), and on every request from a session that predates it.
     type ConnectionBeginRequest =
         { Target : ConnectionId
           AuthorizeUrl : string
@@ -365,7 +372,8 @@ module ControlWire =
           TokenDialect : TokenRequestDialect
           Resource : string option
           Registration : string option
-          Note : string option }
+          Note : string option
+          People : McpPeoplePolicy option }
 
     [<RequireQualifiedAccess>]
     type ConnectionBeginResponse = { AuthorizeUrl : string; State : string }
@@ -520,7 +528,8 @@ module ControlWire =
                       "tokenDialect", TokenRequestDialect.codec.Encode r.TokenDialect
                       "resource", Encode.option Encode.string r.Resource
                       "registration", Encode.option Encode.string r.Registration
-                      "note", Encode.option Encode.string r.Note ]
+                      "note", Encode.option Encode.string r.Note
+                      "mcpPeople", Encode.option Codec.mcpPeoplePolicy.Encode r.People ]
           Decode =
             Decode.object (fun get ->
                 { ConnectionBeginRequest.Target = get.Required.Field "target" connectionId.Decode
@@ -532,7 +541,8 @@ module ControlWire =
                   ConnectionBeginRequest.TokenDialect = TokenRequestDialect.field "tokenDialect" get
                   ConnectionBeginRequest.Resource = get.Optional.Field "resource" Decode.string
                   ConnectionBeginRequest.Registration = get.Optional.Field "registration" Decode.string
-                  ConnectionBeginRequest.Note = get.Optional.Field "note" Decode.string }) }
+                  ConnectionBeginRequest.Note = get.Optional.Field "note" Decode.string
+                  ConnectionBeginRequest.People = get.Optional.Field "mcpPeople" Codec.mcpPeoplePolicy.Decode }) }
 
     let connectionBeginResponse : Codec<ConnectionBeginResponse> =
         { Encode =

@@ -13,7 +13,7 @@ module Yession.Host.McpConnect
 // token alone does not say what server it is for.
 //
 // Every address is held to the rule a turn's dial is (`McpPeoplePolicy.judge`, then what the
-// name resolves to, `McpClient.routeFor`), and every request goes by the route that judged
+// name resolves to, `McpDial.routeFor`), and every request goes by the route that judged
 // it. Who may: the cookie's owner (`ownerOf`), never a peer.
 
 open Fable.Core
@@ -49,7 +49,7 @@ module Probed =
         | Probed.Refused reason -> McpProbeAnswered.Refused reason
 
 /// How a person's server, and every address it leads to, is reached: the route for an
-/// address, or why it may not be dialled (`McpClient.routeFor`).
+/// address, or why it may not be dialled (`McpDial.routeFor`).
 type Route = string -> Async<Result<McpRoute, McpUrlRefusal>>
 
 /// A refusal of the route as the page reads it. A name that does not resolve is a server
@@ -67,7 +67,7 @@ let private getBy (route: Route) (url: string) : Async<Result<int * string, stri
         match! route url with
         | Error refusal -> return Error (McpUrlRefusal.describe refusal)
         | Ok routed ->
-            match! McpClient.sendOver routed Fetch.Types.HttpMethod.GET url [ "accept", "application/json" ] None with
+            match! McpDial.sendOver routed Fetch.Types.HttpMethod.GET url [ "accept", "application/json" ] None with
             | Http.Answered (response, body) -> return Ok (response.Status, body)
             | Http.Unreachable reason -> return Error reason
     }
@@ -91,7 +91,7 @@ let probe (policy: McpPeoplePolicy) (route: Route) (url: string) : Async<Probed>
                           Method = "initialize"
                           Params = Some (McpRpc.initializeParams Version.current) }
                 let headers = McpClient.postHeaders "" McpProtocol.Version
-                match! McpClient.sendOver routed Fetch.Types.HttpMethod.POST url headers (Some body) with
+                match! McpDial.sendOver routed Fetch.Types.HttpMethod.POST url headers (Some body) with
                 | Http.Unreachable reason -> return Probed.Unreachable reason
                 | Http.Answered (response, said) when response.Status >= 200 && response.Status < 300 ->
                     match McpClient.replyTo 0 "initialize" said with
@@ -211,8 +211,10 @@ let connect (deps: Deps) (owner: CredentialOwner) (party: CredentialFor) (body: 
 
 /// Begin signing in to a server that signs in by OAuth. The server is asked again here, not
 /// taken from the page: what is begun is what this session found. The two endpoints the
-/// broker posts to are dialled-checked first, as the server is, so what they resolve to now
-/// is judged; the broker's own post is not yet pinned (the ADR's consequences).
+/// broker posts to are dial-checked first, as the server is, so one that resolves inward is
+/// refused before the person is sent to sign in rather than after. The broker judges them
+/// again by the same hosts at every post it makes and dials only what it judged
+/// (`ConnectionBeginRequest.People`), so this is the early answer, not the guard.
 let signIn
     (deps: Deps)
     (owner: CredentialOwner)
@@ -232,7 +234,7 @@ let signIn
                 | _, Error refusal -> return Error (McpUrlRefusal.describe refusal)
                 | Ok _, Ok _ ->
                     let request =
-                        { McpSignIn.beginRequest (McpConnection.id connection) plan with
+                        { McpSignIn.beginRequest deps.Policy (McpConnection.id connection) plan with
                             Note = Some (entryJson connection.Endpoint None) }
                     return! deps.Connections.Begin request
             | Probed.Open -> return Error "this server is open: it needs no sign-in"
