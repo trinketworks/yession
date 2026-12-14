@@ -115,6 +115,19 @@ let private followEnvironmentProxy () : unit =
         previous |> Option.iter (fun (_, putBack) -> putBack ())
         followed <- Some (named, Fable.NodeExtras.Proxies.setGlobalProxyFromEnv ())
 
+/// The proxy the host's requests follow now, as `McpRoute` asks it: each variable in the
+/// spelling Node reads first (lower case), the other where that one is unset or empty, and
+/// empty as unset. Read here, beside the follow, so what a dial is told a proxy carries and
+/// what the follow sends through one come from the same read of the same variables.
+let proxyEnvironment () : Yession.Domain.Access.ProxyEnvironment =
+    let read = proxyVariables |> List.map (fun name -> name, Fable.NodeExtras.ProcessEnv.get name) |> Map.ofList
+    let either (lower: string) (upper: string) =
+        [ lower; upper ]
+        |> List.tryPick (fun name -> Map.find name read |> Option.filter (fun value -> value <> ""))
+    { HttpProxy = either "http_proxy" "HTTP_PROXY"
+      HttpsProxy = either "https_proxy" "HTTPS_PROXY"
+      NoProxy = either "no_proxy" "NO_PROXY" }
+
 /// One request, with its body read by `read`.
 ///
 /// `fetchUnsafe`, not `fetch`: the plain binding throws on a non-2xx status, which would
@@ -152,6 +165,11 @@ type Transport =
     /// The unix socket at this path. The URL's path and query are the request target, and its
     /// host is the `host` header and nothing more.
     | UnixSocket of path: string
+    /// TCP to these addresses and no others, never resolving the URL's host, which is still
+    /// the `host` header and the name TLS checks. Direct, never through the environment's
+    /// proxy, which would resolve the name itself. For a dial whose addresses were judged
+    /// before it (`McpRoute.Pinned`).
+    | Pinned of addresses: string list
 
 /// One request as a transport carries it: the four things any caller here sets.
 type Request =
@@ -188,6 +206,21 @@ let fetchOver (transport: Transport) (url: string) (request: Request) : JS.Promi
               match request.Signal with
               | Some signal -> yield Fetch.Types.RequestProperties.Signal signal
               | None -> () ]
+    | Transport.Pinned addresses ->
+        Promise.create (fun resolve reject ->
+            let sent =
+                Fable.NodeExtras.HttpClient.httpRequestPinned
+                    url
+                    (Array.ofList addresses)
+                    (methodName request.Method)
+                    (request.Headers
+                     |> List.map (fun (name, value) -> name, Fable.NodeExtras.HeaderValue.Single value)
+                     |> Array.ofList)
+                    request.Signal
+                    (fun answer -> resolve (Fable.NodeExtras.HttpClient.responseOf answer))
+            sent.onError (fun error -> reject (exn (Fable.NodeExtras.StreamError.describe error)))
+            request.Body |> Option.iter (sent.writeText >> ignore)
+            sent.finish ())
     | Transport.UnixSocket path ->
         let target = Interop.requestUrl url
         Promise.create (fun resolve reject ->
@@ -204,3 +237,15 @@ let fetchOver (transport: Transport) (url: string) (request: Request) : JS.Promi
             sent.onError (fun error -> reject (exn (Fable.NodeExtras.StreamError.describe error)))
             request.Body |> Option.iter (sent.writeText >> ignore)
             sent.finish ())
+
+/// `text` over a transport: how a request whose way to its server was decided before it
+/// (`Transport.Pinned`) settles, in the same two shapes.
+let textOver (transport: Transport) (url: string) (request: Request) : Async<Attempt<string>> =
+    async {
+        try
+            let! response = fetchOver transport url request |> Interop.awaitPromise
+            let! body = response.text () |> Interop.awaitPromise
+            return Answered (response, body)
+        with error ->
+            return Unreachable (reasonOf error)
+    }

@@ -186,9 +186,16 @@ mcp-people:
     - 10.0.0.5
 ```
 
-The DNS answer is checked before the session dials, so a resolver that answers differently
-the second time is not stopped by this check alone. A host that needs that closed runs its
-sessions behind an egress proxy.
+The session looks the name up once, checks every address in the answer, and then dials only
+those addresses. It never looks the name up again, so a resolver cannot answer the check one
+way and the dial another. The name is still the request's `Host` and the name the server's
+certificate is checked against. A name that does not resolve is refused, unless
+`mcp-people:` lists its host.
+
+When `HTTPS_PROXY` or `HTTP_PROXY` sends the request through a proxy (and `NO_PROXY` does not
+exempt the host), the proxy resolves the name, so the session sends the request as written. An
+answer the session's own resolver gives is still checked. What the proxy can reach is the
+proxy's to restrict, as srt's does.
 
 A resource can hold rules for a Seatbelt profile, under `seatbelt:`:
 

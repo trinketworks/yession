@@ -1014,7 +1014,7 @@ let portsTests =
         testCaseAsync "a person's server is sent their credential, and its tools join their turn" <|
             async {
                 let! provider = startProvider ()
-                let people = McpClient.people (fun _ -> async { return Ok () }) (fun _ _ -> async { return () })
+                let people = McpClient.people (fun _ -> async { return Ok McpRoute.AsWritten }) (fun _ _ -> async { return () })
                 let! registries, faults = people.ForTurn [ personAt provider.Port "/keyed" "linear" (Some "k1") ]
                 Expect.isEmpty faults "nothing went wrong"
                 Expect.equal
@@ -1030,7 +1030,7 @@ let portsTests =
         testCaseAsync "a turn after the first reuses the client, and does not handshake again" <|
             async {
                 let! provider = startProvider ()
-                let people = McpClient.people (fun _ -> async { return Ok () }) (fun _ _ -> async { return () })
+                let people = McpClient.people (fun _ -> async { return Ok McpRoute.AsWritten }) (fun _ _ -> async { return () })
                 let linear = personAt provider.Port "/keyed" "linear" (Some "k1")
                 let! _ = people.ForTurn [ linear ]
                 let! registries, _ = people.ForTurn [ linear ]
@@ -1045,7 +1045,7 @@ let portsTests =
                 let refused = ref []
                 let people =
                     McpClient.people
-                        (fun _ -> async { return Ok () })
+                        (fun _ -> async { return Ok McpRoute.AsWritten })
                         (fun target reason -> async { refused.Value <- refused.Value @ [ target, reason ] })
                 let wrong = personAt provider.Port "/keyed" "linear" (Some "nope")
                 let! registries, faults = people.ForTurn [ wrong ]
@@ -1060,12 +1060,33 @@ let portsTests =
             async {
                 let refused = ref 0
                 let people =
-                    McpClient.people (fun _ -> async { return Ok () }) (fun _ _ -> async { refused.Value <- refused.Value + 1 })
+                    McpClient.people (fun _ -> async { return Ok McpRoute.AsWritten }) (fun _ _ -> async { refused.Value <- refused.Value + 1 })
                 // Nothing listens on port 9: the dial never reaches a server to refuse anything.
                 let! registries, faults = people.ForTurn [ personAt 9 "/keyed" "linear" (Some "k1") ]
                 Expect.isEmpty registries "no tools"
                 Expect.equal faults.Length 1 "a fault"
                 Expect.equal refused.Value 0 "and nobody is asked to sign in again over an outage"
+            }
+
+        // `.invalid` never resolves (RFC 6761), so a dial that reaches the server at all
+        // reached it by the address it was pinned to, with nothing asked of a resolver.
+        testCaseAsync "a pinned dial reaches the address it was pinned to, and resolves nothing" <|
+            async {
+                let! provider = startProvider ()
+                let people =
+                    McpClient.people (fun _ -> async { return Ok (McpRoute.Pinned [ "127.0.0.1" ]) }) (fun _ _ -> async { return () })
+                let pinned =
+                    { personAt provider.Port "/keyed" "linear" (Some "k1") with
+                        Server =
+                            { at provider.Port "/keyed" "linear" with
+                                Transport = McpHttp (sprintf "http://rebind.invalid:%d/keyed" provider.Port) } }
+                let! registries, faults = people.ForTurn [ pinned ]
+                Expect.isEmpty faults "nothing went wrong"
+                Expect.equal (toolNames registries) [ "mcp__linear__echo"; "mcp__linear__boom" ] "the tools arrived"
+                match! call registries "linear" "echo" """{"text":"hi"}""" with
+                | Ok answer -> Expect.equal answer.Text "echo:hi" "and a call goes the same way, with the key"
+                | Error e -> failwithf "the call should have reached the tool: %s" e
+                do! provider.Stop ()
             }
 
         testCaseAsync "a server the dial refuses is never sent a word" <|
@@ -1576,25 +1597,84 @@ let private personTurnTests =
         testCaseAsync "a dial is refused when a public name points at this host's network" <|
             async {
                 let lookup (answers: string list) = fun (_: string) -> async { return Ok answers }
-                let dial policy answers url = McpClient.mayDial policy (lookup answers) url
+                let dial policy answers url = McpClient.mayDial policy (fun _ -> false) (lookup answers) url
                 let! public' = dial McpPeoplePolicy.none [ "203.0.113.7" ] "https://mcp.linear.app/mcp"
-                Expect.equal public' (Ok ()) "a public name at a public address"
+                Expect.equal public' (Ok (McpRoute.Pinned [ "203.0.113.7" ])) "a public name at a public address, pinned to it"
                 let! rebound = dial McpPeoplePolicy.none [ "203.0.113.7"; "10.0.0.5" ] "https://mcp.linear.app/mcp"
                 Expect.isError rebound "any private address among the answers refuses it"
                 let! loopback = dial McpPeoplePolicy.none [ "::1" ] "https://sneaky.example/mcp"
                 Expect.isError loopback "an IPv6 loopback too"
                 let! opened = dial ({ Hosts = [ "wiki.internal" ] } : McpPeoplePolicy) [ "10.0.0.5" ] "https://wiki.internal/mcp"
-                Expect.equal opened (Ok ()) "unless the operator opened the host"
+                Expect.equal opened (Ok (McpRoute.Pinned [ "10.0.0.5" ])) "unless the operator opened the host"
             }
 
-        testCaseAsync "a dial does not look up an address, and lets a name that resolves to nothing through" <|
+        // A resolver that answers the check with a public address and the dial with this
+        // host's own was how a person's server could reach a service on the host: the check
+        // judged one answer and the request dialled another. The resolver is asked ONCE, and
+        // the route carries that answer to the dial (the next suite's pinned case shows the
+        // dial then resolves nothing).
+        testCaseAsync "a dial asks the resolver once, and is pinned to the answer it judged" <|
+            async {
+                let asked = ref 0
+                let rebinding (_: string) =
+                    async {
+                        asked.Value <- asked.Value + 1
+                        return Ok (if asked.Value = 1 then [ "203.0.113.7" ] else [ "127.0.0.1" ])
+                    }
+                let! route = McpClient.mayDial McpPeoplePolicy.none (fun _ -> false) rebinding "https://rebind.example/mcp"
+                Expect.equal route (Ok (McpRoute.Pinned [ "203.0.113.7" ])) "the route is the answer judged"
+                Expect.equal asked.Value 1 "and nothing asked again"
+            }
+
+        testCaseAsync "a dial does not look up an address, and refuses a name that resolves to nothing" <|
             async {
                 let never = fun (_: string) -> async { return failwith "an address is not looked up" }
-                let! literal = McpClient.mayDial McpPeoplePolicy.none never "https://203.0.113.7/mcp"
-                Expect.equal literal (Ok ()) "an address was judged when the url was"
-                let! unknown = McpClient.mayDial McpPeoplePolicy.none (fun _ -> async { return Error "ENOTFOUND" }) "https://nowhere.example/mcp"
-                Expect.equal unknown (Ok ()) "the dial fails the same way, or a proxy decides"
+                let notFound = fun (_: string) -> async { return Error "ENOTFOUND" }
+                let! literal = McpClient.mayDial McpPeoplePolicy.none (fun _ -> false) never "https://203.0.113.7/mcp"
+                Expect.equal literal (Ok McpRoute.AsWritten) "an address was judged when the url was"
+                let! unknown = McpClient.mayDial McpPeoplePolicy.none (fun _ -> false) notFound "https://nowhere.example/mcp"
+                match unknown with
+                | Error reason -> Expect.stringContains reason "did not resolve" "the dial would resolve it again, so it is refused"
+                | Ok route -> failwithf "a name nothing judged was let through: %A" route
+                let! opened =
+                    McpClient.mayDial ({ Hosts = [ "wiki.internal" ] } : McpPeoplePolicy) (fun _ -> false) notFound "http://wiki.internal/mcp"
+                Expect.equal opened (Ok McpRoute.AsWritten) "unless the operator opened the host"
             }
+
+        testCaseAsync "through a proxy the request goes as written, and an answer here is still judged" <|
+            async {
+                let answering (answers: string list) = fun (_: string) -> async { return Ok answers }
+                let notFound = fun (_: string) -> async { return Error "ENOTFOUND" }
+                let! unresolved = McpClient.mayDial McpPeoplePolicy.none (fun _ -> true) notFound "https://mcp.linear.app/mcp"
+                Expect.equal unresolved (Ok McpRoute.AsWritten) "the proxy resolves the name, not this host"
+                let! public' = McpClient.mayDial McpPeoplePolicy.none (fun _ -> true) (answering [ "203.0.113.7" ]) "https://mcp.linear.app/mcp"
+                Expect.equal public' (Ok McpRoute.AsWritten) "nothing to pin a proxy's dial to"
+                let! private' = McpClient.mayDial McpPeoplePolicy.none (fun _ -> true) (answering [ "10.0.0.5" ]) "https://mcp.linear.app/mcp"
+                Expect.isError private' "but an answer pointing at this host's network is still refused"
+            }
+
+        // The proxy a request takes, as `fetch` (undici's `EnvHttpProxyAgent`) takes it: what
+        // a dial is told decides whether it is pinned, so it has to agree with where the
+        // request actually goes.
+        test "a proxy carries a request unless NO_PROXY exempts its host, as fetch reads it" {
+            let via (environment: ProxyEnvironment) url = ProxyEnvironment.carries environment url
+            let https = { ProxyEnvironment.none with HttpsProxy = Some "http://proxy:3128" }
+            Expect.isFalse (via ProxyEnvironment.none "https://mcp.linear.app/mcp") "no proxy, nothing carried"
+            Expect.isTrue (via https "https://mcp.linear.app/mcp") "an https url takes the https proxy"
+            Expect.isFalse (via https "http://mcp.linear.app/mcp") "an http url does not"
+            Expect.isTrue
+                (via { ProxyEnvironment.none with HttpProxy = Some "http://proxy:3128" } "https://mcp.linear.app/mcp")
+                "an https url takes the http proxy when no https one is named"
+            let except noProxy = { https with NoProxy = Some noProxy }
+            Expect.isFalse (via (except "*") "https://mcp.linear.app/mcp") "* exempts every host"
+            Expect.isFalse (via (except ".linear.app") "https://mcp.linear.app/mcp") "a leading dot covers the names under it"
+            Expect.isFalse (via (except ".linear.app") "https://linear.app/mcp") "and the name itself"
+            Expect.isFalse (via (except "*.linear.app") "https://mcp.linear.app/mcp") "so does a leading *."
+            Expect.isTrue (via (except "linear.app") "https://notlinear.app/mcp") "a name is not a suffix of letters"
+            Expect.isFalse (via (except "other.example, mcp.linear.app") "https://MCP.Linear.App/mcp") "entries split on commas and spaces, in any case"
+            Expect.isFalse (via (except "mcp.linear.app:443") "https://mcp.linear.app/mcp") "a port matches the scheme's default"
+            Expect.isTrue (via (except "mcp.linear.app:8443") "https://mcp.linear.app/mcp") "and no other"
+        }
 
         test "a bearer token goes after its scheme in Authorization, however the header is spelled" {
             let lower = McpAuthHeader.create "authorization" |> expect
