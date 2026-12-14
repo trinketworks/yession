@@ -2011,6 +2011,7 @@ let tests =
 
                 // Connect one WITHOUT closing the drawer — the flow a person is actually in
                 // when they sign in, and the one that used to leave the note behind.
+                do! awaitU (pageA.ClickAsync "[data-connect-service='claude']")
                 do! awaitU (pageA.ClickAsync "[data-claude-use-token]")
                 do! awaitU (pageA.FillAsync ("[data-claude-token]", "sk-ant-oat01-browser-case"))
                 do! awaitU (pageA.ClickAsync "[data-claude-save-token]")
@@ -2071,6 +2072,7 @@ let tests =
                 // calls to action that also lead there; `open` is the pivot alone.)
                 do! awaitU (page.ClickAsync "[data-settings-toggle='open']")
                 do! awaitU (page.ClickAsync "[data-settings-open='connections']")
+                do! awaitU (page.ClickAsync "[data-connect-service='claude']")
                 do! waitVisible "the control that connects an account" page "[data-claude-connect]"
                 do! awaitU (page.ClickAsync "[data-claude-connect]")
 
@@ -7812,6 +7814,7 @@ let editorTests =
                 do! awaitU (page.ClickAsync "#shell [data-nav-toggle='show']")
                 do! awaitU (page.ClickAsync "#shell [data-settings-toggle='open']")
                 do! awaitU (page.ClickAsync "#shell [data-settings-open='connections']")
+                do! awaitU (page.ClickAsync "#shell [data-connect-service='claude']")
                 do! waitVisible "the Claude panel in settings" page "#shell [data-claude-panel]"
 
                 let! fields = Probe.controls page "#shell input, #shell select, #shell textarea, #shell [contenteditable='true']"
@@ -7898,7 +7901,9 @@ let editorTests =
                     let! settings = onFace "settings" "#shell [data-settings-toggle='open']"
                     // And its page of sign-ins, which holds the controls settings used to stack.
                     let! connections = onFace "connections" "#shell [data-settings-open='connections']"
-                    let all = List.concat [ chat; pane; list; preview; nav; settings; connections ]
+                    // And the sheet that connects one, open on a service's sign-in.
+                    let! sheet = onFace "the connect sheet" "#shell [data-connect-service='claude']"
+                    let all = List.concat [ chat; pane; list; preview; nav; settings; connections; sheet ]
                     Expect.isEmpty all
                         (sprintf "these controls are under 44px on a phone: %s" (String.Join (", ", all)))
                 }

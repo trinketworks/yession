@@ -249,7 +249,29 @@ module Dom =
         let settingsPage = "data-settings-page"
         /// A settings page's way back to the menu, where the menu's own way out stands.
         let settingsBack = "data-settings-back"
+        /// The Connections page's body: one list of a person's own connections, the sheet that
+        /// connects another, and what the host provides.
+        let connections = "data-connections"
+        /// The page's `connect`, which opens the connect sheet on its chooser.
+        let connectOpen = "data-connect-open"
+        /// A service the sheet can connect, valued by `ConnectedService.word`: the chooser's
+        /// choices, and on a page with nothing connected, the page's own way in.
+        let connectService = "data-connect-service"
+        /// The connect sheet, valued by what it shows (`choosing` | a service's word), and the
+        /// heading the keyboard lands on when it opens or changes in place.
+        let connectSheet = "data-connect-sheet"
+        let connectHeading = "data-connect-heading"
+        /// The control that puts the sheet away.
+        let connectClose = "data-connect-close"
+        /// What this host provides, which nobody here connected: valued by what it is (`claude`,
+        /// or an MCP server's name).
+        let connectionFromHost = "data-connection-from-host"
+        /// A service's sign-in on the connect sheet: the scope choice, the flow, the token.
         let claudePanel = "data-claude-panel"
+        let githubPanel = "data-github-panel"
+        /// A broken row's way to sign in again, valued by the row's scope.
+        let claudeSignInAgain = "data-claude-sign-in-again"
+        let githubSignInAgain = "data-github-sign-in-again"
         /// A connected credential that needs signing in again, valued by the scope it is
         /// held under ("mine" | "session") — the same value its `*-connected` row carries,
         /// so a test reads the fault off the same scope it sees the credential on.

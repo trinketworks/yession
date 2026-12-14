@@ -1494,6 +1494,28 @@ module Style =
     /// drawing something is a second way waiting to happen (principle 5).
     let sideSection = "flex flex-col gap-2 pt-6"
     let sideRow = "flex items-baseline justify-between gap-2"
+
+    /// The Connections page (`View.connectionsPage`). Its head: the list's label and the
+    /// bordered `connect` that opens the sheet, centred on one row because the button has an
+    /// edge and the label does not.
+    let connectionsHead = "flex items-center justify-between gap-2"
+    /// One connection: its name and state on one line, where it reaches under it, then why it
+    /// needs signing in again and what can be done to it.
+    let connectionRow = "flex flex-col gap-1"
+    /// A connection's name: the thing the list is scanned for, in the body voice, so the
+    /// caps of its state beside it stay the one caps word on the line.
+    let connectionName = body
+    /// A connection's state and its `⋮`, together at the row's trailing edge.
+    let connectionTrail = "flex items-center gap-2"
+    /// What a connection's `⋮` discloses.
+    let connectionManage = "flex flex-col gap-2 pt-2"
+    /// The connect sheet under the page's head, set off from "yours" by a hairline so its
+    /// heading does not stack on the list's label, and one service's sign-in inside it.
+    let connectionSheet = "flex flex-col gap-2 pt-3 " + Stroke.dividerTop
+    /// The page's one line on whose connections these are, with room under it before the
+    /// list's label.
+    let connectionsIntro = small + " pb-2"
+    let connectionSheetBody = "flex flex-col gap-2"
     /// A roster row aligns on the TEXT BASELINE, so the 11px caps ("you", a status) sit on
     /// the 13px name's baseline instead of floating box-centred beside it.
     let person = "flex items-baseline gap-2.5 font-light text-small leading-5 text-ink-dim"

@@ -646,6 +646,8 @@ and private place (asked: Yession.App.DomMove) : unit =
     | Yession.App.DomMove.FocusSettingsToggle opened -> toSettingsToggle opened
     | Yession.App.DomMove.FocusSettingsBack -> toSettingsBack ()
     | Yession.App.DomMove.FocusSettingsRow page -> toSettingsRow page
+    | Yession.App.DomMove.FocusConnectSheet -> focusSettingsFace "[data-connect-heading]"
+    | Yession.App.DomMove.FocusConnectOpener -> focusSettingsFace "[data-connect-open], [data-connect-service]"
 
 /// The pane's open state, as a class on the shell root — the same mechanism the sidebar uses,
 /// so a Lit re-render never fights the CSS transition. A `set` rather than a toggle, because

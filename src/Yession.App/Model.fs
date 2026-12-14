@@ -1560,6 +1560,19 @@ module SettingsPage =
         | SettingsPage.SessionStatus -> "session status"
         | SettingsPage.ThisDevice -> "this device"
 
+/// Where the Connections page's connect sheet stands: put away, asking which service, or
+/// open on one service's sign-in. One case at a time, because the sheet is one place under the
+/// page's head, and two open at once would be two answers to "what am I connecting".
+///
+/// View state, this reader's own, like the column's face. A sign-in already under way (a code
+/// on screen) shows its service's sheet whatever this says (`View.connectSheetShown`), so a
+/// flow is never hidden behind a sheet somebody put away.
+[<RequireQualifiedAccess>]
+type ConnectSheet =
+    | Closed
+    | Choosing
+    | Open of ConnectedService
+
 /// Which of its two faces the sidebar column shows.
 [<RequireQualifiedAccess>]
 type ColumnFace =
@@ -2239,6 +2252,11 @@ type ClientModel =
       Claude        : ClaudeViewState
       /// The GitHub connection panel's state (Plan 14), driven by the /github routes.
       GitHub        : GitHubViewState
+      /// The Connections page's connect sheet (`ConnectSheet`). This reader's own.
+      Connect       : ConnectSheet
+      /// The one row of "yours" whose disclosure is open (its service and reach), if any.
+      /// This reader's own.
+      Manage        : (ConnectedService * string) option
       /// The generated read surface (Plan 15), driven by the /queries stream.
       Queries       : QueriesViewState
       /// Repos whose sandboxes wait for somebody here to trust them with their GitHub.
@@ -2432,6 +2450,12 @@ type DomMove =
     | FocusSettingsBack
     /// Onto the menu's row for this page, the one the reader came back from.
     | FocusSettingsRow of SettingsPage
+    /// Onto the connect sheet's heading: the sheet just opened, or what it holds was replaced
+    /// under the control that was pressed (the chooser by one service's sign-in).
+    | FocusConnectSheet
+    /// Onto the control the connect sheet opens from, the sheet having been put away: the
+    /// page's `connect`, or on a page with nothing connected, a service's own button.
+    | FocusConnectOpener
 
 /// Messages that drive the client model. Connection-lifecycle messages are produced by
 /// the connection driver (Connection.fs); the suffix avoids clashing with the
@@ -2772,8 +2796,15 @@ type ClientMsg =
     | ToggleSettingsMsg
     /// Take the reader TO settings, never back: `ToggleSettingsMsg`'s one-way sibling, for a
     /// call to action that is on screen while settings may already be open, and must not shut
-    /// the panel it points at.
-    | RevealSettingsMsg
+    /// the panel it points at. With a service, the call to action is to connect it, and the
+    /// Connections page opens its connect sheet on that service.
+    | RevealSettingsMsg of connect: ConnectedService option
+    /// The connect sheet opened on the chooser or on one service, or was put away.
+    | ConnectSheetMsg of ConnectSheet
+    /// A broken row's "sign in again": the connect sheet on that service, at the row's scope.
+    | SignInAgainMsg of ConnectedService * scope: string
+    /// A row's `⋮` disclosure opened on that service and reach (`Some`), or shut.
+    | ManageMsg of (ConnectedService * string) option
     /// Within the settings face: open one page (`Some`), or go back to the menu (`None`).
     | OpenSettingsPageMsg of SettingsPage option
     /// The stylesheet's breakpoint was crossed: the column is now beside the chat, or not.
@@ -3325,6 +3356,8 @@ module ClientModel =
               Scope = "mine"
               Token = ""
               Polling = PollWaiting 0 }
+          Connect = ConnectSheet.Closed
+          Manage = None
           Queries = { Declared = []; Values = Map.empty } }
 
     /// Whether this client has, once, read the log through since the page loaded
@@ -5414,6 +5447,29 @@ module ClientModel =
         if model.Column.Wide then { model with Column = { model.Column with Collapsed = false } }
         else paneHidden { model with Column = { model.Column with Drawer = true } }
 
+    /// The connect sheet set to `sheet`. Opened on a service, its reach starts on the scope that
+    /// has nothing working under it when the one already chosen does: connecting again what is
+    /// already connected is not what a person opening the sheet came to do. A broken credential
+    /// does not count as working, so the scope it sits under stays chosen.
+    let private connectSheetOn (sheet: ConnectSheet) (model: ClientModel) : ClientModel =
+        let other (scope: string) = if scope = "session" then "mine" else "session"
+        let reach (current: string) (mine: CredentialRow option) (session: CredentialRow option) =
+            let working (scope: string) =
+                (if scope = "session" then session else mine) |> Option.exists (fun row -> row.SignInRequired.IsNone)
+            if working current && not (working (other current)) then other current else current
+        let model = { model with Connect = sheet }
+        match sheet with
+        | ConnectSheet.Open ConnectedService.Claude ->
+            let mine = model.Claude.Status |> Option.bind (fun panel -> panel.MineCredential)
+            let session = model.Claude.Status |> Option.bind (fun panel -> panel.SessionCredential)
+            { model with Claude = { model.Claude with Scope = reach model.Claude.Scope mine session } }
+        | ConnectSheet.Open ConnectedService.GitHub ->
+            let mine = model.GitHub.Status |> Option.bind (fun panel -> panel.MineCredential)
+            let session = model.GitHub.Status |> Option.bind (fun panel -> panel.SessionCredential)
+            { model with GitHub = { model.GitHub with Scope = reach model.GitHub.Scope mine session } }
+        | ConnectSheet.Choosing
+        | ConnectSheet.Closed -> model
+
     /// The other half of `columnOn`'s rule: taking the reader INTO the pane from inside the
     /// phone's drawer — the sidebar's terminals — shuts the drawer, so there is still only one
     /// sheet and it is the one they asked for, rather than a pane opened behind the drawer they
@@ -6192,8 +6248,22 @@ module ClientModel =
             elif not model.Column.Wide then { model with Column = { model.Column with Drawer = false } }
             else model
         // SET, not flipped, so pressing it twice is pressing it once. Every call to action that
-        // reveals settings is about a sign-in, so it lands on the page that holds them.
-        | RevealSettingsMsg -> columnOn { model with Column = { model.Column with Face = ColumnFace.Settings (Some SettingsPage.Connections) } }
+        // reveals settings is about a sign-in, so it lands on the page that holds them, and one
+        // that names a service to connect opens the sheet on it.
+        | RevealSettingsMsg connect ->
+            let model = columnOn { model with Column = { model.Column with Face = ColumnFace.Settings (Some SettingsPage.Connections) } }
+            match connect with
+            | Some service -> connectSheetOn (ConnectSheet.Open service) model
+            | None -> model
+        | ConnectSheetMsg sheet -> connectSheetOn sheet model
+        | ManageMsg row -> { model with Manage = row }
+        // At the row's own scope, which may be the one the sheet would not have chosen: the
+        // credential there is broken, not healthy, so it is the one to replace.
+        | SignInAgainMsg (service, scope) ->
+            let model = { model with Connect = ConnectSheet.Open service }
+            match service with
+            | ConnectedService.Claude -> { model with Claude = { model.Claude with Scope = scope } }
+            | ConnectedService.GitHub -> { model with GitHub = { model.GitHub with Scope = scope } }
         // Only from inside the face, whose controls are the only senders: the column is
         // already on screen, so nothing here needs `columnOn`.
         | OpenSettingsPageMsg page -> { model with Column = { model.Column with Face = ColumnFace.Settings page } }
@@ -6726,8 +6796,18 @@ module ClientModel =
             | ToggleSettingsMsg -> [ ClientEffect.Move (DomMove.FocusSettingsToggle (ColumnFace.isSettings next.Column.Face)) ]
             // Only when the page actually ARRIVED: stealing focus to a control already on screen
             // would be the prompt reaching into a panel the reader is already in.
-            | RevealSettingsMsg when model.Column.Face <> next.Column.Face ->
+            // One that opened the connect sheet lands on the sheet, where the reader was sent.
+            | RevealSettingsMsg (Some _) when model.Column.Face <> next.Column.Face || model.Connect <> next.Connect ->
+                [ ClientEffect.Move DomMove.FocusConnectSheet ]
+            | RevealSettingsMsg _ when model.Column.Face <> next.Column.Face ->
                 [ ClientEffect.Move DomMove.FocusSettingsBack ]
+            // The sheet's controls replace each other in place: opening it, or choosing a
+            // service on it, replaces the control pressed, so the keyboard goes to its heading.
+            // Putting it away always hands the keyboard back to where it opens from, even when
+            // it was only shown for a sign-in under way, because whatever was pressed is gone.
+            | ConnectSheetMsg ConnectSheet.Closed -> [ ClientEffect.Move DomMove.FocusConnectOpener ]
+            | ConnectSheetMsg _ when model.Connect <> next.Connect -> [ ClientEffect.Move DomMove.FocusConnectSheet ]
+            | SignInAgainMsg _ -> [ ClientEffect.Move DomMove.FocusConnectSheet ]
             // The press replaced the control that made it, so the keyboard goes to what stands
             // in its place: a page's way back on the way in, the page's own row on the way out.
             | OpenSettingsPageMsg (Some _) when model.Column.Face <> next.Column.Face -> [ ClientEffect.Move DomMove.FocusSettingsBack ]
