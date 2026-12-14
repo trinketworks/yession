@@ -342,6 +342,13 @@ module ControlWire =
     /// `TokenDialect` is how this provider's token endpoint wants its grant requests
     /// encoded — another provider fact the session supplies, defaulting to the standard
     /// form encoding for every provider that keeps to RFC 6749.
+    ///
+    /// `Resource` names the resource the grant is for (RFC 8707), where the provider wants one
+    /// named: an MCP server's identifier. `Registration` is the authorization server's
+    /// dynamic client registration endpoint (RFC 7591), for a provider this deployment has no
+    /// client at: with an empty `ClientId`, the broker registers one there for its own
+    /// redirect URI, which only it knows, and begins with that. Both absent for every
+    /// provider that predates them.
     type ConnectionBeginRequest =
         { Target : ConnectionId
           AuthorizeUrl : string
@@ -349,7 +356,9 @@ module ControlWire =
           ClientId : string
           Scopes : string
           RedirectUri : string option
-          TokenDialect : TokenRequestDialect }
+          TokenDialect : TokenRequestDialect
+          Resource : string option
+          Registration : string option }
 
     [<RequireQualifiedAccess>]
     type ConnectionBeginResponse = { AuthorizeUrl : string; State : string }
@@ -499,7 +508,9 @@ module ControlWire =
                       "clientId", Encode.string r.ClientId
                       "scopes", Encode.string r.Scopes
                       "redirectUri", Encode.option Encode.string r.RedirectUri
-                      "tokenDialect", TokenRequestDialect.codec.Encode r.TokenDialect ]
+                      "tokenDialect", TokenRequestDialect.codec.Encode r.TokenDialect
+                      "resource", Encode.option Encode.string r.Resource
+                      "registration", Encode.option Encode.string r.Registration ]
           Decode =
             Decode.object (fun get ->
                 { ConnectionBeginRequest.Target = get.Required.Field "target" connectionId.Decode
@@ -508,7 +519,9 @@ module ControlWire =
                   ConnectionBeginRequest.ClientId = get.Required.Field "clientId" Decode.string
                   ConnectionBeginRequest.Scopes = get.Required.Field "scopes" Decode.string
                   ConnectionBeginRequest.RedirectUri = get.Optional.Field "redirectUri" Decode.string
-                  ConnectionBeginRequest.TokenDialect = TokenRequestDialect.field "tokenDialect" get }) }
+                  ConnectionBeginRequest.TokenDialect = TokenRequestDialect.field "tokenDialect" get
+                  ConnectionBeginRequest.Resource = get.Optional.Field "resource" Decode.string
+                  ConnectionBeginRequest.Registration = get.Optional.Field "registration" Decode.string }) }
 
     let connectionBeginResponse : Codec<ConnectionBeginResponse> =
         { Encode =

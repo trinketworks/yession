@@ -15,8 +15,12 @@
     <Compile Include="State.fs" />
     <Compile Include="SecretsState.fs" />
     <Compile Include="RecordsState.fs" />
+    <!-- RFC 9728 / 8414 / 7591: finding where to sign in, from a server's address. -->
+    <Compile Include="OAuthDiscovery.fs" />
     <Compile Include="BrokerState.fs" />
     <Compile Include="ControlWire.fs" />
+    <!-- A person's MCP server: discovery to a begin request, as the session asks it. -->
+    <Compile Include="McpSignIn.fs" />
     <!-- Where each control call goes: the one spelling of the paths both ends use. -->
     <Compile Include="ControlRoute.fs" />
     <Compile Include="SpawnWire.fs" />

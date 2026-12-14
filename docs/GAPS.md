@@ -128,6 +128,9 @@ The last section holds trust boundaries as sharp as the first section's.
   for this reason. It cannot drop tool descriptions, because the model must read them to call
   anything. `ToolDescriptor.Foreign` already marks the affected set. The recorded mitigation is
   an `AutoApprove` flag on the DECLARATION, where the operator already is, not a per-call prompt.
+  A person's own server reaches only the turns that person starts
+  ([a person may name an MCP url](decisions/2026-12-14-a-person-may-name-an-mcp-url.md)), so its
+  descriptions can steer their own turns and nobody else's.
 - **A declared MCP server has no confinement, and neither has what it owns** (Plan 16). No srt
   or docker analogue exists for a serial port. The serial provider (`examples/serial`) runs on
   the host with whatever access its user has. Writing to the wrong tty can reflash a board.
