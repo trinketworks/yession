@@ -1677,6 +1677,25 @@ let private withClaude (panel: ClaudePanel) (model: ClientModel) : ClientModel =
 let private inSettings (model: ClientModel) : ClientModel =
     { model with Column = { model.Column with Face = ColumnFace.Settings (Some SettingsPage.Connections); Collapsed = false; Drawer = true } }
 
+/// A person's own MCP servers on the Connections page, beside Claude: one of theirs that
+/// works, and one held for this session that needs signing in again. The `mcp-servers` state,
+/// and with the first one's `⋮` open, `mcp-server-managed`.
+let private mcpServersModel : ClientModel =
+    let server name = McpServerName.create name |> expect
+    let row name scope signIn : McpRow =
+        { Server = server name
+          Scope = scope
+          Credential = { Kind = StaticConnection; SignInRequired = signIn; Offline = OfflineChoice.Off } }
+    { inSettings (withClaude claudeConnected shellModel) with
+        Mcp =
+            { shellModel.Mcp with
+                Status =
+                    Some
+                        { Rows =
+                            [ row "issue_tracker" "mine" None
+                              row "company_knowledge_base_search" "session" (Some "the server refused the stored token (401)") ]
+                          Owner = OwnedByUser } } }
+
 /// The pane open on `mode`.
 let private paneOn (mode: PaneMode) (model: ClientModel) : ClientModel =
     { model with Pane = Some mode; TerminalsOpen = true }
@@ -2112,6 +2131,7 @@ do
         | ClientEffect.Launch _
         | ClientEffect.Claude _
         | ClientEffect.GitHub _
+        | ClientEffect.Mcp _
         | ClientEffect.GitHubPoll _
         | ClientEffect.Upload _
         | ClientEffect.ForgetUpload _ -> ()
@@ -2418,6 +2438,11 @@ do
               for (peer, body) in draftBodies do seed (BodyKey.draft peer) body
               show draftSummaryModel)
           "settings", (fun () -> show (inSettings shellModel))
+          "mcp-servers", (fun () -> show mcpServersModel)
+          "mcp-server-managed",
+          (fun () ->
+              let tracker = McpServerName.create "issue_tracker" |> expect
+              show { mcpServersModel with Manage = Some (ConnectedService.Mcp tracker, "mine") })
           "model-panel",
           (fun () ->
               let modelId id = ModelId.create id |> expect

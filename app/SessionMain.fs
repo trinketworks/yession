@@ -1616,6 +1616,7 @@ Async.StartImmediate (
                         (fun () -> envCreds || connectedSomewhere ())
                         listModels)
                     (GitHubConnection.panelFor sessionId (fun target -> Map.tryFind target connectionStatus))
+                    (McpConnect.panelFor sessionId (fun () -> connectionStatus |> Map.toList |> List.map snd))
             | None -> Queries.noPanels
         panelsChanged.Value <- panelFeed.Changed
         // The browser-facing Claude connection surface: only meaningful with both a

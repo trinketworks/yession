@@ -282,6 +282,18 @@ module Dom =
         /// ("mine") credential: a session's credential is usable with nobody signed in.
         let claudeOffline = "data-claude-offline"
         let githubOffline = "data-github-offline"
+        /// A person's own MCP server's row, valued by the server's name, with the reach it is
+        /// held under ("mine" | "session") beside it; and on it, as on Claude's and GitHub's,
+        /// the fold its `⋮` opens, its Disconnect, its offline choice and why it needs
+        /// signing in again, each valued by the server's name.
+        let mcpConnected = "data-mcp-connected"
+        let mcpScope = "data-mcp-scope"
+        let mcpManage = "data-mcp-manage"
+        let mcpDisconnect = "data-mcp-disconnect"
+        let mcpOffline = "data-mcp-offline"
+        let mcpSignInRequired = "data-mcp-signin-required"
+        /// Why the last write on an MCP row was refused.
+        let mcpError = "data-mcp-error"
         /// The device code a person has to type into github.com, and the control that puts
         /// it on the clipboard. The code's hook is also the KEY its copy is remembered
         /// under (`ClientModel.Copied`): one name for the box, whichever half is asking.

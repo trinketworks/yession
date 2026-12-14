@@ -427,6 +427,7 @@ let private routeTests =
                             match Codec.fromString Reads.readFrame data with
                             | Ok (Queried frame) -> frames.Add frame
                             | Ok (Panels _)
+                            | Ok (McpPanel _)
                             | Error _ -> ())
 
                 let! opening = awaitFrames frames (fun fs -> List.length fs >= 3)
@@ -539,6 +540,22 @@ let private githubFor (who: string) : GitHubPanel =
       MineCredential = Some { Kind = StaticConnection; SignInRequired = Some who; Offline = OfflineChoice.Off }
       Owner = OwnedByUser }
 
+/// A person's own MCP servers, one named for whose they are.
+let private mcpFor (who: string) : McpPanel =
+    { Rows =
+        [ { Server = McpServerName.create who |> expect
+            Scope = "mine"
+            Credential = { Kind = StaticConnection; SignInRequired = None; Offline = OfflineChoice.Off } } ]
+      Owner = OwnedByUser }
+
+/// The Claude and GitHub pair each push carried, in order.
+let private pairs (frames: ResizeArray<ReadFrame>) : (ClaudePanel * GitHubPanel) list =
+    frames |> Seq.choose (function Panels (claude, github) -> Some (claude, github) | _ -> None) |> List.ofSeq
+
+/// The MCP panel each push carried, in order.
+let private mcps (frames: ResizeArray<ReadFrame>) : McpPanel list =
+    frames |> Seq.choose (function McpPanel panel -> Some panel | _ -> None) |> List.ofSeq
+
 let private toldAbout (panel: ClaudePanel) : string option =
     panel.MineCredential |> Option.bind (fun row -> row.SignInRequired)
 
@@ -551,11 +568,12 @@ let private panelFeedTests =
 
         testCaseAsync "a subscriber is told the panels without asking" <| async {
             let feed =
-                Queries.panels (fun identity -> async { return panelFor identity.Subject }) (fun i -> githubFor i.Subject)
-            let seen = ResizeArray<ClaudePanel * GitHubPanel> ()
+                Queries.panels (fun identity -> async { return panelFor identity.Subject }) (fun i -> githubFor i.Subject) (fun i -> mcpFor i.Subject)
+            let seen = ResizeArray<ReadFrame> ()
             let subscription = feed.Subscribe anyone seen.Add
             do! Support.nextTurn ()
-            Expect.equal seen.Count 1 "the opening send IS the snapshot — nothing has to ask"
+            Expect.equal (pairs seen).Length 1 "the opening send IS the snapshot — nothing has to ask"
+            Expect.equal (mcps seen) [ mcpFor "ada" ] "and it carries the person's own servers"
             subscription.Stop ()
         }
 
@@ -565,46 +583,55 @@ let private panelFeedTests =
                 Queries.panels
                     (fun _ -> async { return { panelFor "ada" with Owner = owner } })
                     (fun _ -> { githubFor "ada" with Owner = owner })
-            let seen = ResizeArray<ClaudePanel * GitHubPanel> ()
+                    (fun _ -> { mcpFor "ada" with Owner = owner })
+            let seen = ResizeArray<ReadFrame> ()
             let subscription = feed.Subscribe anyone seen.Add
             do! Support.nextTurn ()
             owner <- OwnedByDeployment
             feed.Changed ()
             do! Support.nextTurn ()
-            Expect.equal (seen |> Seq.last |> fst).Owner OwnedByDeployment "the frame carries what is true NOW"
+            Expect.equal (pairs seen |> List.last |> fst).Owner OwnedByDeployment "the frame carries what is true NOW"
+            Expect.equal (mcps seen |> List.last).Owner OwnedByDeployment "and so does the MCP panel"
             subscription.Stop ()
         }
 
         testCaseAsync "each subscriber is told what is true for its own identity" <| async {
             let feed =
-                Queries.panels (fun identity -> async { return panelFor identity.Subject }) (fun i -> githubFor i.Subject)
-            let alice = ResizeArray<ClaudePanel * GitHubPanel> ()
-            let bob = ResizeArray<ClaudePanel * GitHubPanel> ()
+                Queries.panels (fun identity -> async { return panelFor identity.Subject }) (fun i -> githubFor i.Subject) (fun i -> mcpFor i.Subject)
+            let alice = ResizeArray<ReadFrame> ()
+            let bob = ResizeArray<ReadFrame> ()
             let a = feed.Subscribe { anyone with Subject = "alice" } alice.Add
             let b = feed.Subscribe { anyone with Subject = "bob" } bob.Add
             do! Support.nextTurn ()
             feed.Changed ()
             do! Support.nextTurn ()
-            Expect.isTrue (alice |> Seq.forall (fun (c, _) -> toldAbout c = Some "alice")) "alice is told about alice"
-            Expect.isTrue (bob |> Seq.forall (fun (c, _) -> toldAbout c = Some "bob")) "and bob about bob"
+            Expect.isTrue (pairs alice |> List.forall (fun (c, _) -> toldAbout c = Some "alice")) "alice is told about alice"
+            Expect.isTrue (pairs bob |> List.forall (fun (c, _) -> toldAbout c = Some "bob")) "and bob about bob"
+            Expect.isTrue (mcps alice |> List.forall ((=) (mcpFor "alice"))) "and of alice's servers, not bob's"
+            Expect.isTrue (mcps bob |> List.forall ((=) (mcpFor "bob"))) "and bob of his own"
             a.Stop ()
             b.Stop ()
         }
 
         testCaseAsync "a subscriber that left is not told" <| async {
-            let feed = Queries.panels (fun _ -> async { return panelFor "ada" }) (fun _ -> githubFor "ada")
-            let seen = ResizeArray<ClaudePanel * GitHubPanel> ()
+            let feed = Queries.panels (fun _ -> async { return panelFor "ada" }) (fun _ -> githubFor "ada") (fun _ -> mcpFor "ada")
+            let seen = ResizeArray<ReadFrame> ()
             let subscription = feed.Subscribe anyone seen.Add
             do! Support.nextTurn ()
             subscription.Stop ()
             feed.Changed ()
             do! Support.nextTurn ()
-            Expect.equal seen.Count 1 "a closed drawer is not a listener"
+            Expect.equal (pairs seen).Length 1 "a closed drawer is not a listener"
         }
 
         testCase "a read frame says which read model it carries" <| fun () ->
             let frame = Panels (panelFor "ada", githubFor "ada")
             Expect.equal (Codec.toString Reads.readFrame frame |> Codec.fromString Reads.readFrame) (Ok frame) "panels round-trip"
+            let mcp = McpPanel { mcpFor "ada" with Owner = OwnedByDeployment }
+            Expect.equal (Codec.toString Reads.readFrame mcp |> Codec.fromString Reads.readFrame) (Ok mcp) "and the MCP panel"
+            Expect.isTrue
+                (Result.isError (Codec.fromString Reads.readFrame ((Codec.toString Reads.readFrame mcp).Replace ("\"ada\"", "\"Not A Name\""))))
+                "a server name the domain refuses is refused on the wire too"
             let queried = Queried (QueriesDeclared [])
             Expect.equal (Codec.toString Reads.readFrame queried |> Codec.fromString Reads.readFrame) (Ok queried) "and so do queries"
             Expect.isTrue
@@ -623,6 +650,7 @@ let private panelRouteTests =
                     Queries.panels
                         (fun _ -> async { return { panelFor "ada" with Owner = owner } })
                         (fun _ -> { githubFor "ada" with Owner = owner })
+                        (fun _ -> mcpFor "ada")
                 let! url = startQueryRoutes registry feed
                 let frames = ResizeArray<ReadFrame> ()
                 let subscription =
@@ -635,7 +663,7 @@ let private panelRouteTests =
                             | Error _ -> ())
 
                 let hasPanels (fs: ReadFrame list) =
-                    fs |> List.exists (function Panels _ -> true | Queried _ -> false)
+                    fs |> List.exists (function Panels _ -> true | Queried _ | McpPanel _ -> false)
                 let hasQueries (fs: ReadFrame list) =
                     fs |> List.exists (function Queried (QueriesDeclared _) -> true | _ -> false)
                 let! _ =

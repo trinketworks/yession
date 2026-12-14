@@ -278,6 +278,7 @@ let private representativeModel : ClientModel =
           Scope = "mine"
           Token = ""
           Polling = PollWaiting 0 }
+      Mcp = { Status = None; Pending = Pending.Ready }
       Connect = ConnectSheet.Closed
       Manage = None
       // The generated read surface (Plan 15), with all three shapes declared at once, so
@@ -939,6 +940,74 @@ let private uiChecklistTests =
         testCase "offline access is not offered on the deployment's shared credential" <| fun () ->
             let html = githubRows OwnedByDeployment connectedRow None
             Expect.isFalse (html.Contains Dom.Hooks.githubOffline) "nobody's to grant"
+
+        // --- a person's own MCP servers, in the same list ---------------------------------
+        // A row per server under each reach: its name, the reach, its state, and under its
+        // `⋮` what Claude's and GitHub's rows offer.
+
+        let tracker = McpServerName.create "tracker" |> expect
+        let mcpRow (scope: string) (signIn: string option) : McpRow =
+            { Server = tracker; Scope = scope; Credential = { Kind = StaticConnection; SignInRequired = signIn; Offline = OfflineChoice.Off } }
+        let withMcp (owner: SharedOwner) (rows: McpRow list) (model: ClientModel) : ClientModel =
+            { model with Mcp = { model.Mcp with Status = Some { Rows = rows; Owner = owner } } }
+
+        testCase "a person's own MCP server has a row in the list, named and placed" <| fun () ->
+            let html = representativeModel |> withMcp OwnedByUser [ mcpRow "mine" None ] |> Support.render
+            Expect.stringContains html (Dom.attr Dom.Hooks.mcpConnected "tracker") "the server is listed by its name"
+            Expect.stringContains html (Dom.attr Dom.Hooks.mcpScope "mine") "under the reach it is held at"
+            Expect.stringContains html "MCP server · all my sessions" "and says what it is and where it reaches"
+            Expect.stringContains html (Dom.attr Dom.Hooks.mcpDisconnect "tracker") "its disconnect is under its fold"
+            Expect.stringContains html (Dom.attr Dom.Hooks.mcpOffline "tracker") "and so is its offline choice"
+            Expect.stringContains html "data-manage-toggle=\"mcp-tracker-mine\"" "the fold's own button names it"
+            Expect.stringContains html "aria-controls=\"manage-mcp-tracker-mine\"" "and points at what it folds"
+            Expect.stringContains html "id=\"manage-mcp-tracker-mine\"" "which is there to point at"
+            Expect.isFalse (html.Contains "data-connections-empty") "and the page is not empty"
+
+        testCase "an MCP server held for this session offers no offline choice" <| fun () ->
+            let html = representativeModel |> withMcp OwnedByUser [ mcpRow "session" None ] |> Support.render
+            Expect.stringContains html "MCP server · this session" "it says where it reaches"
+            Expect.isFalse (html.Contains Dom.Hooks.mcpOffline) "a session's own needs no grant"
+
+        testCase "an MCP server that needs signing in again says so, and why" <| fun () ->
+            let html = representativeModel |> withMcp OwnedByUser [ mcpRow "mine" (Some "the token has expired") ] |> Support.render
+            Expect.stringContains html (Dom.attr Dom.Hooks.mcpSignInRequired "tracker") "the fault is on its row"
+            Expect.stringContains html "the token has expired" "in the server's own words"
+            Expect.stringContains html Dom.Text.signedOutStatus "and its state says it is signed out"
+
+        testCase "an MCP server being disconnected says so on its own row only" <| fun () ->
+            let other = { mcpRow "mine" None with Server = McpServerName.create "wiki" |> expect }
+            let html =
+                representativeModel
+                |> withMcp OwnedByUser [ mcpRow "mine" None; other ]
+                |> fun model -> { model with Mcp = { model.Mcp with Pending = Pending.Sending (Some { Server = "tracker"; Scope = "mine"; Connected = false }) } }
+                |> Support.render
+            let rowOf (name: string) =
+                let start = html.IndexOf (Dom.attr Dom.Hooks.mcpConnected name)
+                let next = html.IndexOf (Dom.Hooks.mcpConnected, start + 1)
+                html.Substring (start, (if next < 0 then html.Length else next) - start)
+            Expect.stringContains (rowOf "tracker") "data-connection-wait=\"disconnecting\"" "the row it is about wears the wait"
+            Expect.isFalse ((rowOf "wiki").Contains "data-connection-wait") "and the other server's does not"
+
+        testCase "an MCP row's disconnect asks the session to drop that server at that reach" <| fun () ->
+            let model = representativeModel |> withMcp OwnedByUser [ mcpRow "session" None ]
+            let next, effects = ClientModel.update (McpPressedMsg (McpPress.Disconnect (tracker, "session"))) model
+            let writes = effects |> List.filter (function ClientEffect.Mcp _ -> true | _ -> false)
+            Expect.equal
+                writes
+                [ ClientEffect.Mcp
+                      { Action = McpAction.Disconnect
+                        Request = { Scope = "session"; Url = None; Name = Some "tracker"; Header = None; Key = None; Offline = None }
+                        Expect = Some { Server = "tracker"; Scope = "session"; Connected = false } } ]
+                "one write, naming the server and its reach"
+            let call = match writes with [ ClientEffect.Mcp call ] -> call | _ -> failwith "no write"
+            let accepted, _ = ClientModel.update (McpAnsweredMsg (call, Ok (), 1_000L)) next
+            Expect.equal accepted.Mcp.Pending (Pending.Awaiting ({ Server = "tracker"; Scope = "session"; Connected = false }, 1_000L)) "accepted, the row waits for the panel"
+            let gone, _ = ClientModel.update (McpStatusMsg { Rows = []; Owner = OwnedByUser }) accepted
+            Expect.equal gone.Mcp.Pending Pending.Ready "and the panel without it ends the wait"
+            let refused, _ = ClientModel.update (McpAnsweredMsg (call, Error "no such server", 1_000L)) next
+            let said = Support.render refused
+            Expect.stringContains said Dom.Hooks.mcpError "a refusal is said"
+            Expect.stringContains said "no such server" "in the session's words"
 
         // Connecting the reach the sheet already names makes no sense while a working
         // credential is sitting there: its row already carries the state and the way to

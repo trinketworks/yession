@@ -126,6 +126,38 @@ let reachOf (sessionId: SessionId) (choice: string) : Result<McpReach, string> =
     | "session" -> Ok (McpReach.ThisSession sessionId)
     | other -> Error (sprintf "unknown scope choice '%s' (expected 'session' or 'mine')" other)
 
+/// The scope choice a stored connection is listed under for this caller, or `None` for one
+/// that is not theirs nor this session's: this session's own is "session", theirs is "mine".
+let private scopeChoiceOf (sessionId: SessionId) (owner: CredentialOwner) (scope: SecretScope) : string option =
+    if scope = SessionScope sessionId then Some "session"
+    elif scope = CredentialOwner.scope owner then Some "mine"
+    else None
+
+/// The caller's own MCP servers and this session's, as the Connections page lists them, from
+/// the statuses the Manager streams. Names and health only: what each one's address is and
+/// what tools it offers are in the stored value, which is spent by a turn and by nothing
+/// else. A peer has none.
+let panelFor
+    (sessionId: SessionId)
+    (statuses: unit -> ConnectionStatus list)
+    (identity: CookieIdentity)
+    : McpPanel =
+    match ownerOf identity with
+    | None -> { Rows = []; Owner = OwnedByUser }
+    | Some owner ->
+        { Rows =
+            statuses ()
+            |> List.choose (fun status ->
+                match McpConnection.serverOfName status.Id.Name, scopeChoiceOf sessionId owner status.Id.Scope with
+                | Some server, Some scope ->
+                    CredentialRow.ofStatus (Some status)
+                    |> Option.map (fun row -> { McpRow.Server = server; Scope = scope; Credential = row })
+                | _ -> None)
+            // By name, then this session's before theirs: the order a turn's precedence
+            // reads them in (`McpConnection.scopesFor`).
+            |> List.sortBy (fun row -> McpServerName.value row.Server, (if row.Scope = "session" then 0 else 1))
+          Owner = SharedOwner.ofCredentialOwner owner }
+
 /// What a connection would join, for `McpResolution.admit`: the host's servers, and the
 /// caller's other connections that their turns here reach under a different scope. The same
 /// name at the same scope is the same connection, replaced. Only a name is asked of what is
@@ -253,6 +285,20 @@ let disconnect (deps: Deps) (owner: CredentialOwner) (body: McpRequest) : Async<
             return! deps.Connections.Disconnect (McpConnection.id connection)
     }
 
+/// Whether a person's own server may be used while they are away. Only "mine" takes a grant,
+/// as for every connection: this session's own works with nobody signed in already.
+let offline (deps: Deps) (owner: CredentialOwner) (body: McpRequest) : Async<Result<unit, string>> =
+    async {
+        match body.Name |> Option.map McpServerName.create, body.Offline with
+        | None, _ -> return Error "missing name"
+        | Some (Error e), _ -> return Error e
+        | _, None -> return Error "missing offline choice"
+        | Some (Ok server), Some choice ->
+            let target : ConnectionId =
+                { Scope = CredentialOwner.scope owner; Name = McpConnection.storageName server }
+            return! deps.Connections.SetOffline target choice
+    }
+
 let private respondJson (res: ServerResponse) (status: int) (json: string) =
     res.writeHead (status, [ ResponseHeader.ContentType "application/json"; ResponseHeader.CacheControl "no-store" ])
     res.``end`` json
@@ -307,6 +353,9 @@ let routes
                                                     AuthorizeBegun.codec
                                                     { AuthorizeBegun.AuthorizeUrl = begun.AuthorizeUrl
                                                       AuthorizeBegun.State = begun.State }))
+                                    | McpAction.Offline ->
+                                        let! outcome = offline deps owner body
+                                        answer (outcome |> Result.map (fun () -> Codec.toString WriteAccepted.codec WriteAccepted))
                                     | McpAction.Disconnect ->
                                         let! outcome = disconnect deps owner body
                                         answer (

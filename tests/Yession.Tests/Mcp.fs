@@ -2023,7 +2023,7 @@ let addTests =
           Stored = fun () -> stored
           Connections = connections }
     let asking (scope: string) (url: string) (name: string) : McpRequest =
-        { Scope = scope; Url = Some url; Name = Some name; Header = None; Key = None }
+        { Scope = scope; Url = Some url; Name = Some name; Header = None; Key = None; Offline = None }
     let targetOf (scope: SecretScope) (name: string) : ConnectionId =
         { Scope = scope; Name = McpConnection.storageName (server name) }
     /// What alice's next turn here has, brought up as a turn brings it up.
@@ -2043,6 +2043,16 @@ let addTests =
         }
 
     testList "A person adding their own MCP server" [
+
+        testCase "a person's server is a connection, by a word no other service is read back as" <| fun () ->
+            let tracker = server "tracker"
+            for service in [ ConnectedService.GitHub; ConnectedService.Claude; ConnectedService.Mcp tracker ] do
+                Expect.equal (ConnectedService.ofWord (ConnectedService.word service)) (Some service) "round-trips"
+            Expect.equal (ConnectedService.word (ConnectedService.Mcp tracker)) (SecretName.value (McpConnection.storageName tracker)) "the word is the name it is stored under"
+            Expect.equal (ConnectedService.name (ConnectedService.Mcp tracker)) "tracker" "and it is called by its own name"
+            for word in [ "mcp/"; "mcp/ tracker"; "mcp/Tracker"; "mcp/yession"; "tracker" ] do
+                Expect.isNone (ConnectedService.ofWord word) (sprintf "'%s' is no service" word)
+
 
         testCaseAsync "a probe says what a server wants: nothing, a key, or a sign-in at the issuer it names" <|
             async {
@@ -2180,6 +2190,52 @@ let addTests =
                 Expect.isError refused "refused before the broker is asked"
                 Expect.isFalse (theirs.Asked.Contains "POST /register") "no client was registered for either"
                 theirs.Stop ()
+            }
+
+        testCase "the Connections page lists her own servers and this session's, and nobody else's" <| fun () ->
+            let status (scope: SecretScope) (name: SecretName) (health: ConnectionHealth) (offline: OfflineChoice) : ConnectionStatus =
+                { Id = { Scope = scope; Name = name }
+                  Kind = StaticConnection
+                  Health = health
+                  UpdatedAt = System.DateTimeOffset.Parse "2026-07-28T10:00:00Z"
+                  Offline = offline }
+            let stored (name: string) = McpConnection.storageName (server name)
+            let statuses =
+                [ status (UserScope alice) (stored "tracker") ConnectionUsable OfflineChoice.ThisSession
+                  status (SessionScope here) (stored "tracker") (SignInRequired "the token has expired") OfflineChoice.Off
+                  status (UserScope (user "bob")) (stored "wiki") ConnectionUsable OfflineChoice.Off
+                  status (SessionScope (session "elsewhere")) (stored "notes") ConnectionUsable OfflineChoice.Off
+                  status (UserScope alice) (SecretName.create "github" |> expect) ConnectionUsable OfflineChoice.Off
+                  status LocalScope (stored "shared") ConnectionUsable OfflineChoice.Off ]
+            let rows (panel: McpPanel) =
+                panel.Rows
+                |> List.map (fun row -> McpServerName.value row.Server, row.Scope, row.Credential.SignInRequired, row.Credential.Offline)
+            let hers = McpConnect.panelFor here (fun () -> statuses) { Subject = "alice"; DisplayName = None; Attribution = AttributedUser alice }
+            Expect.equal
+                (rows hers)
+                [ "tracker", "session", Some "the token has expired", OfflineChoice.Off
+                  "tracker", "mine", None, OfflineChoice.ThisSession ]
+                "her server and this session's, by name and session first; not bob's, another session's, the deployment's, or GitHub"
+            Expect.equal hers.Owner OwnedByUser "and hers is a person's"
+            let deployment = McpConnect.panelFor here (fun () -> statuses) { Subject = "x"; DisplayName = None; Attribution = UnattributedAccess }
+            Expect.equal
+                (rows deployment)
+                [ "shared", "mine", None, OfflineChoice.Off; "tracker", "session", Some "the token has expired", OfflineChoice.Off ]
+                "a deployment that attributes nobody lists its own as the shared reach"
+            Expect.equal deployment.Owner OwnedByDeployment "and says whose that is"
+
+        testCaseAsync "the offline choice reaches her own server, under her own scope" <|
+            async {
+                let! _, connections = brokered ()
+                let set = ResizeArray<ConnectionId * OfflineChoice> ()
+                let deps = depsOver { connections with SetOffline = fun target choice -> async { set.Add (target, choice); return Ok () } } [] []
+                let! chosen = McpConnect.offline deps owner { asking "session" "" "tracker" with Url = None; Offline = Some OfflineChoice.AllMySessions }
+                Expect.equal chosen (Ok ()) "accepted"
+                Expect.equal (List.ofSeq set) [ targetOf (UserScope alice) "tracker", OfflineChoice.AllMySessions ] "on her own, whatever reach the body named"
+                let! unnamed = McpConnect.offline deps owner { asking "mine" "" "tracker" with Name = None; Offline = Some OfflineChoice.Off }
+                Expect.isError unnamed "a choice for no server is refused"
+                let! unchosen = McpConnect.offline deps owner (asking "mine" "" "tracker")
+                Expect.isError unchosen "and so is no choice"
             }
 
         testCaseAsync "the routes: no cookie reaches nothing, and a person's write lands in their own scope" <|

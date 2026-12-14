@@ -923,7 +923,7 @@ module View =
     let private rowSaving (name: string) (reach: string) (scopeChoice: string) (waiting: Waiting) : TemplateResult =
         html $"""
             <div class="{Style.connectionRow}" data-connection-scope="{scopeChoice}">
-              <div class="{Style.sideRow}"><span class="{Style.connectionName}">{name}</span><span class="{Style.statusWait}" data-connection-wait="saving">{Icon.spinLead}{Dom.Text.saving}</span></div>
+              <div class="{Style.connectionLine}"><span class="{Style.connectionName}">{name}</span><span class="{Style.statusWait}" data-connection-wait="saving">{Icon.spinLead}{Dom.Text.saving}</span></div>
               <span class="{Style.small}">{reach}</span>
               {rowLate true waiting}
             </div>"""
@@ -960,8 +960,10 @@ module View =
     /// element after the press, spent in place, whether or not the row is open.
     let private manageToggle (dispatch: ClientMsg -> unit) (manage: (ConnectedService * string) option) (service: ConnectedService) (scopeChoice: string) (reach: string) : TemplateResult =
         let opened = manage = Some (service, scopeChoice)
-        html $"""<button type="button" class="{Style.btnIconBareTouch}" data-manage-toggle="{ConnectedService.word service}-{scopeChoice}"
-                         aria-expanded="{if opened then "true" else "false"}" aria-controls="manage-{ConnectedService.word service}-{scopeChoice}"
+        // An MCP server's word carries a `/`, which is no part of an id a person would read.
+        let key = (ConnectedService.word service).Replace ("/", "-")
+        html $"""<button type="button" class="{Style.btnIconBareTouch}" data-manage-toggle="{key}-{scopeChoice}"
+                         aria-expanded="{if opened then "true" else "false"}" aria-controls="manage-{key}-{scopeChoice}"
                          aria-label="Manage {ConnectedService.name service}, {reach}"
                          @click={Ev(fun _ -> dispatch (ManageMsg (if opened then None else Some (service, scopeChoice))))}>{Icon.more}</button>"""
 
@@ -987,7 +989,7 @@ module View =
             let offline = if offersOffline scopeChoice owner then claudeOfflineChoice dispatch credential else Lit.nothing
             html $"""
                 <div class="{Style.connectionRow}" data-claude-connected="{scopeChoice}">
-                  <div class="{Style.sideRow}"><span class="{Style.connectionName}">Claude</span><span class="{Style.connectionTrail}">{rowStatus credential going}{manageToggle dispatch manage ConnectedService.Claude scopeChoice reach}</span></div>
+                  <div class="{Style.connectionLine}"><span class="{Style.connectionName}">Claude</span><span class="{Style.connectionTrail}">{rowStatus credential going}{manageToggle dispatch manage ConnectedService.Claude scopeChoice reach}</span></div>
                   <span class="{Style.small}">{reach}</span>
                   {why}
                   <div id="manage-claude-{scopeChoice}" class="{Style.connectionManage}" data-claude-manage="{scopeChoice}" ?hidden={manage <> Some (ConnectedService.Claude, scopeChoice)}>
@@ -1022,7 +1024,7 @@ module View =
             let offline = if offersOffline scopeChoice owner then githubOfflineChoice dispatch credential else Lit.nothing
             html $"""
                 <div class="{Style.connectionRow}" data-github-connected="{scopeChoice}">
-                  <div class="{Style.sideRow}"><span class="{Style.connectionName}">GitHub</span><span class="{Style.connectionTrail}">{rowStatus credential going}{manageToggle dispatch manage ConnectedService.GitHub scopeChoice reach}</span></div>
+                  <div class="{Style.connectionLine}"><span class="{Style.connectionName}">GitHub</span><span class="{Style.connectionTrail}">{rowStatus credential going}{manageToggle dispatch manage ConnectedService.GitHub scopeChoice reach}</span></div>
                   <span class="{Style.small}">{reach}</span>
                   {why}
                   <div id="manage-github-{scopeChoice}" class="{Style.connectionManage}" data-github-manage="{scopeChoice}" ?hidden={manage <> Some (ConnectedService.GitHub, scopeChoice)}>
@@ -1034,6 +1036,53 @@ module View =
                   </div>
                   {going |> Option.map (rowLate false) |> Option.defaultValue Lit.nothing}
                 </div>"""
+
+    /// One of the person's own MCP servers under one reach, as Claude's row is: its name and
+    /// where it reaches, its state, and under its `⋮` the offline choice and Disconnect. No
+    /// address and no tool count: both are read off the stored connection, which only a turn
+    /// may spend (technical-design §3), so the row says what the panel can say without it.
+    let private mcpRow (dispatch: ClientMsg -> unit) (manage: (ConnectedService * string) option) (owner: SharedOwner) (pending: Pending<McpExpectation>) (row: McpRow) : TemplateResult =
+        let name = McpServerName.value row.Server
+        let service = ConnectedService.Mcp row.Server
+        let reach = reachLabel row.Scope (Some owner)
+        let going =
+            match Pending.waitingFor pending with
+            | Some (expect, waiting) when expect.Server = name && expect.Scope = row.Scope && not expect.Connected -> Some waiting
+            | _ -> None
+        // Signing in to a server again is the connect sheet's, which has no way to it yet: the
+        // reason is said, and Disconnect under the `⋮` is the way out.
+        let why =
+            match row.Credential.SignInRequired, going with
+            | Some reason, None ->
+                html $"""<details class="{Style.detailNote}" data-mcp-signin-required="{name}" data-detail="credential">{credentialReason reason}</details>"""
+            | _ -> Lit.nothing
+        let offline =
+            if offersOffline row.Scope (Some owner) then
+                html $"""
+                    <label class="{Style.label}" for="mcp-offline-{name}">while you're away</label>
+                    <div class="{Style.fieldSelectWrap}">
+                      <select id="mcp-offline-{name}" class="{Style.fieldSelect}" data-mcp-offline="{name}" aria-label="{name} while you're away"
+                              @change={EvVal(fun v -> offlineOfValue v |> Option.iter (fun choice -> dispatch (McpPressedMsg (McpPress.Offline (row.Server, choice)))))}>
+                        {offlineOptions row.Credential.Offline}
+                      </select>
+                      <span class="{Style.fieldSelectMark}">{Icon.caret}</span>
+                    </div>
+                    {offlineHelp}"""
+            else Lit.nothing
+        html $"""
+            <div class="{Style.connectionRow}" data-mcp-connected="{name}" data-mcp-scope="{row.Scope}">
+              <div class="{Style.connectionLine}"><span class="{Style.connectionName}">{name}</span><span class="{Style.connectionTrail}">{rowStatus row.Credential going}{manageToggle dispatch manage service row.Scope reach}</span></div>
+              <span class="{Style.small}">MCP server · {reach}</span>
+              {why}
+              <div id="manage-mcp-{name}-{row.Scope}" class="{Style.connectionManage}" data-mcp-manage="{name}" ?hidden={manage <> Some (service, row.Scope)}>
+                {offline}
+                <div class="{Style.settingsActions}">
+                  <button type="button" class="{disconnectClass going}" aria-disabled="{if going.IsSome then "true" else "false"}" data-mcp-disconnect="{name}"
+                          @click={Ev(fun _ -> if going.IsNone then dispatch (McpPressedMsg (McpPress.Disconnect (row.Server, row.Scope))))}>Disconnect</button>
+                </div>
+              </div>
+              {going |> Option.map (rowLate false) |> Option.defaultValue Lit.nothing}
+            </div>"""
 
     /// Whether the chosen scope's credential works: then there is nothing to connect there,
     /// and the sheet offers the other reach rather than a second way to the same thing. A
@@ -1246,6 +1295,8 @@ module View =
                     let session = model.GitHub.Status |> Option.bind (fun panel -> panel.SessionCredential)
                     closer (doneOr model.GitHub.Scope mine session model.GitHub.Pending)
             heading "github" "github" (githubConnect dispatch model.Copied model.GitHub) close
+        // No sheet of its own yet (`connectSheetOn` never leaves it here).
+        | ConnectSheet.Open (ConnectedService.Mcp _) -> Lit.nothing
 
     /// What this host provides that nobody here connected: its own Claude sign-in, when the
     /// agent runs on it and no credential of either scope stands in front of it, and the MCP
@@ -1258,7 +1309,7 @@ module View =
             | Some panel when panel.AgentAvailable && panel.MineCredential.IsNone && panel.SessionCredential.IsNone ->
                 [ html $"""
                     <div class="{Style.connectionRow}" data-connection-from-host="claude">
-                      <div class="{Style.sideRow}"><span class="{Style.connectionName}">Claude</span><span class="{Style.statusWait}"><span class="{Style.statusDot}"></span>host sign-in</span></div>
+                      <div class="{Style.connectionLine}"><span class="{Style.connectionName}">Claude</span><span class="{Style.statusWait}"><span class="{Style.statusDot}"></span>host sign-in</span></div>
                     </div>""" ]
             | _ -> []
         let text (cell: QueryCell option) =
@@ -1289,7 +1340,7 @@ module View =
                             | _ -> Lit.nothing
                         html $"""
                             <div class="{Style.connectionRow}" data-connection-from-host="{name}">
-                              <div class="{Style.sideRow}"><span class="{Style.connectionName}">{name}</span>{state}</div>
+                              <div class="{Style.connectionLine}"><span class="{Style.connectionName}">{name}</span>{state}</div>
                               {why}
                             </div>"""))
             | _ -> []
@@ -1319,6 +1370,10 @@ module View =
               claudeRow dispatch model.Manage model.Claude "session" claudeSession
               githubRow dispatch model.Manage model.GitHub "mine" githubMine
               githubRow dispatch model.Manage model.GitHub "session" githubSession ]
+            @ (match model.Mcp.Status with
+               | Some panel -> panel.Rows |> List.map (mcpRow dispatch model.Manage panel.Owner model.Mcp.Pending)
+               | None -> [])
+        let mcpRows = model.Mcp.Status |> Option.map (fun panel -> panel.Rows) |> Option.defaultValue []
         // Empty means nothing a row would draw: no credential, and none on its way.
         let saving (pending: Pending<ConnectionExpectation>) =
             match Pending.waitingFor pending with
@@ -1326,6 +1381,7 @@ module View =
             | None -> false
         let empty =
             [ claudeMine; claudeSession; githubMine; githubSession ] |> List.forall Option.isNone
+            && List.isEmpty mcpRows
             && not (saving model.Claude.Pending) && not (saving model.GitHub.Pending)
         let sheet = connectSheetShown model
         let opener =
@@ -1354,7 +1410,11 @@ module View =
                 | Some reason, "claude" -> html $"""<span class="{Style.statusErr}" data-claude-error>{reason}</span>"""
                 | Some reason, _ -> html $"""<span class="{Style.statusErr}" data-github-error>{reason}</span>"""
                 | None, _ -> Lit.nothing
-            html $"""{line "claude" model.Claude.Pending}{line "github" model.GitHub.Pending}"""
+            let mcp =
+                match Pending.refusal model.Mcp.Pending with
+                | Some reason -> html $"""<span class="{Style.statusErr}" data-mcp-error>{reason}</span>"""
+                | None -> Lit.nothing
+            html $"""{line "claude" model.Claude.Pending}{line "github" model.GitHub.Pending}{mcp}"""
         html $"""
             <section class="{Style.cls [ Style.sideSection; Style.settingsLane1 ]}" data-connections>
               {connectionsIntro}

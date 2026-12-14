@@ -1893,6 +1893,7 @@ let private awaitClaudePanel
                     match Codec.fromString Reads.readFrame data with
                     | Ok (Panels (claude, _)) -> seen.Add claude
                     | Ok (Queried _)
+                    | Ok (McpPanel _)
                     | Error _ -> ())
         try
             let! settled = settledWithin 10_000 (fun () -> seen |> Seq.exists predicate)

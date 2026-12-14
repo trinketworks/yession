@@ -641,6 +641,47 @@ type GitHubPress =
 /// flow begun (the code to show), or accepted with nothing to show yet.
 type GitHubAnswer = Result<GitHubFlowState option, string>
 
+/// What the MCP panel must SHOW for one of its writes to have landed: this server's row under
+/// this reach, there or gone. As `ConnectionExpectation`, with the server named, because the
+/// panel holds a row per server rather than one per reach.
+type McpExpectation =
+    { Server : string
+      Scope : string
+      Connected : bool }
+
+/// The MCP panel's client-side rule, beside the state it reads.
+module McpPanel =
+
+    /// Has the panel shown it?
+    let landed (expect: McpExpectation) (panel: McpPanel) : bool =
+        panel.Rows
+        |> List.exists (fun row -> McpServerName.value row.Server = expect.Server && row.Scope = expect.Scope)
+        |> (=) expect.Connected
+
+/// A person's own MCP servers, as the read stream last said them. No flow and no fields yet:
+/// adding a server is the connect sheet's, and this holds only what the rows need.
+[<RequireQualifiedAccess>]
+type McpViewState =
+    { Status : McpPanel option
+      Pending : Pending<McpExpectation> }
+
+/// One write the MCP rows ask the session for, as `ClaudeCall` is for Claude's.
+[<RequireQualifiedAccess>]
+type McpCall =
+    { Action : McpAction
+      Request : McpRequest
+      Expect : McpExpectation option }
+
+/// The MCP rows' presses, each naming the row's server.
+[<RequireQualifiedAccess>]
+type McpPress =
+    | Disconnect of server: McpServerName * scope: string
+    /// As `ClaudePress.Offline`, for one server.
+    | Offline of server: McpServerName * OfflineChoice
+
+/// What an MCP write came back with: refused with the session's reason, or accepted.
+type McpAnswer = Result<unit, string>
+
 /// The generated read surface's state (Plan 15), folded from the `/queries` stream.
 ///
 /// There is no `Busy` and no `Error` here, and their absence is the design rather than an
@@ -2252,6 +2293,8 @@ type ClientModel =
       Claude        : ClaudeViewState
       /// The GitHub connection panel's state (Plan 14), driven by the /github routes.
       GitHub        : GitHubViewState
+      /// The person's own MCP servers' rows, driven by the /mcp routes.
+      Mcp           : McpViewState
       /// The Connections page's connect sheet (`ConnectSheet`). This reader's own.
       Connect       : ConnectSheet
       /// The one row of "yours" whose disclosure is open (its service and reach), if any.
@@ -2606,6 +2649,12 @@ type ClientMsg =
     | GitHubPressedMsg of GitHubPress
     /// What a write came back with, as Claude's.
     | GitHubAnsweredMsg of GitHubCall * GitHubAnswer * at: int64
+    /// The person's own MCP servers, as the read stream says them.
+    | McpStatusMsg of McpPanel
+    /// A press on an MCP row, as Claude's.
+    | McpPressedMsg of McpPress
+    /// What an MCP write came back with, as Claude's.
+    | McpAnsweredMsg of McpCall * McpAnswer * at: int64
     /// The interval before poll `round` has passed (`ClientModel.timers`).
     | GitHubPollDueMsg of round: int
     /// What poll `round` came back with.
@@ -3007,6 +3056,7 @@ type ClientEffect =
     | Launch of LaunchEffect
     | Claude of ClaudeCall
     | GitHub of GitHubCall
+    | Mcp of McpCall
     /// Ask poll `round` of the device flow begun for this scope.
     | GitHubPoll of round: int * scope: string
     | Move of DomMove
@@ -3165,6 +3215,23 @@ module GitHubPress =
                 { Action = GitHubAction.Offline
                   Request = { GitHubRequest.scoped "mine" with Offline = Some choice }
                   Expect = None }
+
+/// What each MCP row press asks the session for.
+module McpPress =
+
+    let call (press: McpPress) : McpCall =
+        let request (scope: string) (server: McpServerName) : McpRequest =
+            { Scope = scope; Url = None; Name = Some (McpServerName.value server); Header = None; Key = None; Offline = None }
+        match press with
+        | McpPress.Disconnect (server, scope) ->
+            { Action = McpAction.Disconnect
+              Request = request scope server
+              Expect = Some { Server = McpServerName.value server; Scope = scope; Connected = false } }
+        // As Claude's: only the person's own reach takes a grant.
+        | McpPress.Offline (server, choice) ->
+            { Action = McpAction.Offline
+              Request = { request "mine" server with Offline = Some choice }
+              Expect = None }
 
 /// The device flow's poll, beside the state it reads.
 module GitHubPoll =
@@ -3356,6 +3423,7 @@ module ClientModel =
               Scope = "mine"
               Token = ""
               Polling = PollWaiting 0 }
+          Mcp = { Status = None; Pending = Pending.Ready }
           Connect = ConnectSheet.Closed
           Manage = None
           Queries = { Declared = []; Values = Map.empty } }
@@ -3437,6 +3505,10 @@ module ClientModel =
                     model.GitHub.Status |> Option.bind (fun panel -> panel.MineCredential)
                 | Yession.Domain.Access.ConnectedService.Claude ->
                     model.Claude.Status |> Option.bind (fun panel -> panel.MineCredential)
+                | Yession.Domain.Access.ConnectedService.Mcp server ->
+                    model.Mcp.Status
+                    |> Option.bind (fun panel -> panel.Rows |> List.tryFind (fun row -> row.Server = server && row.Scope = "mine"))
+                    |> Option.map (fun row -> row.Credential)
             mine |> Option.exists (fun row -> row.Offline <> OfflineChoice.Off)
         Yession.Domain.Away.OfflineAsks.addressedTo
             (Attribution.actorFor model.Attribution.PeerUsers model.Peer.PeerId)
@@ -3456,6 +3528,7 @@ module ClientModel =
         match connection with
         | Yession.Domain.Access.ConnectedService.GitHub -> GitHubPressedMsg (GitHubPress.Offline choice)
         | Yession.Domain.Access.ConnectedService.Claude -> ClaudePressedMsg (ClaudePress.Offline choice)
+        | Yession.Domain.Access.ConnectedService.Mcp server -> McpPressedMsg (McpPress.Offline (server, choice))
 
     /// Every question waiting on this reader, in the order they would have arrived: the launch
     /// is the session's first question, repos waiting to be trusted follow in the order they
@@ -5405,15 +5478,17 @@ module ClientModel =
                           After = catchUpQuietMs
                           Fire = QueueShownMsg queueId })
         let pending =
-            [ "claude", model.Claude.Pending; "github", model.GitHub.Pending ]
-            |> List.choose (fun (panel, pending) ->
-                match pending with
-                | Pending.Awaiting (_, since) ->
+            [ "claude", Pending.since model.Claude.Pending
+              "github", Pending.since model.GitHub.Pending
+              "mcp", Pending.since model.Mcp.Pending ]
+            |> List.choose (fun (panel, since) ->
+                match since with
+                | Some since ->
                     Some
                         { Key = [ "pending"; panel; string since ]
                           After = int Pending.deadlineMillis
                           Fire = PendingWaitedMsg (since + Pending.deadlineMillis) }
-                | Pending.Ready | Pending.Sending _ | Pending.Overdue _ | Pending.Refused _ -> None)
+                | None -> None)
         effort @ waited @ dwell @ copied @ queueShown @ pending @ quiet @ GitHubPoll.timer model.GitHub
 
     /// Fold a message into the model — the state half of `update`, its only caller.
@@ -5467,6 +5542,8 @@ module ClientModel =
             let mine = model.GitHub.Status |> Option.bind (fun panel -> panel.MineCredential)
             let session = model.GitHub.Status |> Option.bind (fun panel -> panel.SessionCredential)
             { model with GitHub = { model.GitHub with Scope = reach model.GitHub.Scope mine session } }
+        // Adding a server has no sheet of its own yet: it is the chooser's to offer.
+        | ConnectSheet.Open (ConnectedService.Mcp _) -> { model with Connect = ConnectSheet.Choosing }
         | ConnectSheet.Choosing
         | ConnectSheet.Closed -> model
 
@@ -6005,6 +6082,21 @@ module ClientModel =
                     | Some expect -> Pending.accepted GitHubPanel.landed expect at model.GitHub.Status
                     | None -> Pending.Ready
                 { model with GitHub = { model.GitHub with Pending = pending } }
+        | McpStatusMsg status ->
+            { model with
+                Mcp =
+                  { Status = Some status
+                    Pending = model.Mcp.Pending |> Pending.observed McpPanel.landed status } }
+        | McpPressedMsg press ->
+            { model with Mcp = { model.Mcp with Pending = Pending.Sending (McpPress.call press).Expect } }
+        | McpAnsweredMsg (call, answer, at) ->
+            let pending =
+                match answer, call.Expect with
+                | Error reason, _ -> Pending.Refused reason
+                // `accepted`, as Claude's, for its reason.
+                | Ok (), Some expect -> Pending.accepted McpPanel.landed expect at model.Mcp.Status
+                | Ok (), None -> Pending.Ready
+            { model with Mcp = { model.Mcp with Pending = pending } }
         | GitHubPollDueMsg round ->
             match GitHubPoll.due round model.GitHub with
             | Some _ -> { model with GitHub = { model.GitHub with Polling = PollAsking round } }
@@ -6033,7 +6125,8 @@ module ClientModel =
         | PendingWaitedMsg now ->
             { model with
                 Claude = { model.Claude with Pending = Pending.waited now model.Claude.Pending }
-                GitHub = { model.GitHub with Pending = Pending.waited now model.GitHub.Pending } }
+                GitHub = { model.GitHub with Pending = Pending.waited now model.GitHub.Pending }
+                Mcp = { model.Mcp with Pending = Pending.waited now model.Mcp.Pending } }
         | QueryFrameMsg (QueriesDeclared defs) ->
             // The declarations REPLACE rather than merge: a reconnect re-declares, and a
             // query the session has dropped must leave the surface with it.
@@ -6264,6 +6357,7 @@ module ClientModel =
             match service with
             | ConnectedService.Claude -> { model with Claude = { model.Claude with Scope = scope } }
             | ConnectedService.GitHub -> { model with GitHub = { model.GitHub with Scope = scope } }
+            | ConnectedService.Mcp _ -> connectSheetOn (ConnectSheet.Open service) model
         // Only from inside the face, whose controls are the only senders: the column is
         // already on screen, so nothing here needs `columnOn`.
         | OpenSettingsPageMsg page -> { model with Column = { model.Column with Face = ColumnFace.Settings page } }
@@ -6766,6 +6860,7 @@ module ClientModel =
             | LaunchMsg launchMsg -> Launch.update launchMsg model.Launch |> snd |> List.map ClientEffect.Launch
             | ClaudePressedMsg press -> ClaudePress.call press model.Claude |> Result.toList |> List.map ClientEffect.Claude
             | GitHubPressedMsg press -> GitHubPress.call press model.GitHub |> Result.toList |> List.map ClientEffect.GitHub
+            | McpPressedMsg press -> [ ClientEffect.Mcp (McpPress.call press) ]
             // Into the pane, and onto what the pane is FOR when it is a terminal: the reader
             // was moved, so their keyboard is too (`paneLanding`).
             | OpenInPaneMsg _ -> [ ClientEffect.Move (paneLanding next) ]

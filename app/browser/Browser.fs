@@ -985,6 +985,14 @@ let private githubPoll (scope: string) : Async<GitHubPollAnswer> =
             | Error reason -> return PollEnded (sprintf "the session's poll reply could not be read: %s" reason)
     }
 
+/// One write on a person's own MCP server: the reply is only ever accepted or refused here,
+/// because the rows wait on the panel, not on what the write says back.
+let private mcpWrite (action: McpAction) (request: McpRequest) : Async<McpAnswer> =
+    async {
+        let! reply = postJson (Page.href (Mcp action)) (Codec.toString McpRequest.codec request)
+        return if reply.Ok then Ok () else Error reply.Body
+    }
+
 // --- The launch surface's reads ---------------------------------------------------------------
 // Three GETs, answered on this person's own credential by the session, read in the codec the
 // session encoded them with. A failure carries its status, because a 401 is the one answer
@@ -1242,6 +1250,7 @@ let private start () =
                     | Ok (Panels (claude, github)) ->
                         dispatchRef (ClaudeStatusMsg claude)
                         dispatchRef (GitHubStatusMsg github)
+                    | Ok (McpPanel panel) -> dispatchRef (McpStatusMsg panel)
                     | Error _ -> ())
             |> ignore
 
@@ -1337,6 +1346,7 @@ let private start () =
                     { Client.PanelWrites.Claude = claudeWrite
                       Client.PanelWrites.GitHub = githubWrite
                       Client.PanelWrites.GitHubPoll = githubPoll
+                      Client.PanelWrites.Mcp = mcpWrite
                       Client.PanelWrites.Now = nowMillis }
               Client.Ports.Moves = PaneShell.move
               Client.Ports.Clipboard = writeClipboard
