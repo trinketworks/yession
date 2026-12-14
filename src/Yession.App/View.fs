@@ -572,7 +572,7 @@ module View =
             | Some true ->
                 let verb =
                     if ClientModel.claudeNeedsSignIn model then
-                        html $"""<button type="button" class="{Style.cls [ Style.btnBare; Style.rosterVerb ]}" data-agent-sign-in @click={Ev(fun _ -> dispatch RevealSettingsMsg)}>{Dom.Text.signInAgainStatus}</button>"""
+                        html $"""<button type="button" class="{Style.cls [ Style.btnBare; Style.rosterVerb ]}" data-agent-sign-in @click={Ev(fun _ -> dispatch (RevealSettingsMsg None))}>{Dom.Text.signInAgainStatus}</button>"""
                     else Lit.nothing
                 html $"""<div class="{Style.person}" data-agent-presence="live">{Entity.actorPicture (ClientModel.people model) (Style.cls [ Style.avatar; Style.personAvatar ]) ActorRef.Agent}agent{verb}</div>"""
             // One roster row, like the live one: the dimmed avatar says nobody is here, and the
@@ -586,7 +586,7 @@ module View =
             // hang here.
             | Some false ->
                 html $"""
-                    <div class="{Style.person}" data-agent-presence="absent" data-no-agent><span class="{Style.cls [ Style.avatar; Style.agentAvatarAbsent; Style.personAvatar ]}"></span><span class="text-ink-faint">agent</span><button type="button" class="{Style.cls [ Style.btnBare; Style.rosterVerb ]}" data-settings-toggle="prompt" data-no-agent-connect @click={Ev(fun _ -> dispatch RevealSettingsMsg)}>connect</button></div>"""
+                    <div class="{Style.person}" data-agent-presence="absent" data-no-agent><span class="{Style.cls [ Style.avatar; Style.agentAvatarAbsent; Style.personAvatar ]}"></span><span class="text-ink-faint">agent</span><button type="button" class="{Style.cls [ Style.btnBare; Style.rosterVerb ]}" data-settings-toggle="prompt" data-no-agent-connect @click={Ev(fun _ -> dispatch (RevealSettingsMsg (Some ConnectedService.Claude)))}>connect</button></div>"""
             | None ->
                 html $"""<div class="{Style.person}" data-agent-presence="unknown"><span class="{Style.cls [ Style.avatar; Style.agentAvatarAbsent; Style.personAvatar ]}"></span><span class="text-ink-faint">agent</span></div>"""
 
@@ -726,7 +726,7 @@ module View =
             html $"""<span class="{face}">{placeName sandbox}</span>"""
         let wayBox (sandbox: SandboxRef) (way: OpenWay) =
             let box = Dom.Hooks.environmentWayBox (SandboxRef.render sandbox) way.OpenWayVia
-            // As the device code's box says it (`githubSection`): the answer to a copy
+            // As the device code's box says it (`githubConnect`): the answer to a copy
             // replaces the address in the box, which is where the reader looks.
             let justCopied = model.Copied |> Option.exists (fun copy -> copy.Box = box)
             html $"""
@@ -826,31 +826,14 @@ module View =
     let private chosenCredential (scope: string) (mine: CredentialRow option) (session: CredentialRow option) : CredentialRow option =
         if scope = "session" then session else mine
 
-    /// How a connected credential reads on a panel row: green and its kind, or the fault
-    /// style and the words that name the fix. ONE function, because both connection panels
-    /// say the same thing about the same shape — a credential that read "sign in again" in
-    /// one panel and green in the other would be two copies having drifted, not a design.
-    ///
-    /// The health is a STATUS here, not a second call to action. Each panel's own Connect
-    /// control is already directly below this row and IS the remedy; the one new button for
-    /// this lives over the timeline, where somebody who never opens settings will meet it.
-    let private credentialStatus (label: string) (credential: CredentialRow) : TemplateResult =
-        match credential.SignInRequired with
-        | None ->
-            html $"""<span class="{Style.statusOk}"><span class="{Style.statusDot}"></span>{label} ({ConnectionKind.label credential.Kind})</span>"""
-        | Some _ ->
-            html $"""<span class="{Style.statusErr}"><span class="{Style.statusDot}"></span>{label}: {Dom.Text.signInAgainStatus}</span>"""
-
-    /// Why, under the row, and only when there is a why. It is the provider's own words, so
+    /// Why a row needs signing in again, folded under it. It is the provider's own words, so
     /// it says what a person could not have guessed — "the refresh token has expired" and
     /// "github rejected this credential" send them to the same button knowing different
-    /// things about how they got here.
-    ///
-    /// The row above already says the consequence, in the words the prompt over the timeline
-    /// uses: this credential needs signing in again. So the provider's own sentence is the
-    /// mechanism here, and it folds away like every other one. This is the disclosure's
-    /// INSIDE: each row writes its own `<details>`, because the hook a test reads the fault
-    /// off differs by provider, and an attribute's name cannot be a hole (YES020).
+    /// things about how they got here. The row's state already says the consequence, in the
+    /// words the prompt over the timeline uses, so this is the mechanism, and it folds away
+    /// like every other one. This is the disclosure's INSIDE: each row writes its own
+    /// `<details>`, because the hook a test reads the fault off differs by provider, and an
+    /// attribute's name cannot be a hole (YES020).
     let private credentialReason (reason: string) : TemplateResult =
         html $"""
             <summary class="{Style.detailSummary}">{Dom.Text.details}</summary>
@@ -891,10 +874,6 @@ module View =
         |> Option.filter (fun (expect, _) -> (expect.Scope = "session") = (scopeChoice = "session"))
         |> Option.map (fun (expect, waiting) -> expect.Connected, waiting)
 
-    /// A row's wait as its status: the scope, and what is happening to it.
-    let private rowWaiting (label: string) (word: string) : TemplateResult =
-        html $"""<span class="{Style.statusWait}">{Icon.spinLead}{label}: {word}</span>"""
-
     /// Under a row whose wait is late: a sentence in the help voice, not an error. The
     /// write was stored; what is late is this panel being told.
     let private rowLate (connected: bool) (waiting: Waiting) : TemplateResult =
@@ -902,53 +881,198 @@ module View =
         | Waiting.Late -> html $"""<span class="{Style.small}" role="status" data-connection-late>{Dom.Text.overdue connected}</span>"""
         | Waiting.Working -> Lit.nothing
 
-    /// A credential on its way onto a scope that shows none yet. Not a fabricated row: it
-    /// states no kind and no health, only that a write of ours is in flight for this scope.
-    let private rowSaving (label: string) (scopeChoice: string) (waiting: Waiting) : TemplateResult =
-        html $"""
-            <div class="{Style.sideRow}" data-connection-wait="saving" data-connection-scope="{scopeChoice}">{rowWaiting label Dom.Text.saving}</div>
-            {rowLate true waiting}"""
-
     let private offlineHelp : TemplateResult =
         html $"""<span class="{Style.small}">Allow offline access so the agent can keep working while you're away. For example, it can react to pull request checks and fix them.</span>"""
 
-    /// The Claude connection panel (Plan 08), living in the settings drawer: status per
-    /// sign-in scope, the OAuth flow (approve on claude.ai → paste the shown code), and
-    /// the paste-a-token fallback.
-    let private claudeSection (dispatch: ClientMsg -> unit) (claude: ClaudeViewState) : TemplateResult =
-        let connectedRow (label: string) (scopeChoice: string) (credential: CredentialRow option) =
-            match credential, rowWait scopeChoice claude.Pending with
-            // On its way off: the row says so, and the press that sent it cannot be made
-            // again. The button stays where the hand is, so focus is not stranded.
-            | Some _, Some (false, waiting) ->
-                html $"""
-                    <div class="{Style.sideRow}" data-claude-connected="{scopeChoice}" data-connection-wait="disconnecting">{rowWaiting label Dom.Text.disconnecting}<button type="button" class="{Style.cls [ Style.btnIconBareSpent; "self-center" ]}" aria-label="Disconnect" aria-disabled="true" data-claude-disconnect="{scopeChoice}">{Icon.close}</button></div>
-                    {rowLate false waiting}"""
-            | None, Some (true, waiting) -> rowSaving label scopeChoice waiting
-            | Some credential, _ ->
-                let why =
-                    match credential.SignInRequired with
-                    | None -> Lit.nothing
-                    | Some reason ->
-                        html $"""<details class="{Style.detailNote}" data-claude-signin-required="{scopeChoice}" data-detail="credential">{credentialReason reason}</details>"""
-                let offline =
-                    if offersOffline scopeChoice (claude.Status |> Option.map (fun panel -> panel.Owner)) then
-                        html $"""
-                            <label class="{Style.label}" for="claude-offline">while you're away</label>
-                            <div class="{Style.fieldSelectWrap}">
-                              <select id="claude-offline" class="{Style.fieldSelect}" data-claude-offline aria-label="Claude while you're away"
-                                      @change={EvVal(fun v -> offlineOfValue v |> Option.iter (fun choice -> dispatch (ClaudePressedMsg (ClaudePress.Offline choice))))}>
-                                {offlineOptions credential.Offline}
-                              </select>
-                              <span class="{Style.fieldSelectMark}">{Icon.caret}</span>
-                            </div>
-                            {offlineHelp}"""
-                    else Lit.nothing
-                html $"""
-                    <div class="{Style.sideRow}" data-claude-connected="{scopeChoice}">{credentialStatus label credential}<button type="button" class="{Style.cls [ Style.btnIconBareDanger; "self-center" ]}" aria-label="Disconnect" data-claude-disconnect="{scopeChoice}" @click={Ev(fun _ -> dispatch (ClaudePressedMsg (ClaudePress.Disconnect scopeChoice)))}>{Icon.close}</button></div>
-                    {why}
-                    {offline}"""
-            | None, _ -> html $""""""
+    /// Where a row's credential reaches, in the words of the reach choice that put it there.
+    let private reachLabel (scopeChoice: string) (owner: SharedOwner option) : string =
+        if scopeChoice = "session" then "this session"
+        else (sharedScopeLabel owner).ToLowerInvariant ()
+
+    /// The page's sentence about whose connections a turn uses. A turn runs on the connections
+    /// of the person who started it, so the list is this reader's alone, and the person beside
+    /// them reads their own.
+    let private connectionsIntro : TemplateResult =
+        html $"""<span class="{Style.connectionsIntro}">Used in turns you start. Others here use their own.</span>"""
+
+    /// A row of "yours": one service's credential under one reach. Its name and where it
+    /// reaches, its state, and when it needs signing in again, why and the way to.
+    ///
+    /// What is done to a working connection (where it may be used while its owner is away, and
+    /// disconnecting it) folds under the row's own `⋮` (`manageToggle`), so a list of
+    /// connections reads as a list. ONE template whether the row is resting or on its way off, so the disclosure a
+    /// reader opened, and the disconnect they pressed in it, are the same elements afterwards:
+    /// the press is spent in place rather than replaced (`aria-disabled`), and focus is never
+    /// stranded. Each provider writes its own, because the hook a test reads differs by
+    /// provider and an attribute's name cannot be a hole (YES020); everything inside is shared.
+    let private rowStatus (credential: CredentialRow) (going: Waiting option) : TemplateResult =
+        match going, credential.SignInRequired with
+        | Some _, _ ->
+            html $"""<span class="{Style.statusWait}" data-connection-wait="disconnecting">{Icon.spinLead}{Dom.Text.disconnecting}</span>"""
+        | None, None ->
+            html $"""<span class="{Style.statusOk}"><span class="{Style.statusDot}"></span>connected</span>"""
+        | None, Some _ ->
+            html $"""<span class="{Style.statusErr}"><span class="{Style.statusDot}"></span>{Dom.Text.signInAgainStatus}</span>"""
+
+    /// The disconnect's class: live, or spent while its own write is on the way.
+    let private disconnectClass (going: Waiting option) : string =
+        if going.IsSome then Style.btnWaiting else Style.btnDanger
+
+    /// A credential on its way onto a scope that shows none yet. Not a fabricated row: it
+    /// states no health, only that a write of ours is in flight for this scope.
+    let private rowSaving (name: string) (reach: string) (scopeChoice: string) (waiting: Waiting) : TemplateResult =
+        html $"""
+            <div class="{Style.connectionRow}" data-connection-scope="{scopeChoice}">
+              <div class="{Style.sideRow}"><span class="{Style.connectionName}">{name}</span><span class="{Style.statusWait}" data-connection-wait="saving">{Icon.spinLead}{Dom.Text.saving}</span></div>
+              <span class="{Style.small}">{reach}</span>
+              {rowLate true waiting}
+            </div>"""
+
+    /// The offline choice's select, for a provider: its own hook and handler around the shared
+    /// options and sentence.
+    let private claudeOfflineChoice (dispatch: ClientMsg -> unit) (credential: CredentialRow) : TemplateResult =
+        html $"""
+            <label class="{Style.label}" for="claude-offline">while you're away</label>
+            <div class="{Style.fieldSelectWrap}">
+              <select id="claude-offline" class="{Style.fieldSelect}" data-claude-offline aria-label="Claude while you're away"
+                      @change={EvVal(fun v -> offlineOfValue v |> Option.iter (fun choice -> dispatch (ClaudePressedMsg (ClaudePress.Offline choice))))}>
+                {offlineOptions credential.Offline}
+              </select>
+              <span class="{Style.fieldSelectMark}">{Icon.caret}</span>
+            </div>
+            {offlineHelp}"""
+
+    let private githubOfflineChoice (dispatch: ClientMsg -> unit) (credential: CredentialRow) : TemplateResult =
+        html $"""
+            <label class="{Style.label}" for="github-offline">while you're away</label>
+            <div class="{Style.fieldSelectWrap}">
+              <select id="github-offline" class="{Style.fieldSelect}" data-github-offline aria-label="GitHub while you're away"
+                      @change={EvVal(fun v -> offlineOfValue v |> Option.iter (fun choice -> dispatch (GitHubPressedMsg (GitHubPress.Offline choice))))}>
+                {offlineOptions credential.Offline}
+              </select>
+              <span class="{Style.fieldSelectMark}">{Icon.caret}</span>
+            </div>
+            {offlineHelp}"""
+
+    /// A row's disclosure: a real button that says whether what it governs is shown, named
+    /// for the row it belongs to because two rows can share a service. What it governs stays
+    /// in the document while shut (`hidden`), so a disconnect pressed inside is the same
+    /// element after the press, spent in place, whether or not the row is open.
+    let private manageToggle (dispatch: ClientMsg -> unit) (manage: (ConnectedService * string) option) (service: ConnectedService) (scopeChoice: string) (reach: string) : TemplateResult =
+        let opened = manage = Some (service, scopeChoice)
+        html $"""<button type="button" class="{Style.btnIconBareTouch}" data-manage-toggle="{ConnectedService.word service}-{scopeChoice}"
+                         aria-expanded="{if opened then "true" else "false"}" aria-controls="manage-{ConnectedService.word service}-{scopeChoice}"
+                         aria-label="Manage {ConnectedService.name service}, {reach}"
+                         @click={Ev(fun _ -> dispatch (ManageMsg (if opened then None else Some (service, scopeChoice))))}>{Icon.more}</button>"""
+
+    /// Claude's row under one scope, or its saving row, or nothing.
+    let private claudeRow (dispatch: ClientMsg -> unit) (manage: (ConnectedService * string) option) (claude: ClaudeViewState) (scopeChoice: string) (credential: CredentialRow option) : TemplateResult =
+        let owner = claude.Status |> Option.map (fun panel -> panel.Owner)
+        let reach = reachLabel scopeChoice owner
+        match credential, rowWait scopeChoice claude.Pending with
+        | None, Some (true, waiting) -> rowSaving "Claude" reach scopeChoice waiting
+        | None, _ -> Lit.nothing
+        | Some credential, wait ->
+            let going = match wait with Some (false, waiting) -> Some waiting | _ -> None
+            let why =
+                match credential.SignInRequired, going with
+                | Some reason, None ->
+                    html $"""
+                        <details class="{Style.detailNote}" data-claude-signin-required="{scopeChoice}" data-detail="credential">{credentialReason reason}</details>
+                        <div class="{Style.settingsActions}">
+                          <button type="button" class="{Style.btn}" data-claude-sign-in-again="{scopeChoice}"
+                                  @click={Ev(fun _ -> dispatch (SignInAgainMsg (ConnectedService.Claude, scopeChoice)))}>{Dom.Text.signInAgain}</button>
+                        </div>"""
+                | _ -> Lit.nothing
+            let offline = if offersOffline scopeChoice owner then claudeOfflineChoice dispatch credential else Lit.nothing
+            html $"""
+                <div class="{Style.connectionRow}" data-claude-connected="{scopeChoice}">
+                  <div class="{Style.sideRow}"><span class="{Style.connectionName}">Claude</span><span class="{Style.connectionTrail}">{rowStatus credential going}{manageToggle dispatch manage ConnectedService.Claude scopeChoice reach}</span></div>
+                  <span class="{Style.small}">{reach}</span>
+                  {why}
+                  <div id="manage-claude-{scopeChoice}" class="{Style.connectionManage}" data-claude-manage="{scopeChoice}" ?hidden={manage <> Some (ConnectedService.Claude, scopeChoice)}>
+                    {offline}
+                    <div class="{Style.settingsActions}">
+                      <button type="button" class="{disconnectClass going}" aria-disabled="{if going.IsSome then "true" else "false"}" data-claude-disconnect="{scopeChoice}"
+                              @click={Ev(fun _ -> if going.IsNone then dispatch (ClaudePressedMsg (ClaudePress.Disconnect scopeChoice)))}>Disconnect</button>
+                    </div>
+                  </div>
+                  {going |> Option.map (rowLate false) |> Option.defaultValue Lit.nothing}
+                </div>"""
+
+    /// GitHub's row, as Claude's.
+    let private githubRow (dispatch: ClientMsg -> unit) (manage: (ConnectedService * string) option) (github: GitHubViewState) (scopeChoice: string) (credential: CredentialRow option) : TemplateResult =
+        let owner = github.Status |> Option.map (fun panel -> panel.Owner)
+        let reach = reachLabel scopeChoice owner
+        match credential, rowWait scopeChoice github.Pending with
+        | None, Some (true, waiting) -> rowSaving "GitHub" reach scopeChoice waiting
+        | None, _ -> Lit.nothing
+        | Some credential, wait ->
+            let going = match wait with Some (false, waiting) -> Some waiting | _ -> None
+            let why =
+                match credential.SignInRequired, going with
+                | Some reason, None ->
+                    html $"""
+                        <details class="{Style.detailNote}" data-github-signin-required="{scopeChoice}" data-detail="credential">{credentialReason reason}</details>
+                        <div class="{Style.settingsActions}">
+                          <button type="button" class="{Style.btn}" data-github-sign-in-again="{scopeChoice}"
+                                  @click={Ev(fun _ -> dispatch (SignInAgainMsg (ConnectedService.GitHub, scopeChoice)))}>{Dom.Text.signInAgain}</button>
+                        </div>"""
+                | _ -> Lit.nothing
+            let offline = if offersOffline scopeChoice owner then githubOfflineChoice dispatch credential else Lit.nothing
+            html $"""
+                <div class="{Style.connectionRow}" data-github-connected="{scopeChoice}">
+                  <div class="{Style.sideRow}"><span class="{Style.connectionName}">GitHub</span><span class="{Style.connectionTrail}">{rowStatus credential going}{manageToggle dispatch manage ConnectedService.GitHub scopeChoice reach}</span></div>
+                  <span class="{Style.small}">{reach}</span>
+                  {why}
+                  <div id="manage-github-{scopeChoice}" class="{Style.connectionManage}" data-github-manage="{scopeChoice}" ?hidden={manage <> Some (ConnectedService.GitHub, scopeChoice)}>
+                    {offline}
+                    <div class="{Style.settingsActions}">
+                      <button type="button" class="{disconnectClass going}" aria-disabled="{if going.IsSome then "true" else "false"}" data-github-disconnect="{scopeChoice}"
+                              @click={Ev(fun _ -> if going.IsNone then dispatch (GitHubPressedMsg (GitHubPress.Disconnect scopeChoice)))}>Disconnect</button>
+                    </div>
+                  </div>
+                  {going |> Option.map (rowLate false) |> Option.defaultValue Lit.nothing}
+                </div>"""
+
+    /// Whether the chosen scope's credential works: then there is nothing to connect there,
+    /// and the sheet offers the other reach rather than a second way to the same thing. A
+    /// broken one does not count, because connecting again IS its remedy.
+    let private chosenWorks (scope: string) (mine: CredentialRow option) (session: CredentialRow option) : bool =
+        chosenCredential scope mine session |> Option.exists (fun row -> row.SignInRequired.IsNone)
+
+    /// The reach choice a sheet asks first, because it decides where the credential is kept.
+    /// A select rather than radios: on a phone a select is a thumb-sized field that renders
+    /// at the touch type (`Style.fieldSelect`), and two radio circles are neither.
+    let private claudeReach (dispatch: ClientMsg -> unit) (claude: ClaudeViewState) : TemplateResult =
+        html $"""
+            <label class="{Style.label}" for="claude-scope">use it in</label>
+            <div class="{Style.fieldSelectWrap}">
+              <select id="claude-scope" class="{Style.fieldSelect}" data-claude-scope aria-label="Use Claude in"
+                      @change={EvVal(fun v -> dispatch (ClaudeScopeChosen v))}>
+                <option value="mine" ?selected={claude.Scope = "mine"}>{sharedScopeLabel (claude.Status |> Option.map (fun panel -> panel.Owner))}</option>
+                <option value="session" ?selected={claude.Scope = "session"}>This session only</option>
+              </select>
+              <span class="{Style.fieldSelectMark}">{Icon.caret}</span>
+            </div>"""
+
+    let private githubReach (dispatch: ClientMsg -> unit) (github: GitHubViewState) : TemplateResult =
+        html $"""
+            <label class="{Style.label}" for="github-scope">use it in</label>
+            <div class="{Style.fieldSelectWrap}">
+              <select id="github-scope" class="{Style.fieldSelect}" data-github-scope aria-label="Use GitHub in"
+                      @change={EvVal(fun v -> dispatch (GitHubScopeChosen v))}>
+                <option value="mine" ?selected={github.Scope = "mine"}>{sharedScopeLabel (github.Status |> Option.map (fun panel -> panel.Owner))}</option>
+                <option value="session" ?selected={github.Scope = "session"}>This session only</option>
+              </select>
+              <span class="{Style.fieldSelectMark}">{Icon.caret}</span>
+            </div>"""
+
+    /// Claude's sign-in, on the connect sheet (Plan 08): the reach, the OAuth flow (approve on
+    /// claude.ai, then paste the code it shows), and the paste-a-token fallback.
+    let private claudeConnect (dispatch: ClientMsg -> unit) (claude: ClaudeViewState) : TemplateResult =
+        let mine = claude.Status |> Option.bind (fun panel -> panel.MineCredential)
+        let session = claude.Status |> Option.bind (fun panel -> panel.SessionCredential)
         let controls =
             // A command of ours in flight outranks the flow: the controls that would send a
             // second one are off the screen until this one is done — done meaning the STATUS
@@ -960,8 +1084,8 @@ module View =
                 match Pending.waitingFor claude.Pending with
                 | Some _ -> Lit.nothing
                 | None -> html $"""<span class="{Style.statusWait}" data-claude-busy>{Icon.spinLead}working…</span>"""
-            // The code was sent and stored, and the status is late with it: the row above
-            // says so, and the field that would send the code again stays off the screen.
+            // The code was sent and stored, and the status is late with it: the row says so,
+            // and the field that would send the code again stays off the screen.
             | ClaudeAwaitingCode (_, scope) when rowWait scope claude.Pending = Some (true, Waiting.Late) -> Lit.nothing
             | ClaudeAwaitingCode (url, _) ->
                 html $"""
@@ -973,25 +1097,16 @@ module View =
                            @input={EvVal(fun v -> dispatch (ClaudeCodeTyped v))} />
                     <div class="{Style.settingsActions}">
                       <button type="button" class="{Style.btn}" data-claude-complete @click={Ev(fun _ -> dispatch (ClaudePressedMsg ClaudePress.Complete))}>Complete</button>
-                      <button type="button" class="{Style.btn}" data-claude-cancel @click={Ev(fun _ -> dispatch (ClaudeFlowMsg ClaudeIdle))}>Cancel</button>
+                      <button type="button" class="{Style.btn}" data-claude-cancel @click={Ev(fun _ -> dispatch (ClaudeFlowMsg ClaudeIdle); dispatch (ConnectSheetMsg ConnectSheet.Closed))}>Cancel</button>
                     </div>"""
             | ClaudeIdle ->
-                let chosen =
-                    chosenCredential
-                        claude.Scope
-                        (claude.Status |> Option.bind (fun panel -> panel.MineCredential))
-                        (claude.Status |> Option.bind (fun panel -> panel.SessionCredential))
-                // Connecting the scope just chosen makes no sense while a credential is
-                // already sitting under it — the remedy is the disconnect already on that
-                // scope's row above, not a second control trying to do the same thing
-                // again. The row above already carries the status and the X, so there is
-                // nothing left for this control to say: it renders nothing at all.
                 // A connect for this scope that is late was STORED. The controls that would
-                // store it again stay off the screen until the status shows it; the scope
-                // choice stays, because another scope is another credential.
+                // store it again stay off the screen until the status shows it; the reach
+                // stays, because another scope is another credential. Likewise a scope whose
+                // credential works offers nothing to connect: its row already says so.
                 let lateHere = rowWait claude.Scope claude.Pending = Some (true, Waiting.Late)
                 let writes =
-                    if lateHere then Lit.nothing
+                    if lateHere || chosenWorks claude.Scope mine session then Lit.nothing
                     else
                         html $"""
                         <button type="button" class="{Style.btn}" data-claude-connect @click={Ev(fun _ -> dispatch (ClaudePressedMsg ClaudePress.Connect))}>Connect Claude</button>
@@ -1003,84 +1118,18 @@ module View =
                                  @input={EvVal(fun v -> dispatch (ClaudeTokenTyped v))} />
                           <button type="button" class="{Style.btn}" data-claude-save-token @click={Ev(fun _ -> dispatch (ClaudePressedMsg ClaudePress.SaveToken))}>Save token</button>
                         </details>"""
-                match chosen with
-                | Some _ -> html $""""""
-                | None ->
-                    html $"""
-                        <label class="{Style.label}" for="claude-scope">sign in for</label>
-                        <div class="{Style.fieldSelectWrap}">
-                          <select id="claude-scope" class="{Style.fieldSelect}" data-claude-scope aria-label="Sign-in scope"
-                                  @change={EvVal(fun v -> dispatch (ClaudeScopeChosen v))}>
-                            <option value="mine" ?selected={claude.Scope = "mine"}>{sharedScopeLabel (claude.Status |> Option.map (fun panel -> panel.Owner))}</option>
-                            <option value="session" ?selected={claude.Scope = "session"}>This session only</option>
-                          </select>
-                          <span class="{Style.fieldSelectMark}">{Icon.caret}</span>
-                        </div>
-                        {writes}"""
-        let error =
-            match Pending.refusal claude.Pending with
-            | Some reason -> html $"""<span class="{Style.statusErr}" data-claude-error>{reason}</span>"""
-            | None -> html $""""""
-        html $"""
-            <section class="{Style.cls [ Style.sideSection; Style.settingsLane1 ]}" data-claude-panel>
-              <span class="{Style.sectionLabel}">claude</span>
-              {connectedRow
-                 ((sharedScopeLabel (claude.Status |> Option.map (fun panel -> panel.Owner))).ToLowerInvariant ())
-                 "mine"
-                 (claude.Status |> Option.bind (fun panel -> panel.MineCredential))}
-              {connectedRow "this session" "session" (claude.Status |> Option.bind (fun panel -> panel.SessionCredential))}
-              {error}
-              {controls}
-            </section>"""
+                html $"""{claudeReach dispatch claude}{writes}"""
+        html $"""<div class="{Style.connectionSheetBody}" data-claude-panel>{controls}</div>"""
 
-    /// The GitHub connection panel (Plan 14), beside the Claude one: status per sign-in
-    /// scope, the device flow (show the code → approve on github.com → the poll lands
-    /// the grant), and the paste-a-token fallback.
-    let private githubSection
-        (actions: ViewActions)
-        (dispatch: ClientMsg -> unit)
-        (copied: Copy option)
-        (github: GitHubViewState)
-        : TemplateResult =
-        let connectedRow (label: string) (scopeChoice: string) (credential: CredentialRow option) =
-            match credential, rowWait scopeChoice github.Pending with
-            // On its way off: the row says so, and the press that sent it cannot be made
-            // again. The button stays where the hand is, so focus is not stranded.
-            | Some _, Some (false, waiting) ->
-                html $"""
-                    <div class="{Style.sideRow}" data-github-connected="{scopeChoice}" data-connection-wait="disconnecting">{rowWaiting label Dom.Text.disconnecting}<button type="button" class="{Style.cls [ Style.btnIconBareSpent; "self-center" ]}" aria-label="Disconnect GitHub" aria-disabled="true" data-github-disconnect="{scopeChoice}">{Icon.close}</button></div>
-                    {rowLate false waiting}"""
-            | None, Some (true, waiting) -> rowSaving label scopeChoice waiting
-            | Some credential, _ ->
-                let why =
-                    match credential.SignInRequired with
-                    | None -> Lit.nothing
-                    | Some reason ->
-                        html $"""<details class="{Style.detailNote}" data-github-signin-required="{scopeChoice}" data-detail="credential">{credentialReason reason}</details>"""
-                let offline =
-                    if offersOffline scopeChoice (github.Status |> Option.map (fun panel -> panel.Owner)) then
-                        html $"""
-                            <label class="{Style.label}" for="github-offline">while you're away</label>
-                            <div class="{Style.fieldSelectWrap}">
-                              <select id="github-offline" class="{Style.fieldSelect}" data-github-offline aria-label="GitHub while you're away"
-                                      @change={EvVal(fun v -> offlineOfValue v |> Option.iter (fun choice -> dispatch (GitHubPressedMsg (GitHubPress.Offline choice))))}>
-                                {offlineOptions credential.Offline}
-                              </select>
-                              <span class="{Style.fieldSelectMark}">{Icon.caret}</span>
-                            </div>
-                            {offlineHelp}"""
-                    else Lit.nothing
-                html $"""
-                    <div class="{Style.sideRow}" data-github-connected="{scopeChoice}">{credentialStatus label credential}<button type="button" class="{Style.cls [ Style.btnIconBareDanger; "self-center" ]}" aria-label="Disconnect GitHub" data-github-disconnect="{scopeChoice}" @click={Ev(fun _ -> dispatch (GitHubPressedMsg (GitHubPress.Disconnect scopeChoice)))}>{Icon.close}</button></div>
-                    {why}
-                    {offline}"""
-            | None, _ -> html $""""""
+    /// GitHub's sign-in, on the connect sheet (Plan 14): the reach, the device flow (show the
+    /// code, approve on github.com, the poll lands the grant), and the paste-a-token fallback.
+    let private githubConnect (dispatch: ClientMsg -> unit) (copied: Copy option) (github: GitHubViewState) : TemplateResult =
+        let mine = github.Status |> Option.bind (fun panel -> panel.MineCredential)
+        let session = github.Status |> Option.bind (fun panel -> panel.SessionCredential)
         let controls =
             // As Claude's, for its reason.
             match github.Flow with
             | _ when Pending.inFlight github.Pending ->
-                // A write that names a row is said ON that row. Only one that names none
-                // (a sign-in begun, an offline choice) is said here.
                 match Pending.waitingFor github.Pending with
                 | Some _ -> Lit.nothing
                 | None -> html $"""<span class="{Style.statusWait}" data-github-busy>{Icon.spinLead}working…</span>"""
@@ -1105,22 +1154,13 @@ module View =
                     </div>
                     <div class="{Style.settingsActions}">
                       <a class="{Style.btnPrimary}" href="{verificationUri}" target="_blank" rel="noreferrer" data-github-authorize>Approve on github.com</a>
-                      <button type="button" class="{Style.btn}" data-github-cancel @click={Ev(fun _ -> dispatch (GitHubFlowMsg GitHubIdle))}>Cancel</button>
+                      <button type="button" class="{Style.btn}" data-github-cancel @click={Ev(fun _ -> dispatch (GitHubFlowMsg GitHubIdle); dispatch (ConnectSheetMsg ConnectSheet.Closed))}>Cancel</button>
                     </div>"""
             | GitHubIdle ->
-                let chosen =
-                    chosenCredential
-                        github.Scope
-                        (github.Status |> Option.bind (fun panel -> panel.MineCredential))
-                        (github.Status |> Option.bind (fun panel -> panel.SessionCredential))
-                // As Claude's, for its reason: the row above already carries the status
-                // and the X, so there is nothing left for this control to say.
-                // A connect for this scope that is late was STORED. The controls that would
-                // store it again stay off the screen until the status shows it; the scope
-                // choice stays, because another scope is another credential.
+                // As Claude's, for its reason.
                 let lateHere = rowWait github.Scope github.Pending = Some (true, Waiting.Late)
                 let writes =
-                    if lateHere then Lit.nothing
+                    if lateHere || chosenWorks github.Scope mine session then Lit.nothing
                     else
                         html $"""
                         <button type="button" class="{Style.btn}" data-github-connect @click={Ev(fun _ -> dispatch (GitHubPressedMsg GitHubPress.Connect))}>Connect GitHub</button>
@@ -1132,35 +1172,198 @@ module View =
                                  @input={EvVal(fun v -> dispatch (GitHubTokenTyped v))} />
                           <button type="button" class="{Style.btn}" data-github-save-token @click={Ev(fun _ -> dispatch (GitHubPressedMsg GitHubPress.SaveToken))}>Save token</button>
                         </details>"""
-                match chosen with
-                | Some _ -> html $""""""
-                | None ->
-                    html $"""
-                        <label class="{Style.label}" for="github-scope">sign in for</label>
-                        <div class="{Style.fieldSelectWrap}">
-                          <select id="github-scope" class="{Style.fieldSelect}" data-github-scope aria-label="GitHub sign-in scope"
-                                  @change={EvVal(fun v -> dispatch (GitHubScopeChosen v))}>
-                            <option value="mine" ?selected={github.Scope = "mine"}>{sharedScopeLabel (github.Status |> Option.map (fun panel -> panel.Owner))}</option>
-                            <option value="session" ?selected={github.Scope = "session"}>This session only</option>
-                          </select>
-                          <span class="{Style.fieldSelectMark}">{Icon.caret}</span>
-                        </div>
-                        {writes}"""
-        let error =
-            match Pending.refusal github.Pending with
-            | Some reason -> html $"""<span class="{Style.statusErr}" data-github-error>{reason}</span>"""
-            | None -> html $""""""
+                html $"""{githubReach dispatch github}{writes}"""
+        html $"""<div class="{Style.connectionSheetBody}" data-github-panel>{controls}</div>"""
+
+    /// Which sheet is on screen: a sign-in under way shows its own service's, whatever the
+    /// reader last chose, so a code on screen is never behind a sheet that was put away.
+    let private connectSheetShown (model: ClientModel) : ConnectSheet =
+        match model.Claude.Flow, model.GitHub.Flow with
+        | ClaudeAwaitingCode _, _ -> ConnectSheet.Open ConnectedService.Claude
+        | _, GitHubAwaitingApproval _ -> ConnectSheet.Open ConnectedService.GitHub
+        | ClaudeIdle, GitHubIdle -> model.Connect
+
+    /// One service on the chooser: a press into its sign-in, with a line on what it is for.
+    let private connectChoice (dispatch: ClientMsg -> unit) (service: ConnectedService) (purpose: string) : TemplateResult =
         html $"""
-            <section class="{Style.cls [ Style.sideSection; Style.settingsLane1 ]}" data-github-panel>
-              <span class="{Style.sectionLabel}">github</span>
-              {connectedRow
-                 ((sharedScopeLabel (github.Status |> Option.map (fun panel -> panel.Owner))).ToLowerInvariant ())
-                 "mine"
-                 (github.Status |> Option.bind (fun panel -> panel.MineCredential))}
-              {connectedRow "this session" "session" (github.Status |> Option.bind (fun panel -> panel.SessionCredential))}
-              {error}
-              {controls}
-            </section>"""
+            <button type="button" class="{Style.settingsEntry}" data-connect-service="{ConnectedService.word service}"
+                    @click={Ev(fun _ -> dispatch (ConnectSheetMsg (ConnectSheet.Open service)))}>
+              <span class="{Style.givesWay}">{ConnectedService.name service}</span><span class="{Style.small}">{purpose}</span><span class="{Style.standingRowGo}">{Icon.right}</span>
+            </button>"""
+
+    let private claudePurpose = "runs the agent"
+    let private githubPurpose = "repos, pull requests"
+
+    /// The connect sheet: inline under the page's head, not a modal, because the list it adds
+    /// to stays worth reading while it is open. Its heading is where the keyboard lands each
+    /// time what it holds changes (`DomMove.FocusConnectSheet`).
+    let private connectSheet (dispatch: ClientMsg -> unit) (model: ClientModel) (sheet: ConnectSheet) : TemplateResult =
+        let heading (words: string) (value: string) (body: TemplateResult) (close: TemplateResult) =
+            html $"""
+                <div class="{Style.connectionSheet}" data-connect-sheet="{value}">
+                  <h3 class="{Style.sectionLabel}" tabindex="-1" data-connect-heading>{words}</h3>
+                  {body}
+                  {close}
+                </div>"""
+        // The sheet's own way out, except where a sign-in under way has its own Cancel, which
+        // puts the flow away with the sheet: one way out, not two side by side.
+        let closer (word: string) =
+            html $"""
+                <div class="{Style.settingsActions}">
+                  <button type="button" class="{Style.btn}" data-connect-close @click={Ev(fun _ -> dispatch (ConnectSheetMsg ConnectSheet.Closed))}>{word}</button>
+                </div>"""
+        // "Done" once the reach chosen is connected and nothing is under way: the sheet did
+        // its job, and "cancel" would say it was abandoned.
+        let doneOr (scope: string) (mine: CredentialRow option) (session: CredentialRow option) (pending: Pending<ConnectionExpectation>) =
+            if chosenWorks scope mine session && not (Pending.inFlight pending) then "Done" else "Cancel"
+        match sheet with
+        | ConnectSheet.Closed -> Lit.nothing
+        | ConnectSheet.Choosing ->
+            heading
+                "connect"
+                "choosing"
+                (html $"""
+                    <div class="{Style.chapterEntries}">
+                      {connectChoice dispatch ConnectedService.Claude claudePurpose}
+                      {connectChoice dispatch ConnectedService.GitHub githubPurpose}
+                    </div>""")
+                (closer "Cancel")
+        | ConnectSheet.Open ConnectedService.Claude ->
+            let close =
+                match model.Claude.Flow with
+                | ClaudeAwaitingCode _ -> Lit.nothing
+                | ClaudeIdle ->
+                    let mine = model.Claude.Status |> Option.bind (fun panel -> panel.MineCredential)
+                    let session = model.Claude.Status |> Option.bind (fun panel -> panel.SessionCredential)
+                    closer (doneOr model.Claude.Scope mine session model.Claude.Pending)
+            heading "claude" "claude" (claudeConnect dispatch model.Claude) close
+        | ConnectSheet.Open ConnectedService.GitHub ->
+            let close =
+                match model.GitHub.Flow with
+                | GitHubAwaitingApproval _ -> Lit.nothing
+                | GitHubIdle ->
+                    let mine = model.GitHub.Status |> Option.bind (fun panel -> panel.MineCredential)
+                    let session = model.GitHub.Status |> Option.bind (fun panel -> panel.SessionCredential)
+                    closer (doneOr model.GitHub.Scope mine session model.GitHub.Pending)
+            heading "github" "github" (githubConnect dispatch model.Copied model.GitHub) close
+
+    /// What this host provides that nobody here connected: its own Claude sign-in, when the
+    /// agent runs on it and no credential of either scope stands in front of it, and the MCP
+    /// servers its operator declared, as the session's own `mcp_servers` query reports them.
+    /// Read-only: the operator changes these, not a person here. Shown so that "why can the
+    /// agent do this" has an answer on screen.
+    let private fromHost (model: ClientModel) : TemplateResult =
+        let hostClaude =
+            match model.Claude.Status with
+            | Some panel when panel.AgentAvailable && panel.MineCredential.IsNone && panel.SessionCredential.IsNone ->
+                [ html $"""
+                    <div class="{Style.connectionRow}" data-connection-from-host="claude">
+                      <div class="{Style.sideRow}"><span class="{Style.connectionName}">Claude</span><span class="{Style.statusWait}"><span class="{Style.statusDot}"></span>host sign-in</span></div>
+                    </div>""" ]
+            | _ -> []
+        let text (cell: QueryCell option) =
+            match cell with
+            | Some (CellText words) -> Some words
+            | Some (CellStatus (words, _)) -> Some words
+            | _ -> None
+        let servers =
+            match Map.tryFind "mcp_servers" model.Queries.Values with
+            | Some (RowsOf rows) ->
+                rows
+                |> List.choose (fun row ->
+                    let cell name = row |> List.tryFind (fun (column, _) -> column = name) |> Option.map snd |> text
+                    cell "name"
+                    |> Option.map (fun name ->
+                        let status = cell "status"
+                        let state =
+                            match status with
+                            | Some "connected" ->
+                                let words = cell "tools" |> Option.map (fun count -> $"{count} tools") |> Option.defaultValue "connected"
+                                html $"""<span class="{Style.statusOk}"><span class="{Style.statusDot}"></span>{words}</span>"""
+                            | _ -> html $"""<span class="{Style.statusWait}">{Icon.spinLead}not answering</span>"""
+                        // Why, in the session's own words, folded like every other mechanism.
+                        let why =
+                            match status with
+                            | Some reason when reason <> "connected" ->
+                                html $"""<details class="{Style.detailNote}" data-detail="mcp">{credentialReason reason}</details>"""
+                            | _ -> Lit.nothing
+                        html $"""
+                            <div class="{Style.connectionRow}" data-connection-from-host="{name}">
+                              <div class="{Style.sideRow}"><span class="{Style.connectionName}">{name}</span>{state}</div>
+                              {why}
+                            </div>"""))
+            | _ -> []
+        match hostClaude @ servers with
+        | [] -> Lit.nothing
+        | rows ->
+            html $"""
+                <section class="{Style.cls [ Style.sideSection; Style.settingsLane1 ]}" data-connections-from-host>
+                  <span class="{Style.sectionLabel}">from this host</span>
+                  {rows}
+                </section>"""
+
+    /// The Connections page: the person's own connections as one list, the sheet that
+    /// connects another, and what the host provides.
+    ///
+    /// One list for every service, because to a person "GitHub for all my sessions" and
+    /// "Claude for this session" are the same kind of thing: something they connected, under
+    /// a reach. What kind of credential each is (OAuth or a pasted token) is the broker's
+    /// business and is not said.
+    let private connectionsPage (dispatch: ClientMsg -> unit) (model: ClientModel) : TemplateResult =
+        let claudeMine = model.Claude.Status |> Option.bind (fun panel -> panel.MineCredential)
+        let claudeSession = model.Claude.Status |> Option.bind (fun panel -> panel.SessionCredential)
+        let githubMine = model.GitHub.Status |> Option.bind (fun panel -> panel.MineCredential)
+        let githubSession = model.GitHub.Status |> Option.bind (fun panel -> panel.SessionCredential)
+        let rows =
+            [ claudeRow dispatch model.Manage model.Claude "mine" claudeMine
+              claudeRow dispatch model.Manage model.Claude "session" claudeSession
+              githubRow dispatch model.Manage model.GitHub "mine" githubMine
+              githubRow dispatch model.Manage model.GitHub "session" githubSession ]
+        // Empty means nothing a row would draw: no credential, and none on its way.
+        let saving (pending: Pending<ConnectionExpectation>) =
+            match Pending.waitingFor pending with
+            | Some (expect, _) -> expect.Connected
+            | None -> false
+        let empty =
+            [ claudeMine; claudeSession; githubMine; githubSession ] |> List.forall Option.isNone
+            && not (saving model.Claude.Pending) && not (saving model.GitHub.Pending)
+        let sheet = connectSheetShown model
+        let opener =
+            if empty then Lit.nothing
+            else
+                html $"""<button type="button" class="{Style.btn}" data-connect-open aria-expanded="{if sheet = ConnectSheet.Closed then "false" else "true"}"
+                                 @click={Ev(fun _ -> dispatch (ConnectSheetMsg (if sheet = ConnectSheet.Closed then ConnectSheet.Choosing else ConnectSheet.Closed)))}>Connect</button>"""
+        let list =
+            match empty, sheet with
+            | true, ConnectSheet.Closed ->
+                let fallback =
+                    if model.Claude.Status |> Option.exists (fun panel -> panel.AgentAvailable) then
+                        "Nothing connected. The agent uses this host's sign-in."
+                    else "Nothing connected."
+                html $"""
+                    <span class="{Style.small}" data-connections-empty>{fallback}</span>
+                    <div class="{Style.chapterEntries}">
+                      {connectChoice dispatch ConnectedService.Claude claudePurpose}
+                      {connectChoice dispatch ConnectedService.GitHub githubPurpose}
+                    </div>"""
+            | true, _ -> Lit.nothing
+            | false, _ -> html $"""{rows}"""
+        let errors =
+            let line (hook: string) (pending: Pending<ConnectionExpectation>) =
+                match Pending.refusal pending, hook with
+                | Some reason, "claude" -> html $"""<span class="{Style.statusErr}" data-claude-error>{reason}</span>"""
+                | Some reason, _ -> html $"""<span class="{Style.statusErr}" data-github-error>{reason}</span>"""
+                | None, _ -> Lit.nothing
+            html $"""{line "claude" model.Claude.Pending}{line "github" model.GitHub.Pending}"""
+        html $"""
+            <section class="{Style.cls [ Style.sideSection; Style.settingsLane1 ]}" data-connections>
+              {connectionsIntro}
+              <div class="{Style.connectionsHead}"><span class="{Style.sectionLabel}">yours</span>{opener}</div>
+              {connectSheet dispatch model sheet}
+              {errors}
+              {list}
+            </section>
+            {fromHost model}"""
 
     /// The one place a tone becomes an ink. Exhaustive on purpose: a fifth tone fails
     /// the build HERE, where somebody has to choose a colour and prove its contrast,
@@ -1362,7 +1565,7 @@ module View =
         let body =
             match page with
             | SettingsPage.Connections ->
-                html $"""{claudeSection dispatch model.Claude}{githubSection actions dispatch model.Copied model.GitHub}"""
+                connectionsPage dispatch model
             | SettingsPage.SessionStatus -> html $"""{queriesSection model.Queries}"""
             | SettingsPage.ThisDevice -> historyStoreNote model
         html $"""<div class="contents" data-settings-page="{SettingsPage.word page}" ?hidden={shown <> Some page}>{body}</div>"""
@@ -1504,7 +1707,7 @@ module View =
                   </span>
                   <button type="button" class="{Style.signInPromptAction}"
                           data-signin-again data-settings-toggle="prompt"
-                          @click={Ev(fun _ -> dispatch RevealSettingsMsg)}>{Dom.Text.signInAgain}</button>
+                          @click={Ev(fun _ -> dispatch (RevealSettingsMsg None))}>{Dom.Text.signInAgain}</button>
                 </section>"""
 
 
@@ -2571,7 +2774,7 @@ module View =
                     {said}
                     <div class="{Style.askActions}">
                       <div class="{Style.askActionsLine}">
-                        <button type="button" class="{Style.btn}" data-repo-picker-connect @click={Ev(fun _ -> dispatch RevealSettingsMsg)}>{Dom.Text.repoPickerConnect}</button>
+                        <button type="button" class="{Style.btn}" data-repo-picker-connect @click={Ev(fun _ -> dispatch (RevealSettingsMsg (Some ConnectedService.GitHub)))}>{Dom.Text.repoPickerConnect}</button>
                       </div>
                     </div>"""
             | ListingUnavailable (reason, false) ->

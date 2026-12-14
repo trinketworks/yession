@@ -278,6 +278,8 @@ let private representativeModel : ClientModel =
           Scope = "mine"
           Token = ""
           Polling = PollWaiting 0 }
+      Connect = ConnectSheet.Closed
+      Manage = None
       // The generated read surface (Plan 15), with all three shapes declared at once, so
       // the acceptance render exercises the ONE renderer every future query goes through
       // rather than the one shape today's queries happen to use.
@@ -787,10 +789,10 @@ let private uiChecklistTests =
                   "chip carries the block's status", Dom.attr Dom.Hooks.chatBlockStatus Dom.Text.blockOk
                   // Settings + agent presence (Plan 08 pass): the model has no agent, so
                   // the sidebar row says absent and carries the verb that connects one,
-                  // and the drawer holds the Claude panel.
+                  // and the drawer holds the Connections page.
                   "settings drawer toggle", Dom.Hooks.settingsToggle
                   "settings drawer panel", Dom.Hooks.settingsPanel
-                  "claude panel in settings", Dom.Hooks.claudePanel
+                  "connections page in settings", Dom.Hooks.connections
                   // The model picker, showing the session's choice: the CONTROL's own
                   // attribute, so what a person reads and what the register holds are one
                   // thing rather than two that could disagree.
@@ -814,6 +816,11 @@ let private uiChecklistTests =
                 representativeModel
                 |> withClaudePanel (fun panel -> { panel with MineCredential = needing; AgentAvailable = true })
             | _ -> representativeModel |> withGitHubPanel (fun panel -> { panel with MineCredential = needing })
+
+        /// The Connections page's connect sheet open on `service`, as its own field: what the
+        /// sheet shows, not how a press gets there (the model's cases own that).
+        let withSheetOn (service: ConnectedService) (model: ClientModel) : ClientModel =
+            { model with Connect = ConnectSheet.Open service }
 
         // The one derivation every surface reads, so they cannot disagree about whether
         // anything is wrong. Ordered, not a map's iteration: what the prompt names first
@@ -882,6 +889,7 @@ let private uiChecklistTests =
                 representativeModel
                 |> withGitHubPanel (fun panel -> { panel with MineCredential = None; SessionCredential = None })
                 |> fun model -> { model with GitHub = { model.GitHub with Scope = "mine"; Pending = Pending.Overdue { Scope = "mine"; Connected = true } } }
+                |> withSheetOn ConnectedService.GitHub
             let html = Support.render late
             Expect.isTrue (html.Contains "data-connection-wait=\"saving\"") "the row is still waiting"
             Expect.isTrue (html.Contains "data-connection-late") "and says it is late"
@@ -893,6 +901,7 @@ let private uiChecklistTests =
                 representativeModel
                 |> withGitHubPanel (fun panel -> { panel with MineCredential = None; SessionCredential = None })
                 |> fun model -> { model with GitHub = { model.GitHub with Scope = "session"; Pending = Pending.Overdue { Scope = "mine"; Connected = true } } }
+                |> withSheetOn ConnectedService.GitHub
             Expect.isTrue ((Support.render late).Contains "data-github-save-token") "this session's own credential can still be saved"
 
         // --- where a person's own connection may be used while they are away ------------
@@ -931,19 +940,58 @@ let private uiChecklistTests =
             let html = githubRows OwnedByDeployment connectedRow None
             Expect.isFalse (html.Contains Dom.Hooks.githubOffline) "nobody's to grant"
 
-        // Connecting the scope the selector already names makes no sense while a credential
-        // is sitting there: the only remedy for THAT scope is the disconnect already on its
-        // row, and that row already carries the status and the X, so the control under the
-        // selector says nothing at all rather than repeating it in prose.
-        testCase "the connect controls hide for a scope that already has a credential" <| fun () ->
+        // Connecting the reach the sheet already names makes no sense while a working
+        // credential is sitting there: its row already carries the state and the way to
+        // disconnect it. The reach itself stays, because the other reach is another credential.
+        testCase "the connect controls hide for a reach whose credential works" <| fun () ->
             let connected =
                 representativeModel
                 |> withGitHubPanel (fun panel ->
                     { panel with MineCredential = Some { Kind = OAuthConnection; SignInRequired = None; Offline = OfflineChoice.Off } })
+                |> withSheetOn ConnectedService.GitHub
             let html = Support.render connected
-            Expect.isFalse (html.Contains "data-github-scope") "the selector itself is gone (mine, the default, already has a credential)"
+            Expect.isTrue (html.Contains "data-github-scope") "the reach is still offered, for the other one"
             Expect.isFalse (html.Contains "data-github-connect>") "and offers no second way to connect it"
             Expect.isFalse (html.Contains "data-github-token ") "nor its token fallback"
+
+        // A broken credential is not a working one: connecting again IS its remedy, so the
+        // sheet offers it at that reach.
+        testCase "a reach whose credential needs signing in again still offers to connect" <| fun () ->
+            let html =
+                private' "github" "github rejected this credential"
+                |> withSheetOn ConnectedService.GitHub
+                |> Support.render
+            Expect.stringContains html "data-github-connect>" "signing in again is connecting again"
+
+        // What the host provides is listed so "why can the agent do this" has an answer,
+        // read from the session's own `mcp_servers` query rather than a second channel.
+        testCase "a server the host declared is listed as the host's" <| fun () ->
+            let html =
+                { representativeModel with
+                    Queries =
+                        { representativeModel.Queries with
+                            Values =
+                                representativeModel.Queries.Values
+                                |> Map.add "mcp_servers" (RowsOf [ [ "name", CellText "docs"; "status", CellText "connected"; "tools", CellText "3" ] ]) } }
+                |> Support.render
+            Expect.stringContains html (Dom.attr Dom.Hooks.connectionFromHost "docs") "the server is on the page"
+
+        testCase "the host's own sign-in is listed while nothing of yours stands in front of it" <| fun () ->
+            let html =
+                representativeModel
+                |> withClaudePanel (fun panel -> { panel with AgentAvailable = true; MineCredential = None; SessionCredential = None })
+                |> Support.render
+            Expect.stringContains html (Dom.attr Dom.Hooks.connectionFromHost "claude") "the host's sign-in is named"
+
+        testCase "the host's own sign-in is not listed once a credential of yours is used instead" <| fun () ->
+            let html =
+                representativeModel
+                |> withClaudePanel (fun panel ->
+                    { panel with
+                        AgentAvailable = true
+                        MineCredential = Some { Kind = OAuthConnection; SignInRequired = None; Offline = OfflineChoice.Off } })
+                |> Support.render
+            Expect.isFalse (html.Contains (Dom.attr Dom.Hooks.connectionFromHost "claude")) "yours is what the agent uses"
 
         // The other scope is untouched, so switching to it must still offer to connect —
         // this is about the scope the selector names, not about the panel as a whole.
@@ -953,7 +1001,7 @@ let private uiChecklistTests =
                 |> withGitHubPanel (fun panel ->
                     { panel with MineCredential = Some { Kind = OAuthConnection; SignInRequired = None; Offline = OfflineChoice.Off } })
             let choosingSession =
-                { connectedMine with GitHub = { connectedMine.GitHub with Scope = "session" } }
+                { connectedMine with GitHub = { connectedMine.GitHub with Scope = "session" }; Connect = ConnectSheet.Open ConnectedService.GitHub }
             let html = Support.render choosingSession
             Expect.stringContains html "data-github-connect>" "session has no credential yet, so it can be connected"
             Expect.isFalse (html.Contains "data-github-already-connected") "and nothing says otherwise"
@@ -962,7 +1010,7 @@ let private uiChecklistTests =
         // cannot reach. It sits behind its own disclosure rather than beside the button that
         // starts the flow, so the panel's default shape offers one way in, not two.
         testCase "the pasted-token fallback sits behind its own disclosure, below the connect button" <| fun () ->
-            let html = Support.render representativeModel
+            let html = Support.render (representativeModel |> withSheetOn ConnectedService.GitHub)
             Expect.stringContains html "data-github-token-form" "the token fallback is a disclosure of its own"
             Expect.stringContains html Dom.Text.useTokenInstead "named for what it opens"
             let connectAt = html.IndexOf "data-github-connect>"
@@ -1055,15 +1103,19 @@ let private uiChecklistTests =
         // that `--auth localhost` cannot keep. It was only writable that way while the
         // owner was a string a renderer was under no obligation to read.
         testCase "a shared scope owned by the deployment is not called mine, on either panel" <| fun () ->
-            let shared =
+            // The reach is chosen on the connect sheet, so each panel is read with its
+            // sheet open.
+            let shared service =
                 representativeModel
                 |> withClaudePanel (fun panel -> { panel with Owner = OwnedByDeployment })
                 |> withGitHubPanel (fun panel -> { panel with Owner = OwnedByDeployment })
+                |> withSheetOn service
                 |> Support.render
+            let pages = [ shared ConnectedService.Claude; shared ConnectedService.GitHub ]
             Expect.isFalse
-                (shared.Contains "all my sessions" || shared.Contains "All my sessions")
+                (pages |> List.exists (fun page -> page.Contains "all my sessions" || page.Contains "All my sessions"))
                 "nothing claims as one person's what the whole deployment shares"
-            Expect.isTrue (shared.Contains "All sessions") "it is offered as what it is"
+            Expect.isTrue (pages |> List.forall (fun page -> page.Contains "All sessions")) "it is offered as what it is"
 
         testCase "a shared scope owned by one person is called theirs, on either panel" <| fun () ->
             let connected = Some { Kind = StaticConnection; SignInRequired = None; Offline = OfflineChoice.Off }
@@ -1072,12 +1124,15 @@ let private uiChecklistTests =
                 |> withClaudePanel (fun panel -> { panel with Owner = OwnedByUser; MineCredential = connected })
                 |> withGitHubPanel (fun panel -> { panel with Owner = OwnedByUser; MineCredential = connected })
                 |> Support.render
-            // Twice: the Claude section's connected row and the GitHub one, which read the
-            // same answer the same way now. The count is the point — one of them used to
-            // assert it instead of asking.
-            Expect.equal
-                ((mine.Split "all my sessions" |> Array.length) - 1)
-                2
+            // Each row, the Claude one and the GitHub one, which read the same answer the
+            // same way now. Both is the point — one of them used to assert it instead of
+            // asking.
+            let labelled (provider: string) =
+                let start = mine.IndexOf (Dom.attr $"data-{provider}-connected" "mine")
+                let stop = if start < 0 then -1 else mine.IndexOf ($"data-{provider}-manage", start)
+                stop > start && mine.Substring(start, stop - start).Contains "all my sessions"
+            Expect.isTrue
+                (labelled "claude" && labelled "github")
                 "both panels label the connected row from the owner they were told"
 
         testCase "two credentials needing a sign-in are still one prompt" <| fun () ->

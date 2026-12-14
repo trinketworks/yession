@@ -16,6 +16,7 @@ open Yession.Domain.Chat
 open Yession.Domain.Sandboxes
 open Yession.Domain.Files
 open Yession.Domain.Content
+open Yession.Domain.Access
 open Yession.App
 open Yession.App.Codecs
 open Hedgehog
@@ -4112,8 +4113,8 @@ let private tabTests =
             Expect.isFalse (Column.navAlt narrowed.Column) "no drawer over the chat"
 
         testCase "revealing settings twice is revealing it once" <| fun () ->
-            let revealed = clientOf [] |> Support.step RevealSettingsMsg
-            let again, effects = ClientModel.update RevealSettingsMsg revealed
+            let revealed = clientOf [] |> Support.step (RevealSettingsMsg None)
+            let again, effects = ClientModel.update (RevealSettingsMsg None) revealed
             Expect.equal (again.Column.Face, effects) (ColumnFace.Settings (Some SettingsPage.Connections), []) "still open, and focus left where it is"
 
         // Settings is a menu of pages in one column, so a press inside it replaces the control
@@ -4129,8 +4130,43 @@ let private tabTests =
             Expect.equal effects [ ClientEffect.Move (DomMove.FocusSettingsRow SettingsPage.ThisDevice) ] "onto the row it came from"
 
         testCase "a call to action for a sign-in lands on the connections page" <| fun () ->
-            let revealed = clientOf [] |> Support.step RevealSettingsMsg
+            let revealed = clientOf [] |> Support.step (RevealSettingsMsg None)
             Expect.equal revealed.Column.Face (ColumnFace.Settings (Some SettingsPage.Connections)) "on the page that holds the sign-ins"
+
+        // The connect sheet's controls replace each other in place, so each press hands the
+        // keyboard to whatever stands where the pressed control was.
+        testCase "a call to connect a service opens its connect sheet, and the keyboard lands there" <| fun () ->
+            let next, effects = ClientModel.update (RevealSettingsMsg (Some ConnectedService.GitHub)) (clientOf [])
+            Expect.equal
+                (next.Column.Face, next.Connect, effects)
+                (ColumnFace.Settings (Some SettingsPage.Connections), ConnectSheet.Open ConnectedService.GitHub, [ ClientEffect.Move DomMove.FocusConnectSheet ])
+                "on the page, on that service's sheet, with the keyboard on its heading"
+
+        testCase "choosing a service on the connect sheet moves the keyboard to its heading" <| fun () ->
+            let choosing = clientOf [] |> Support.step (OpenSettingsPageMsg (Some SettingsPage.Connections)) |> Support.step (ConnectSheetMsg ConnectSheet.Choosing)
+            let _, effects = ClientModel.update (ConnectSheetMsg (ConnectSheet.Open ConnectedService.Claude)) choosing
+            Expect.equal effects [ ClientEffect.Move DomMove.FocusConnectSheet ] "the chooser was replaced under the press"
+
+        testCase "putting the connect sheet away hands the keyboard back to where it opens from" <| fun () ->
+            let open' = clientOf [] |> Support.step (ConnectSheetMsg ConnectSheet.Choosing)
+            let next, effects = ClientModel.update (ConnectSheetMsg ConnectSheet.Closed) open'
+            Expect.equal (next.Connect, effects) (ConnectSheet.Closed, [ ClientEffect.Move DomMove.FocusConnectOpener ]) "closed, and the keyboard is not stranded"
+
+        testCase "the connect sheet opens on the reach with nothing working under it" <| fun () ->
+            let working = Some { Kind = OAuthConnection; SignInRequired = None; Offline = OfflineChoice.Off }
+            let model =
+                let client = clientOf []
+                { client with
+                    GitHub =
+                        { client.GitHub with
+                            Scope = "mine"
+                            Status = Some { SessionCredential = None; MineCredential = working; Owner = OwnedByUser } } }
+            let next = model |> Support.step (ConnectSheetMsg (ConnectSheet.Open ConnectedService.GitHub))
+            Expect.equal next.GitHub.Scope "session" "connecting what already works is not why the sheet was opened"
+
+        testCase "signing in again opens the sheet at the broken row's own reach" <| fun () ->
+            let next = clientOf [] |> Support.step (SignInAgainMsg (ConnectedService.Claude, "session"))
+            Expect.equal (next.Connect, next.Claude.Scope) (ConnectSheet.Open ConnectedService.Claude, "session") "that service, that reach"
 
         testCase "a jump to a message from the phone's drawer puts the drawer away" <| fun () ->
             let drawer = clientOf [] |> Support.step (ViewportMsg false) |> Support.step ToggleNavMsg
