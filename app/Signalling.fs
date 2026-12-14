@@ -565,6 +565,7 @@ let start
                     res.``end`` "unauthorized"
         | Some (Claude _)
         | Some (GitHub _)
+        | Some (Mcp _)
         | Some GitHubRepos
         | Some (GitHubBranches _)
         | Some (GitHubPullHead _)

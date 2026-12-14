@@ -2,7 +2,8 @@
 
 > Decided 2026-12-14 · Related: `McpPeoplePolicy`, `McpPeopleDial`, `McpConnection` and
 > `McpResolution` in `src/Yession.Domain/McpConnections.fs`, `McpClient.turnServers` and
-> `McpClient.mayDial` in `app/McpClient.fs`, `McpSignIn` in `src/Yession.Manager/McpSignIn.fs`,
+> `McpClient.mayDial` in `app/McpClient.fs`, `McpConnect` in `app/McpConnect.fs`,
+> `McpSignIn` in `src/Yession.Manager/McpSignIn.fs`,
 > `OAuthDiscovery` and `ClientRegistration` in `src/Yession.Manager/OAuthDiscovery.fs`,
 > [secrets and connections are two families](2026-10-26-secrets-and-connections-are-two-families.md)
 
@@ -47,14 +48,23 @@ public client for its own redirect (RFC 7591), and names the server as the resou
 authorization request, the exchange and every refresh (RFC 8707). The Manager still never
 learns which service it brokered.
 
+**A server's address is kept with its credential, as one connection.** A key or an open server
+is stored as one entry, the address with the key. A sign-in's address goes to the broker as
+the begin request's note. The broker keeps the note beside the grant it gets, through every
+refresh, and returns it on each resolve (`ConnectionResolveResponse.Note`). The token does not
+say which server it is for, and the broker still does not read the note. One disconnect
+removes both.
+
 ## Consequences
 
 - A person's tool descriptions are untrusted text read by the model in that person's turns
   only. The GAPS entry on MCP tool descriptions narrows to "a person's own server can steer
   their own turns".
-- The broker posts to endpoints a person's server named. The session judges them first, but
-  the broker's own post is not yet pinned to the addresses judged: a resolver that answers
-  differently the second time could still turn it inward. Pinning the broker's post as the
-  session's dial is pinned closes that, and lands with the change that routes the sign-in.
+- The broker posts to endpoints a person's server named. Before the session begins a sign-in,
+  it judges them, and also the addresses their names resolve to now (`McpConnect.signIn`). The
+  broker's own post is still not pinned to those addresses, so a resolver that answers
+  differently the second time could still turn it inward. Pinning the broker's post closes
+  that. It is a change of its own, because the Manager does not hold the operator's
+  `mcp-people` policy that the judgement needs.
 - An operator who wants no person-named servers at all has, today, no switch beyond opening no
   hosts: public https servers stay admitted. A switch is a later change if one is asked for.

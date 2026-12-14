@@ -874,7 +874,7 @@ let private mcpServers =
 let private mcpPeoplePolicy : McpPeoplePolicy =
     resourceProfile |> Option.map (fun file -> file.McpPeople) |> Option.defaultValue McpPeoplePolicy.none
 
-/// The system resolver, as a dial asks it, for `McpClient.mayDial`.
+/// The system resolver, as a dial asks it, for `McpClient.routeFor`.
 let private lookupName (name: string) : Async<Result<string list, string>> =
     async {
         try
@@ -882,6 +882,11 @@ let private lookupName (name: string) : Async<Result<string list, string>> =
             return Ok (List.ofArray addresses)
         with error -> return Error error.Message
     }
+
+/// How a person's server, and every address it leads to, is reached (`McpClient.routeFor`):
+/// the one rule a turn's dial and an add both go by.
+let private mcpRoute : McpConnect.Route =
+    McpClient.routeFor mcpPeoplePolicy (fun url -> ProxyEnvironment.carries (Http.proxyEnvironment ()) url) lookupName
 
 /// People's own MCP servers, brought up turn by turn. A credential a server refuses is
 /// reported as refused, as a Claude one is (`askProvider`), so its owner is asked to sign in
@@ -891,7 +896,11 @@ let private mcpPeople : McpClient.McpPeople =
     | None -> McpClient.McpPeople.none
     | Some client ->
         McpClient.people
-            (McpClient.mayDial mcpPeoplePolicy (fun url -> ProxyEnvironment.carries (Http.proxyEnvironment ()) url) lookupName)
+            (fun url ->
+                async {
+                    let! routed = mcpRoute url
+                    return routed |> Result.mapError McpUrlRefusal.describe
+                })
             (fun target reason ->
                 async {
                     let! _ = client.Reject target reason
@@ -1170,7 +1179,7 @@ let private mcpServersFor (person: Principal) : Async<ToolRegistry list> =
                     (CredentialFor.Person person)
                     mcpDeclared.Servers
                     (connectionStatus |> Map.toList |> List.map fst)
-                    client.Resolve
+                    client.ResolveNoted
             let! registries, faults = mcpPeople.ForTurn servers
             logPersonServerFaults (unread @ faults)
             return registries
@@ -1667,10 +1676,25 @@ Async.StartImmediate (
                             artifactsDir
                             sessionMount)
                 | None -> None
+            // A person's own MCP servers: what one wants, and adding or removing it.
+            let mcpRoutes =
+                match auth, connectionsClient with
+                | Some a, Some client ->
+                    Some (
+                        McpConnect.routes
+                            { SessionId = sessionId
+                              Policy = mcpPeoplePolicy
+                              Route = mcpRoute
+                              Host = mcpDeclared.Servers
+                              Stored = fun () -> connectionStatus |> Map.toList |> List.map fst
+                              Connections = client }
+                            a
+                            sessionMount)
+                | _ -> None
             // Where a page says how its opening went, recorded by this process's emitter.
             let openingRoutes =
                 Some (Telemetry.openReports (fun () -> clock.Now ()) telemetry auth sessionMount)
-            [ claudeRoutes; githubRoutes; queryRoutes; repoRoutes; contentRoutes; openingRoutes ]
+            [ claudeRoutes; githubRoutes; mcpRoutes; queryRoutes; repoRoutes; contentRoutes; openingRoutes ]
             |> List.choose id
             |> function
                | [] -> None

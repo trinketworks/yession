@@ -55,6 +55,19 @@ type GitHubAction =
     /// As `ClaudeAction.Offline`.
     | Offline
 
+/// A person's own MCP server's write actions. Unlike Claude's and GitHub's, where the
+/// session knows the service, these start from an address the person typed: `Probe` asks
+/// what the server wants (nothing, a key, or a sign-in), and the other three act on the
+/// answer. Each is a person's, about their own connection (`McpConnect`).
+[<RequireQualifiedAccess>]
+type McpAction =
+    | Probe
+    /// Store an open server, or one that takes a key.
+    | Connect
+    /// Begin signing in to one that signs in by OAuth: the reply is where to approve.
+    | SignIn
+    | Disconnect
+
 /// What a Claude panel write says, and the one place it is written.
 ///
 /// Here rather than at either end because it HAS two ends, and they are in different
@@ -110,6 +123,39 @@ module private ConnectionBody =
 
     let offlineOf (get: Decode.IGetters) =
         get.Optional.Field "offline" Yession.App.Codecs.Reads.offlineChoice.Decode
+
+/// What an MCP write says. `Url` is the server's address as the person typed it; `Name` is
+/// what its tools are prefixed with, `Header` the request header a key rides in (absent:
+/// `Authorization`), `Key` the key, for a server that takes one. `Scope` is "mine" (every
+/// session of theirs) or "session" (this one), as the other panels' are. A probe reads only
+/// `Url`; a disconnect only `Name` and `Scope`.
+type McpRequest =
+    { Scope : string
+      Url : string option
+      Name : string option
+      Header : string option
+      Key : string option }
+
+module McpRequest =
+
+    open ConnectionBody
+
+    let codec : Codec<McpRequest> =
+        { Encode =
+            fun (request: McpRequest) ->
+                Encode.object
+                    [ yield "scope", Encode.string request.Scope
+                      yield! optionalField "url" request.Url
+                      yield! optionalField "name" request.Name
+                      yield! optionalField "header" request.Header
+                      yield! optionalField "key" request.Key ]
+          Decode =
+            Decode.object (fun get ->
+                { Scope = get.Optional.Field "scope" Decode.string |> Option.defaultValue defaultScope
+                  Url = get.Optional.Field "url" Decode.string
+                  Name = get.Optional.Field "name" Decode.string
+                  Header = get.Optional.Field "header" Decode.string
+                  Key = get.Optional.Field "key" Decode.string }) }
 
 module ClaudeRequest =
 
@@ -295,6 +341,8 @@ type SessionRoute =
     | Claude of action: ClaudeAction
     /// One of the GitHub panel's write actions.
     | GitHub of action: GitHubAction
+    /// One of a person's own MCP server's write actions.
+    | Mcp of action: McpAction
     /// The repositories the caller's GitHub credential reaches, most recently pushed
     /// first — or, with `?q=`, the ones whose name matches. What a person chooses a repo
     /// FROM, answered on their own credential so the list is what `add_repo` can clone.
@@ -357,6 +405,13 @@ module SessionRoute =
         | ClaudeAction.Disconnect -> "disconnect"
         | ClaudeAction.Offline -> "offline"
 
+    let private mcpSegment (action: McpAction) =
+        match action with
+        | McpAction.Probe -> "probe"
+        | McpAction.Connect -> "connect"
+        | McpAction.SignIn -> "sign-in"
+        | McpAction.Disconnect -> "disconnect"
+
     let private githubSegment (action: GitHubAction) =
         match action with
         | GitHubAction.Begin -> "begin"
@@ -396,6 +451,7 @@ module SessionRoute =
           | StagedUpload upload -> "staged/" + UploadId.value upload
           | Claude action -> "claude/" + claudeSegment action
           | GitHub action -> "github/" + githubSegment action
+          | Mcp action -> "mcp/" + mcpSegment action
           | GitHubRepos -> "github/repos"
           | GitHubBranches (owner, repo) -> sprintf "github/repos/%s/%s/branches" owner repo
           | GitHubPullHead (owner, repo, number) -> sprintf "github/repos/%s/%s/pulls/%s" owner repo number
@@ -420,6 +476,7 @@ module SessionRoute =
         | EventsAhead None
         | Claude _
         | GitHub _
+        | Mcp _
         | GitHubRepos
         | OpenReported
         | Queries ->
@@ -542,6 +599,10 @@ module SessionRoute =
         | "POST", [ "github"; "token" ] -> Some (GitHub GitHubAction.Token)
         | "POST", [ "github"; "disconnect" ] -> Some (GitHub GitHubAction.Disconnect)
         | "POST", [ "github"; "offline" ] -> Some (GitHub GitHubAction.Offline)
+        | "POST", [ "mcp"; "probe" ] -> Some (Mcp McpAction.Probe)
+        | "POST", [ "mcp"; "connect" ] -> Some (Mcp McpAction.Connect)
+        | "POST", [ "mcp"; "sign-in" ] -> Some (Mcp McpAction.SignIn)
+        | "POST", [ "mcp"; "disconnect" ] -> Some (Mcp McpAction.Disconnect)
         | "GET", [ "github"; "repos" ] -> Some GitHubRepos
         | "GET", [ "github"; "repos"; owner; repo; "branches" ] when owner <> "" && repo <> "" ->
             Some (GitHubBranches (owner, repo))

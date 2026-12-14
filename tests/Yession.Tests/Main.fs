@@ -76,6 +76,7 @@ let all =
         // The lifecycle IS the thing being tested, against a provider written by hand —
         // there is no in-memory stand-in for headers the protocol turns on.
         Tag.needs "Declared MCP servers" [ Tag.Ports ] (fun () -> Mcp.portsTests)
+        Tag.needs "A person adding their own MCP server" [ Tag.Ports ] (fun () -> Mcp.addTests)
         // The loop both plans were built to close: the session's own client and its own
         // WebSocket attach, against the provider we ship. Real HTTP, real upgrade; only the
         // serial ENGINE is substituted, so it runs on a box with no hardware.

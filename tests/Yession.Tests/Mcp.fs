@@ -1520,7 +1520,7 @@ let private personTurnTests =
             async {
                 asked.Value <- asked.Value @ [ id ]
                 match List.tryFind (fst >> (=) id) entries with
-                | Some (_, value) -> return Ok (StaticConnection, value)
+                | Some (_, value) -> return Ok (StaticConnection, value, None)
                 | None -> return Error "no such connection"
             }
         asked, resolve
@@ -1858,6 +1858,372 @@ let private signInTests =
                     (request.ClientId, request.Registration, request.Resource)
                     ("", Some "https://auth.example/register", Some server)
                     "the broker registers, and asks for this server's token"
+            }
+
+        test "what a probe answers round-trips, with the outcome spelled as the page reads it" {
+            let answers =
+                [ Yession.App.Codecs.McpProbeAnswered.Open
+                  Yession.App.Codecs.McpProbeAnswered.KeyNeeded "no metadata"
+                  Yession.App.Codecs.McpProbeAnswered.SignInNeeded "https://auth.example"
+                  Yession.App.Codecs.McpProbeAnswered.Unreachable "ECONNREFUSED"
+                  Yession.App.Codecs.McpProbeAnswered.Refused "http is not https" ]
+            let codec = Yession.App.Codecs.McpProbeAnswered.codec
+            Expect.equal (answers |> List.map (Codec.toString codec >> Codec.fromString codec)) (answers |> List.map Ok) "each"
+            Expect.stringContains (Codec.toString codec (Yession.App.Codecs.McpProbeAnswered.Refused "r")) "refused-by-policy" "its word"
+            Expect.isError (Codec.fromString codec """{"outcome":"maybe"}""") "an outcome nobody wrote is refused"
+        }
+    ]
+
+// ---------------------------------------------------------------------------------------
+// A person adding their own server, end to end: the session's routes (`McpConnect`) against
+// one origin playing a person's MCP server and the authorization server it names, with the
+// real broker and store behind them. What a probe says, what a connect and a sign-in store,
+// and what the next turn of theirs then has.
+// ---------------------------------------------------------------------------------------
+
+open Yession.App
+open Yession.App.Codecs
+open Fable.NodeExtras.ResponseHeads
+
+/// One origin, playing both ends a person's server has:
+///
+///   POST /mcp     — a server that signs in by OAuth: 401 with a Bearer challenge naming its
+///                   metadata, unless the request carries `authorization: Bearer at-1`,
+///                   which `/token` issues.
+///   POST /open    — a server that wants nothing.
+///   POST /keyed   — 401 with no challenge, and no metadata anywhere: one that wants a key.
+///   GET  /.well-known/oauth-protected-resource/mcp, /.well-known/oauth-authorization-server
+///                 — the documents discovery reads (RFC 9728, RFC 8414).
+///   POST /register, /token — the authorization server's (RFC 7591, RFC 6749).
+type private TheirServer =
+    { Origin : string
+      /// Every request, as `METHOD /path`.
+      Asked : ResizeArray<string>
+      /// What each token request said.
+      TokenBodies : ResizeArray<string>
+      Stop : unit -> unit }
+
+let private startTheirServer () : Async<TheirServer> =
+    async {
+        let origin = ref ""
+        let asked = ResizeArray<string> ()
+        let tokenBodies = ResizeArray<string> ()
+        let server =
+            SerialProvider.Interop.createServer (fun req res ->
+                readBody req (fun body ->
+                    let path = pathOf req.url
+                    asked.Add (sprintf "%s %s" req.``method`` path)
+                    let answer (status: int) (headers: (string * string) list) (text: string) =
+                        res.writeHead (status, headersOf headers) |> ignore
+                        res.``end`` text
+                    let json (status: int) (value: JsonValue) =
+                        answer status [ "content-type", "application/json" ] (Encode.toString 0 value)
+                    let mcp () =
+                        match Decode.fromString rpcDecoder body with
+                        | Error _ -> answer 400 [] "not a json-rpc frame"
+                        | Ok rpc ->
+                            let result (value: JsonValue) =
+                                json 200 (Encode.object [ "jsonrpc", Encode.string "2.0"; "id", rpc.Id; "result", value ])
+                            match rpc.Method with
+                            | "initialize" ->
+                                result (
+                                    Encode.object
+                                        [ "protocolVersion", Encode.string McpProtocol.Version
+                                          "capabilities", Encode.object []
+                                          "serverInfo", Encode.object [ "name", Encode.string "theirs"; "version", Encode.string "1" ] ])
+                            | "tools/list" -> result (Encode.object [ "tools", Encode.list [ toolOf "whoami" "who you are" noArguments ] ])
+                            | notification when notification.StartsWith "notifications/" -> answer 202 [] ""
+                            | other -> answer 400 [] (sprintf "not served here: %s" other)
+                    match req.``method``, path with
+                    | "POST", "/open" -> mcp ()
+                    | "POST", "/mcp" when SerialProvider.Interop.headerOf req "authorization" = Some "Bearer at-1" -> mcp ()
+                    | "POST", "/mcp" ->
+                        answer
+                            401
+                            [ "www-authenticate",
+                              sprintf "Bearer resource_metadata=\"%s/.well-known/oauth-protected-resource/mcp\", scope=\"read\"" origin.Value ]
+                            "sign in first"
+                    | "POST", "/keyed" -> answer 401 [] "a key is wanted"
+                    | "GET", "/.well-known/oauth-protected-resource/mcp" ->
+                        json
+                            200
+                            (Encode.object
+                                [ "resource", Encode.string (origin.Value + "/mcp")
+                                  "authorization_servers", Encode.list [ Encode.string origin.Value ] ])
+                    | "GET", "/.well-known/oauth-authorization-server" ->
+                        json
+                            200
+                            (Encode.object
+                                [ "issuer", Encode.string origin.Value
+                                  "authorization_endpoint", Encode.string (origin.Value + "/authorize")
+                                  "token_endpoint", Encode.string (origin.Value + "/token")
+                                  "registration_endpoint", Encode.string (origin.Value + "/register")
+                                  "code_challenge_methods_supported", Encode.list [ Encode.string "S256" ] ])
+                    | "POST", "/register" -> json 201 (Encode.object [ "client_id", Encode.string "dyn-1" ])
+                    | "POST", "/token" ->
+                        tokenBodies.Add body
+                        json
+                            200
+                            (Encode.object
+                                [ "access_token", Encode.string "at-1"
+                                  "refresh_token", Encode.string "rt-1"
+                                  "expires_in", Encode.int 3600 ])
+                    | _ -> answer 404 [] "not found"))
+        do! Async.FromContinuations (fun (cont, _, _) -> server.listen (0, "127.0.0.1", fun () -> cont ()) |> ignore)
+        origin.Value <- sprintf "http://127.0.0.1:%d" (SerialProvider.Interop.serverPort server)
+        return
+            { Origin = origin.Value
+              Asked = asked
+              TokenBodies = tokenBodies
+              Stop = fun () -> server.close ignore }
+    }
+
+/// The session's connection client over the real broker, as the Manager's control routes
+/// compose it (`ProcessManager`): a resolve answers the note beside the value.
+let private overBroker (broker: Broker.BrokerService) : ControlClient.SessionConnections =
+    { Begin = broker.Begin
+      Complete = broker.Complete
+      Put = broker.Put
+      PutGrant = broker.PutGrant
+      Disconnect = broker.Disconnect
+      Reject = broker.Reject
+      SetOffline = fun _ _ -> async { return Error "not under test" }
+      Resolve = broker.Resolve
+      ResolveNoted =
+        fun target ->
+            async {
+                let! resolved = broker.Resolve target
+                let! note = broker.NoteOf target
+                return resolved |> Result.map (fun (kind, value) -> kind, value, note)
+            } }
+
+let addTests =
+    let here = session "here"
+    let alice = user "alice"
+    let owner = UserOwner alice
+    let party = CredentialFor.Person (Principal.User alice)
+    /// Loopback is opened, as an operator opens a host on their own network; nothing else is.
+    let opened : McpPeoplePolicy = { Hosts = [ "127.0.0.1" ] }
+    /// Every address here is a literal, so the route is the url as written and no name is
+    /// looked up.
+    let routeOf (policy: McpPeoplePolicy) : McpConnect.Route =
+        McpClient.routeFor policy (fun _ -> false) (fun name -> async { return Error (sprintf "%s was looked up" name) })
+    let brokered () =
+        async {
+            let! opened = SecretStore.openStore None (KeyStore.random ())
+            let store = expect (opened |> Result.mapError SecretStore.OpenError.describe)
+            let broker = Broker.create (fun () -> "http://manager.local/connections/callback") store.Connections ignore Broker.asking
+            return broker, overBroker broker
+        }
+    let depsOver (connections: ControlClient.SessionConnections) (host: McpServerRef list) (stored: ConnectionId list) : McpConnect.Deps =
+        { SessionId = here
+          Policy = opened
+          Route = routeOf opened
+          Host = host
+          Stored = fun () -> stored
+          Connections = connections }
+    let asking (scope: string) (url: string) (name: string) : McpRequest =
+        { Scope = scope; Url = Some url; Name = Some name; Header = None; Key = None }
+    let targetOf (scope: SecretScope) (name: string) : ConnectionId =
+        { Scope = scope; Name = McpConnection.storageName (server name) }
+    /// What alice's next turn here has, brought up as a turn brings it up.
+    let turn (connections: ControlClient.SessionConnections) (stored: ConnectionId list) =
+        async {
+            let! servers, unread = McpClient.turnServers opened here party [] stored connections.ResolveNoted
+            let people =
+                McpClient.people
+                    (fun url ->
+                        async {
+                            let! routed = routeOf opened url
+                            return routed |> Result.mapError McpUrlRefusal.describe
+                        })
+                    (fun _ _ -> async { return () })
+            let! registries, faults = people.ForTurn servers
+            return servers, registries, unread @ faults
+        }
+
+    testList "A person adding their own MCP server" [
+
+        testCaseAsync "a probe says what a server wants: nothing, a key, or a sign-in at the issuer it names" <|
+            async {
+                let! theirs = startTheirServer ()
+                let probe url = McpConnect.probe opened (routeOf opened) url
+                let! open' = probe (theirs.Origin + "/open")
+                let! keyed = probe (theirs.Origin + "/keyed")
+                let! signsIn = probe (theirs.Origin + "/mcp")
+                Expect.equal open' McpConnect.Probed.Open "an answer with no credential is an open server"
+                match keyed with
+                | McpConnect.Probed.KeyNeeded _ -> ()
+                | other -> failwithf "a refusal with no metadata wants a key, not %A" other
+                match signsIn with
+                | McpConnect.Probed.SignInNeeded plan ->
+                    Expect.equal
+                        (plan.Issuer, plan.Resource, plan.TokenUrl, plan.RegistrationUrl, plan.Scopes)
+                        (theirs.Origin, theirs.Origin + "/mcp", theirs.Origin + "/token", theirs.Origin + "/register", "read")
+                        "where, as what, and for which server"
+                    Expect.equal
+                        (McpConnect.Probed.answered signsIn)
+                        (McpProbeAnswered.SignInNeeded theirs.Origin)
+                        "the page is told the issuer, never the plan"
+                | other -> failwithf "a challenge with metadata signs in, not %A" other
+                theirs.Stop ()
+            }
+
+        testCaseAsync "a probe refuses what the rule refuses, and says unreachable for what does not answer" <|
+            async {
+                let! theirs = startTheirServer ()
+                let! http = McpConnect.probe McpPeoplePolicy.none (routeOf McpPeoplePolicy.none) (theirs.Origin + "/open")
+                let! privateLiteral = McpConnect.probe McpPeoplePolicy.none (routeOf McpPeoplePolicy.none) "https://10.0.0.5/mcp"
+                let inward : McpConnect.Route =
+                    McpClient.routeFor McpPeoplePolicy.none (fun _ -> false) (fun _ -> async { return Ok [ "10.0.0.5" ] })
+                let! pointsInward = McpConnect.probe McpPeoplePolicy.none inward "https://inward.example/mcp"
+                let unknown : McpConnect.Route =
+                    McpClient.routeFor McpPeoplePolicy.none (fun _ -> false) (fun _ -> async { return Error "ENOTFOUND" })
+                let! unresolved = McpConnect.probe McpPeoplePolicy.none unknown "https://nowhere.example/mcp"
+                let! nothingThere = McpConnect.probe opened (routeOf opened) "http://127.0.0.1:9/mcp"
+                let kind (probed: McpConnect.Probed) =
+                    match probed with
+                    | McpConnect.Probed.Refused _ -> "refused"
+                    | McpConnect.Probed.Unreachable _ -> "unreachable"
+                    | other -> sprintf "%A" other
+                Expect.equal
+                    (List.map kind [ http; privateLiteral; pointsInward; unresolved; nothingThere ])
+                    [ "refused"; "refused"; "refused"; "unreachable"; "unreachable" ]
+                    "http and a private address are the rule's; a name nobody answers and a closed port are not"
+                Expect.isEmpty theirs.Asked "nothing the rule refused was asked"
+                theirs.Stop ()
+            }
+
+        testCaseAsync "signing in stores the token with the server's address, and her next turn has its tools" <|
+            async {
+                let! theirs = startTheirServer ()
+                let! broker, connections = brokered ()
+                let deps = depsOver connections [] []
+                let! began = McpConnect.signIn deps owner party (asking "mine" (theirs.Origin + "/mcp") "tracker")
+                let began = expect began
+                let query = (began.AuthorizeUrl.Split('?').[1]).Split('&') |> Array.map (fun p -> p.Split('=').[0], p.Split('=').[1]) |> Map.ofArray
+                Expect.isTrue (began.AuthorizeUrl.StartsWith (theirs.Origin + "/authorize?")) "approved at the authorization server"
+                Expect.equal (Map.tryFind "client_id" query) (Some "dyn-1") "as the client the broker registered"
+                let! completed = broker.CompleteCallback began.State "the-code"
+                let target = targetOf (UserScope alice) "tracker"
+                Expect.equal (expect completed) target "stored as hers, under the server's name"
+                Expect.stringContains theirs.TokenBodies.[0] "resource=" "the token was asked for this server"
+                let! servers, registries, faults = turn connections [ target ]
+                Expect.isEmpty faults "nothing went wrong"
+                Expect.equal
+                    (servers |> List.map (fun s -> s.Server.Transport, s.Auth))
+                    [ McpHttp (theirs.Origin + "/mcp"), Some ("Authorization", "Bearer at-1") ]
+                    "the address the sign-in was for, and its token as a bearer"
+                Expect.equal (registries |> List.collect ToolRegistry.namespaces) [ "tracker" ] "its tools, under her name for it"
+                let! gone = McpConnect.disconnect deps owner { asking "mine" "" "tracker" with Url = None }
+                Expect.equal gone (Ok true) "a disconnect finds it"
+                let! after, _, _ = turn connections [ target ]
+                Expect.isEmpty after "and takes the address with the token"
+                theirs.Stop ()
+            }
+
+        testCaseAsync "a key is stored with its address and sent in its header; an open server is sent nothing" <|
+            async {
+                let! theirs = startTheirServer ()
+                let! _, connections = brokered ()
+                let deps = depsOver connections [] []
+                let! keyed = McpConnect.connect deps owner party { asking "session" (theirs.Origin + "/mcp") "tracker" with Key = Some "at-1" }
+                let! custom =
+                    McpConnect.connect deps owner party { asking "mine" "https://mcp.example/mcp" "notes" with Header = Some "X-Api-Key"; Key = Some "k2" }
+                let! open' = McpConnect.connect deps owner party (asking "mine" (theirs.Origin + "/open") "wiki")
+                Expect.equal [ keyed; custom; open' ] [ Ok (); Ok (); Ok () ] "all three stored"
+                let stored = [ targetOf (SessionScope here) "tracker"; targetOf (UserScope alice) "notes"; targetOf (UserScope alice) "wiki" ]
+                let! servers, _ = McpClient.turnServers opened here party [] stored connections.ResolveNoted
+                Expect.equal
+                    (servers |> List.map (fun s -> McpServerName.value s.Server.Name, s.Auth))
+                    [ "tracker", Some ("Authorization", "Bearer at-1")
+                      "notes", Some ("X-Api-Key", "k2")
+                      "wiki", None ]
+                    "each in its own header, the session's first"
+                let! _, registries, faults = turn connections [ stored.[0]; stored.[2] ]
+                Expect.isEmpty faults "the keyed server took its key, and the open one needed none"
+                Expect.equal (registries |> List.collect ToolRegistry.namespaces |> List.sort) [ "tracker"; "wiki" ] "both answered"
+                theirs.Stop ()
+            }
+
+        testCaseAsync "a name the host or another of hers holds is refused, and so is an address the rule refuses" <|
+            async {
+                let! _, connections = brokered ()
+                let held = targetOf (SessionScope here) "notes"
+                let deps = depsOver connections [ hostServer "github" ] [ held ]
+                let connect scope url name = McpConnect.connect deps owner party (asking scope url name)
+                let! host = connect "mine" "https://mcp.example/mcp" "github"
+                let! other = connect "mine" "https://mcp.example/mcp" "notes"
+                let! same = connect "session" "https://mcp.example/mcp" "notes"
+                let! inward = connect "mine" "https://10.0.0.5/mcp" "inward"
+                let! nameless = connect "mine" "https://mcp.example/mcp" "Not A Name"
+                Expect.equal host (Error "github is already a server this host provides") "the operator's prefix is the operator's"
+                Expect.equal other (Error "notes is already the name of another server here") "two of hers cannot share one"
+                Expect.equal same (Ok ()) "the same name in the same scope is that connection, replaced"
+                Expect.isError inward "a private address the operator did not open"
+                Expect.isError nameless "a name that cannot be a tool prefix"
+            }
+
+        testCaseAsync "a sign-in is begun only for a server that signs in, at endpoints that pass the rule" <|
+            async {
+                let! theirs = startTheirServer ()
+                let! _, connections = brokered ()
+                let! open' = McpConnect.signIn (depsOver connections [] []) owner party (asking "mine" (theirs.Origin + "/open") "wiki")
+                Expect.isError open' "an open server has nothing to sign in to"
+                // The token endpoint's name now answers inward: what the broker would post to.
+                let inward : McpConnect.Route =
+                    fun url ->
+                        if url.EndsWith "/token" then async { return Error (McpUrlRefusal.PrivateHost "10.0.0.5") }
+                        else routeOf opened url
+                let! refused =
+                    McpConnect.signIn { depsOver connections [] [] with Route = inward } owner party (asking "mine" (theirs.Origin + "/mcp") "tracker")
+                Expect.isError refused "refused before the broker is asked"
+                Expect.isFalse (theirs.Asked.Contains "POST /register") "no client was registered for either"
+                theirs.Stop ()
+            }
+
+        testCaseAsync "the routes: no cookie reaches nothing, and a person's write lands in their own scope" <|
+            async {
+                let! theirs = startTheirServer ()
+                let! broker, connections = brokered ()
+                let auth : SessionAuth.Auth =
+                    { Configure = fun _ _ _ _ -> async { return Ok () }
+                      IsAuthenticated = fun req -> (Yession.Host.Interop.headerOf req "cookie").IsSome
+                      IdentityOf =
+                        fun req ->
+                            match Yession.Host.Interop.headerOf req "cookie" with
+                            | Some "who=alice" -> Some { Subject = "alice"; DisplayName = None; Attribution = AttributedUser alice }
+                            | _ -> None
+                      BeginLogin = fun _ -> async { return None }
+                      HandleCallback = fun _ -> async { return Error (500, "not under test") }
+                      Provider = (fun () -> None)
+                      CookieName = "who" }
+                let route = McpConnect.routes (depsOver connections [] []) auth ""
+                let listening =
+                    Fable.NodeExtras.HttpServers.createServer (fun req res ->
+                        if not (route req res) then
+                            res.writeHead (404, [ Fable.NodeExtras.ResponseHeader.ContentType "text/plain" ])
+                            res.``end`` "not found")
+                do! Async.FromContinuations (fun (cont, _, _) -> listening.listen (0, "127.0.0.1", fun () -> cont ()) |> ignore)
+                let base' = sprintf "http://127.0.0.1:%d" (Fable.NodeExtras.HttpServers.serverPort listening)
+                let post headers path (body: McpRequest) =
+                    TestHttp.post headers "application/json" (Codec.toString McpRequest.codec body) (base' + path)
+                let! anonymous = post [] "/mcp/probe" (asking "mine" (theirs.Origin + "/open") "wiki")
+                Expect.equal anonymous.Status 401 "no cookie, no probe"
+                let! probed = post [ "cookie", "who=alice" ] "/mcp/probe" (asking "mine" (theirs.Origin + "/open") "wiki")
+                Expect.equal (Codec.fromString McpProbeAnswered.codec probed.Body) (Ok McpProbeAnswered.Open) "the probe's answer"
+                let! connected = post [ "cookie", "who=alice" ] "/mcp/connect" (asking "mine" (theirs.Origin + "/open") "wiki")
+                Expect.equal connected.Status 200 "stored"
+                let! resolved = broker.Resolve (targetOf (UserScope alice) "wiki")
+                Expect.isOk resolved "under her own scope, which the cookie named and the body did not"
+                let! dropped = post [ "cookie", "who=alice" ] "/mcp/disconnect" { asking "mine" "" "wiki" with Url = None }
+                Expect.equal (Codec.fromString DisconnectAnswered.codec dropped.Body) (Ok { DisconnectAnswered.Existed = true }) "and removed"
+                Expect.equal
+                    (McpConnect.ownerOf { Subject = "x"; DisplayName = None; Attribution = UnattributedAccess })
+                    (Some LocalOwner)
+                    "a deployment that attributes nobody owns its own, as every connection's"
+                listening.close ignore
+                theirs.Stop ()
             }
     ]
 

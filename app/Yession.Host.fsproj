@@ -120,6 +120,8 @@
     <!-- The session as an MCP client (Plan 17, step 3). After Sse.fs (it reuses the frame
          parser) and after Version.fs (its clientInfo says which build is asking). -->
     <Compile Include="McpClient.fs" />
+    <!-- A person adding their own MCP server: probe, connect, sign in, disconnect. -->
+    <Compile Include="McpConnect.fs" />
     <Compile Include="ClaudeConnection.fs" />
     <!-- The provider-neutral `/models` route. After ClaudeConnection.fs only by
          convention — it references nothing in it, which is the property worth keeping. -->

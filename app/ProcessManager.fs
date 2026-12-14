@@ -622,11 +622,15 @@ let connectionsApiFor
                 | Error e -> return Error e
                 | Ok () ->
                     let! outcome = run (broker.Resolve request.Target)
-                    return
-                        outcome
-                        |> Result.map (fun (kind, value) ->
-                            { ControlWire.ConnectionResolveResponse.Kind = kind
-                              ControlWire.ConnectionResolveResponse.Value = value })
+                    match outcome with
+                    | Error e -> return Error e
+                    | Ok (kind, value) ->
+                        let! note = broker.NoteOf request.Target
+                        return
+                            Ok
+                                { ControlWire.ConnectionResolveResponse.Kind = kind
+                                  ControlWire.ConnectionResolveResponse.Value = value
+                                  ControlWire.ConnectionResolveResponse.Note = note }
             }
       Status =
         fun caller ->
