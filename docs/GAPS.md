@@ -131,11 +131,6 @@ The last section holds trust boundaries as sharp as the first section's.
   A person's own server reaches only the turns that person starts
   ([a person may name an MCP url](decisions/2026-12-14-a-person-may-name-an-mcp-url.md)), so its
   descriptions can steer their own turns and nobody else's.
-- **A person's server with no credential cannot say whether that is right.** An open server has
-  none, and so has one whose sign-in was begun and never approved, because the declaration is
-  stored before the sign-in. The Connections row says "no credential" for both rather than
-  calling either one working. A turn finds out at its dial. Signing in again from the row asks
-  for the address again, because the page is sent the host only (a query may hold a key).
 - **A declared MCP server has no confinement, and neither has what it owns** (Plan 16). No srt
   or docker analogue exists for a serial port. The serial provider (`examples/serial`) runs on
   the host with whatever access its user has. Writing to the wrong tty can reflash a board.

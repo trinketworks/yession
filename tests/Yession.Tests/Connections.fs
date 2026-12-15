@@ -280,7 +280,8 @@ let private linearName = McpServerName.create "linear" |> expect
 let private linearServer scope url : McpConnection =
     { Scope = scope
       Server = linearName
-      Endpoint = { Url = url; Header = McpAuthHeader.authorization } }
+      Endpoint = { Url = url; Header = McpAuthHeader.authorization }
+      Auth = McpAuth.SignIn }
 
 let private beginRequest : ControlWire.ConnectionBeginRequest =
     { Target = target (UserScope alice)
@@ -5119,8 +5120,9 @@ let private panelWireTests =
                     [ { Server = server "tracker"
                         Host = "mcp.tracker.example"
                         Scope = "mine"
+                        Auth = McpAuth.SignIn
                         Credential = Some { Kind = OAuthConnection; SignInRequired = Some "expired"; Offline = OfflineChoice.ThisSession } }
-                      { Server = server "docs"; Host = "docs.example.org"; Scope = "session"; Credential = None } ]
+                      { Server = server "docs"; Host = "docs.example.org"; Scope = "session"; Auth = McpAuth.Open; Credential = None } ]
                   Owner = OwnedByUser }
             Expect.equal
                 (Codec.toString Reads.mcpPanel panel |> Codec.fromString Reads.mcpPanel |> expect)

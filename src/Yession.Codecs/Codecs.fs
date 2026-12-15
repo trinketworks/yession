@@ -273,6 +273,16 @@ module Codec =
                   Yession.Domain.Access.McpEndpoint.Header =
                     get.Required.Field "header" (viaSmartCtor Yession.Domain.Access.McpAuthHeader.create Decode.string) }) }
 
+    /// What a person's MCP server asks for (`McpAuth`), by its word.
+    let mcpAuth : Codec<Yession.Domain.Access.McpAuth> =
+        { Encode = Yession.Domain.Access.McpAuth.word >> Encode.string
+          Decode =
+            Decode.string
+            |> Decode.andThen (fun word ->
+                match Yession.Domain.Access.McpAuth.ofWord word with
+                | Some auth -> Decode.succeed auth
+                | None -> Decode.fail (sprintf "unknown MCP auth '%s' (expected open, key or sign-in)" word)) }
+
     /// The operator's `mcp-people` hosts, as a sign-in carries them to the broker and the
     /// broker keeps them with the grant (`OAuthGrant.People`): what it judges a person's
     /// token and registration endpoints by, on every post. Each host is read as the profile

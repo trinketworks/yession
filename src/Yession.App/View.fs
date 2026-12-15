@@ -1039,7 +1039,9 @@ module View =
 
     /// One of the person's own MCP servers under one reach, as Claude's row is: its name, the
     /// host it answers at and where it reaches, its state, and under its `⋮` the offline choice
-    /// and Disconnect. A server with no credential is used as it is.
+    /// and Disconnect. Its state is its credential's, and with none, what it was added as: an
+    /// open server is connected, and one whose key or sign-in never arrived is signed out, with
+    /// the way to give it one.
     let private mcpRow (dispatch: ClientMsg -> unit) (manage: (ConnectedService * string) option) (owner: SharedOwner) (pending: Pending<McpExpectation>) (row: McpRow) : TemplateResult =
         let name = McpServerName.value row.Server
         let service = ConnectedService.Mcp row.Server
@@ -1052,20 +1054,26 @@ module View =
             match row.Credential, going with
             | Some credential, _ -> rowStatus credential going
             | None, Some _ -> html $"""<span class="{Style.statusWait}" data-connection-wait="disconnecting">{Icon.spinLead}{Dom.Text.disconnecting}</span>"""
-            // Said, not judged: an open server has none, and so has one whose sign-in was
-            // begun and never approved. The page cannot tell the two apart, so it says what
-            // both are rather than calling either one working.
-            | None, None -> html $"""<span class="{Style.small}" data-mcp-no-credential>no credential</span>"""
+            | None, None when McpRow.signedOut row ->
+                html $"""<span class="{Style.statusErr}"><span class="{Style.statusDot}"></span>{Dom.Text.signedOutStatus}</span>"""
+            | None, None -> html $"""<span class="{Style.statusOk}"><span class="{Style.statusDot}"></span>connected</span>"""
+        let again (words: string) =
+            html $"""
+                <div class="{Style.settingsActions}">
+                  <button type="button" class="{Style.btn}" data-mcp-sign-in-again="{name}"
+                          @click={Ev(fun _ -> dispatch (SignInAgainMsg (service, row.Scope)))}>{words}</button>
+                </div>"""
         let why =
             match row.Credential |> Option.bind (fun credential -> credential.SignInRequired), going with
+            | _, Some _ -> Lit.nothing
             | Some reason, None ->
                 html $"""
                     <details class="{Style.detailNote}" data-mcp-signin-required="{name}" data-detail="credential">{credentialReason reason}</details>
-                    <div class="{Style.settingsActions}">
-                      <button type="button" class="{Style.btn}" data-mcp-sign-in-again="{name}"
-                              @click={Ev(fun _ -> dispatch (SignInAgainMsg (service, row.Scope)))}>{Dom.Text.signInAgain}</button>
-                    </div>"""
-            | _ -> Lit.nothing
+                    {again Dom.Text.signInAgain}"""
+            // Added, and its key or sign-in never arrived: the first one, not "again".
+            | None, None when McpRow.signedOut row ->
+                again (if McpRow.asks row = McpAuth.Key then "Add key" else "Sign in")
+            | None, None -> Lit.nothing
         let offline =
             match row.Credential with
             | Some credential when offersOffline row.Scope (Some owner) ->
@@ -1094,6 +1102,20 @@ module View =
               </div>
               {going |> Option.map (rowLate false) |> Option.defaultValue Lit.nothing}
             </div>"""
+
+    /// Where a key goes, said as the request will carry it (`McpAuthHeader.carry`): after
+    /// `Bearer` in `Authorization`, or as the whole value of any other header. `typed` is the
+    /// header field as typed, blank for `Authorization`.
+    let private sentAs (typed: string) : string =
+        // A header the session would refuse is still said as typed: the refusal is the Add's.
+        let name, value =
+            match typed.Trim () with
+            | "" -> McpAuthHeader.carry McpAuthHeader.authorization "…"
+            | raw ->
+                match McpAuthHeader.create raw with
+                | Ok header -> McpAuthHeader.carry header "…"
+                | Error _ -> raw, "…"
+        sprintf "Sent as %s: %s" name value
 
     /// A server being added, on its sheet: the address, what the server at it wants, then the
     /// name, the reach and whatever it asks for (nothing, a key, or a sign-in in another tab).
@@ -1140,12 +1162,26 @@ module View =
                     <div class="{Style.settingsActions}">
                       <button type="button" class="{Style.btnPrimary}" data-mcp-add @click={Ev(fun _ -> dispatch (McpPressedMsg McpPress.Add))}>{words}</button>
                     </div>"""
+        // The key's field, and the line saying where it goes, which its field is described by.
+        let keyField (help: string option) =
+            let described = if help.IsSome then "mcp-key-help" else ""
+            let line =
+                match help with
+                | Some words -> html $"""<span id="mcp-key-help" class="{Style.small}" data-mcp-key-help>{words}</span>"""
+                | None -> Lit.nothing
+            html $"""
+                <label class="{Style.label}" for="mcp-key">key</label>
+                <input id="mcp-key" type="password" class="{Style.field}" data-mcp-key autocomplete="off"
+                       aria-describedby="{described}"
+                       .value={mcp.Key}
+                       @input={EvVal(fun v -> dispatch (McpKeyTyped v))} />
+                {line}"""
         let found (url: string) (report: Codecs.McpProbeReport) =
             // An address is stored as written, unsealed, so one that may carry a key is said
             // before it is stored.
             let keyWarning =
                 if report.KeyInAddress then
-                    html $"""<span class="{Style.small}" role="note" data-mcp-key-in-address>This address has a query, and it is stored as written, not sealed. If it holds a key, take the key out and give it as a key.</span>"""
+                    html $"""<span class="{Style.small}" role="note" data-mcp-key-in-address>The query is stored as written. Put any key in the Key field.</span>"""
                 else Lit.nothing
             let shown = html $"""<span class="{Style.cls [ Style.small; "min-w-0 truncate" ]}" data-mcp-checked>{url}</span>"""
             let again =
@@ -1162,12 +1198,9 @@ module View =
                     {shown}
                     <span class="{Style.small}" data-mcp-found="key">Wants a key.</span>
                     {keyWarning}{nameAndReach}
-                    <label class="{Style.label}" for="mcp-key">key</label>
-                    <input id="mcp-key" type="password" class="{Style.field}" data-mcp-key autocomplete="off"
-                           .value={mcp.Key}
-                           @input={EvVal(fun v -> dispatch (McpKeyTyped v))} />
+                    {keyField (Some (sentAs mcp.Header))}
                     <details class="{Style.detailNote}" data-mcp-header-form>
-                      <summary class="{Style.detailSummary}">sent in another header</summary>
+                      <summary class="{Style.detailSummary}">use another header</summary>
                       <label class="{Style.label} pt-2" for="mcp-header">header</label>
                       <input id="mcp-header" type="text" class="{Style.field}" data-mcp-header placeholder="Authorization"
                              autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false"
@@ -1198,6 +1231,18 @@ module View =
             | McpAddStep.Address -> address false
             | McpAddStep.Probing _ -> address true
             | McpAddStep.Found (url, report) -> found url report
+            // From a row: its key asked for, or its sign-in being begun.
+            | McpAddStep.Again (server, _, McpAuth.Key) ->
+                html $"""
+                    <span class="{Style.small}" data-mcp-again="key">A new key for {server}. It replaces the one it has.</span>
+                    {keyField None}
+                    {addButton "Save key"}"""
+            | McpAddStep.Again (server, _, _) ->
+                if Pending.inFlight mcp.Pending then busy "starting the sign-in…"
+                else
+                    html $"""
+                        <span class="{Style.small}" data-mcp-again="sign-in">Sign in to {server}.</span>
+                        {addButton "Sign in"}"""
             | McpAddStep.Approving (authorizeUrl, server, _) ->
                 html $"""
                     <span class="{Style.small}">Approve {server} in the tab this opens. It shows here once you have.</span>
@@ -1359,7 +1404,8 @@ module View =
         | _, GitHubAwaitingApproval _ -> ConnectSheet.Open ConnectedService.GitHub
         | ClaudeIdle, GitHubIdle ->
             match model.Mcp.Step with
-            | McpAddStep.Approving _ -> ConnectSheet.AddMcp
+            | McpAddStep.Approving _
+            | McpAddStep.Again _ -> ConnectSheet.AddMcp
             | McpAddStep.Address
             | McpAddStep.Probing _
             | McpAddStep.Found _ -> model.Connect

@@ -295,7 +295,7 @@ module Dom =
         /// Why the last write on an MCP row, or on the sheet adding one, was refused.
         let mcpError = "data-mcp-error"
         /// The host an MCP row's server answers at, valued by its name; and the way to sign
-        /// in to it again.
+        /// in to it again, or to give it the key or sign-in it never got.
         let mcpHost = "data-mcp-host"
         let mcpSignInAgain = "data-mcp-sign-in-again"
         /// The connect sheet adding a server: its address and the Check that asks the server
@@ -313,6 +313,10 @@ module Dom =
         let mcpAdd = "data-mcp-add"
         let mcpAuthorize = "data-mcp-authorize"
         let mcpOtherAddress = "data-mcp-other-address"
+        /// The line under the key saying the header it is sent in; and the sheet opened from a
+        /// row, valued by what it asks for ("key" | "sign-in"), with no address to type.
+        let mcpKeyHelp = "data-mcp-key-help"
+        let mcpAgain = "data-mcp-again"
         /// The device code a person has to type into github.com, and the control that puts
         /// it on the clipboard. The code's hook is also the KEY its copy is remembered
         /// under (`ClientModel.Copied`): one name for the box, whichever half is asking.

@@ -158,6 +158,7 @@ let panelFor
                     { McpRow.Server = server.Server
                       Host = McpEndpoint.hostOf server.Endpoint.Url |> Option.defaultValue server.Endpoint.Url
                       Scope = scope
+                      Auth = server.Auth
                       Credential = held |> List.tryFind (fun status -> status.Id = id) |> CredentialRow.ofStatus }))
             // By name, then this session's before theirs: the order a turn's precedence
             // reads them in (`McpConnection.scopesFor`).
@@ -196,40 +197,62 @@ type Deps =
       Declared : unit -> McpConnection list
       Connections : ControlClient.SessionConnections }
 
+/// The id a write names: its server's name under the reach it asks for.
+let private targetOf (deps: Deps) (owner: CredentialOwner) (body: McpRequest) : Result<McpServerName * McpReach, string> =
+    match body.Name with
+    | None -> Error "missing name"
+    | Some rawName ->
+        match McpServerName.create rawName, reachOf deps.SessionId body.Scope with
+        | Error e, _
+        | _, Error e -> Error e
+        | Ok server, Ok reach -> Ok (server, reach)
+
+/// The server a write names as it is declared now, if it is: what a write with no address is
+/// about. A row's "sign in again" and a new key for a server already added send the name and
+/// the reach and no address, so the page is never asked for, nor sent, an address it has.
+let private declaredOf (deps: Deps) (owner: CredentialOwner) (server: McpServerName) (reach: McpReach) : McpConnection option =
+    let target = McpConnection.id (McpConnection.add owner reach server { Url = ""; Header = McpAuthHeader.authorization } McpAuth.Open)
+    deps.Declared () |> List.tryFind (fun held -> McpConnection.id held = target)
+
 /// The connection a write names, admitted: a name, an address the rule allows, and a name
-/// nobody this person reaches holds.
+/// nobody this person reaches holds. The address is the one written, or with none, the one
+/// the server is declared at.
 let private admitted
     (deps: Deps)
     (owner: CredentialOwner)
     (party: CredentialFor)
     (body: McpRequest)
-    (header: McpAuthHeader)
+    (header: McpAuthHeader option)
+    (auth: McpAuth)
     : Result<McpConnection, string> =
-    match body.Name, body.Url with
-    | None, _ -> Error "missing name"
-    | _, None -> Error "missing url"
-    | Some rawName, Some url ->
-        match McpServerName.create rawName, reachOf deps.SessionId body.Scope with
-        | Error e, _ -> Error e
-        | _, Error e -> Error e
-        | Ok server, Ok reach ->
-            let connection = McpConnection.add owner reach server { Url = url.Trim (); Header = header }
+    targetOf deps owner body
+    |> Result.bind (fun (server, reach) ->
+        let held = declaredOf deps owner server reach
+        let endpoint =
+            match body.Url |> Option.map (fun url -> url.Trim ()), held with
+            | Some url, _ -> Ok { Url = url; Header = header |> Option.defaultValue McpAuthHeader.authorization }
+            | None, Some held -> Ok { held.Endpoint with Header = header |> Option.defaultValue held.Endpoint.Header }
+            | None, None -> Error "missing url"
+        endpoint
+        |> Result.bind (fun endpoint ->
+            let connection = McpConnection.add owner reach server endpoint auth
             let target = McpConnection.id connection
             McpResolution.admit deps.Policy (taken deps.SessionId party deps.Host (deps.Declared ()) target) connection
             |> Result.mapError McpRefusal.describe
-            |> Result.map (fun () -> connection)
+            |> Result.map (fun () -> connection)))
 
 /// Declare an open server, or one that takes a key, and store the key as its credential. The
 /// declaration goes first: a changed address drops the credential stored for the old one, and
-/// the key given here is for the new. With no key, a credential already stored for the same
-/// address is kept.
+/// the key given here is for the new. With a key it is declared as one that takes a key, and
+/// with none as open: the page sends none only for a server that answered without one. With
+/// no address, it is a new key for the server as declared, so a key is required.
 let connect (deps: Deps) (owner: CredentialOwner) (party: CredentialFor) (body: McpRequest) : Async<Result<unit, string>> =
     async {
         let header =
             match body.Header |> Option.map (fun h -> h.Trim ()) with
             | None
-            | Some "" -> Ok McpAuthHeader.authorization
-            | Some raw -> McpAuthHeader.create raw
+            | Some "" -> Ok None
+            | Some raw -> McpAuthHeader.create raw |> Result.map Some
         let key =
             match body.Key |> Option.map (fun k -> k.Trim ()) with
             | None -> Ok None
@@ -238,8 +261,9 @@ let connect (deps: Deps) (owner: CredentialOwner) (party: CredentialFor) (body: 
         match header, key with
         | Error e, _
         | _, Error e -> return Error e
+        | Ok _, Ok None when body.Url.IsNone -> return Error "missing key"
         | Ok header, Ok key ->
-            match admitted deps owner party body header with
+            match admitted deps owner party body header (if key.IsSome then McpAuth.Key else McpAuth.Open) with
             | Error e -> return Error e
             | Ok connection ->
                 match! deps.Connections.PutMcpServer connection with
@@ -250,7 +274,8 @@ let connect (deps: Deps) (owner: CredentialOwner) (party: CredentialFor) (body: 
                     | Some key -> return! deps.Connections.Put (McpConnection.id connection) key
     }
 
-/// Declare a server that signs in by OAuth, and begin signing in to it. The server is asked
+/// Declare a server that signs in by OAuth, and begin signing in to it: at the address written,
+/// or with none, at the one it is declared at (a row's "sign in again"). The server is asked
 /// again here, not taken from the page: what is begun is what this session found. It is
 /// declared before the flow begins, because the broker binds the flow to the address the
 /// declaration says (`McpConnection.boundUrl`) and keeps the grant only while it says it.
@@ -265,7 +290,7 @@ let signIn
     (body: McpRequest)
     : Async<Result<ControlWire.ConnectionBeginResponse, string>> =
     async {
-        match admitted deps owner party body McpAuthHeader.authorization with
+        match admitted deps owner party body (Some McpAuthHeader.authorization) McpAuth.SignIn with
         | Error e -> return Error e
         | Ok connection ->
             match! probe deps.Policy deps.Route connection.Endpoint.Url with
@@ -288,12 +313,10 @@ let signIn
 /// Remove a person's server: the Manager takes its declaration and its credential together.
 let disconnect (deps: Deps) (owner: CredentialOwner) (body: McpRequest) : Async<Result<bool, string>> =
     async {
-        match body.Name |> Option.map McpServerName.create, reachOf deps.SessionId body.Scope with
-        | None, _ -> return Error "missing name"
-        | Some (Error e), _
-        | _, Error e -> return Error e
-        | Some (Ok server), Ok reach ->
-            let connection = McpConnection.add owner reach server { Url = ""; Header = McpAuthHeader.authorization }
+        match targetOf deps owner body with
+        | Error e -> return Error e
+        | Ok (server, reach) ->
+            let connection = McpConnection.add owner reach server { Url = ""; Header = McpAuthHeader.authorization } McpAuth.Open
             return! deps.Connections.Disconnect (McpConnection.id connection)
     }
 

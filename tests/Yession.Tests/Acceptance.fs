@@ -950,10 +950,13 @@ let private uiChecklistTests =
             { Server = tracker
               Host = "mcp.tracker.example"
               Scope = scope
+              Auth = McpAuth.Key
               Credential = Some { Kind = StaticConnection; SignInRequired = signIn; Offline = OfflineChoice.Off } }
         let withMcp (owner: SharedOwner) (rows: McpRow list) (model: ClientModel) : ClientModel =
             { model with Mcp = { model.Mcp with Status = Some { Rows = rows; Owner = owner } } }
         let going (scope: string) : McpExpectation = { Server = "tracker"; Scope = scope; Connected = false; Credential = false }
+        let mcpWrites (effects: ClientEffect list) =
+            effects |> List.choose (function ClientEffect.Mcp call -> Some call | _ -> None)
 
         testCase "a person's own MCP server has a row in the list, named and placed" <| fun () ->
             let html = representativeModel |> withMcp OwnedByUser [ mcpRow "mine" None ] |> Support.render
@@ -972,12 +975,32 @@ let private uiChecklistTests =
             Expect.stringContains html "mcp.tracker.example · everyone in this session" "it says where it reaches"
             Expect.isFalse (html.Contains Dom.Hooks.mcpOffline) "a session's own needs no grant"
 
-        testCase "an MCP server with no credential says so, and offers no offline choice" <| fun () ->
-            let html = representativeModel |> withMcp OwnedByUser [ { mcpRow "mine" None with Credential = None } ] |> Support.render
-            Expect.stringContains html (Dom.attr Dom.Hooks.mcpConnected "tracker") "it is listed"
-            Expect.stringContains html "no credential" "and says what it has, not whether that works"
+        /// The rendered row of the one server listed, alone.
+        let onlyRow (row: McpRow) : string =
+            let html = representativeModel |> withMcp OwnedByUser [ row ] |> Support.render
+            let start = html.IndexOf (Dom.attr Dom.Hooks.mcpConnected "tracker")
+            let ends = html.IndexOf (Dom.Hooks.mcpManage, start)
+            html.Substring (start, ends - start)
+
+        testCase "an open MCP server with no credential is not called signed out" <| fun () ->
+            let row = onlyRow { mcpRow "mine" None with Auth = McpAuth.Open; Credential = None }
+            Expect.isFalse (row.Contains Dom.Text.signedOutStatus) "it needs nothing it lacks"
+
+        testCase "an open MCP server offers no way to sign in to it" <| fun () ->
+            let row = onlyRow { mcpRow "mine" None with Auth = McpAuth.Open; Credential = None }
+            Expect.isFalse (row.Contains Dom.Hooks.mcpSignInAgain) "there is nothing to sign in to"
+
+        testCase "an MCP server whose sign-in never arrived reads signed out" <| fun () ->
+            let row = onlyRow { mcpRow "mine" None with Auth = McpAuth.SignIn; Credential = None }
+            Expect.stringContains row Dom.Text.signedOutStatus "it is not working, and the row does not say it is"
+
+        testCase "an MCP server whose key never arrived offers the way to give it one" <| fun () ->
+            let row = onlyRow { mcpRow "mine" None with Auth = McpAuth.Key; Credential = None }
+            Expect.stringContains row (Dom.attr Dom.Hooks.mcpSignInAgain "tracker") "the way in is on its row"
+
+        testCase "an MCP server with no credential offers no offline choice" <| fun () ->
+            let html = representativeModel |> withMcp OwnedByUser [ { mcpRow "mine" None with Auth = McpAuth.Open; Credential = None } ] |> Support.render
             Expect.isFalse (html.Contains Dom.Hooks.mcpOffline) "there is no credential to grant"
-            Expect.stringContains html (Dom.attr Dom.Hooks.mcpDisconnect "tracker") "it can still be removed"
 
         testCase "an MCP server that needs signing in again says so, why, and the way to" <| fun () ->
             let model = representativeModel |> withMcp OwnedByUser [ mcpRow "session" (Some "the token has expired") ]
@@ -986,10 +1009,35 @@ let private uiChecklistTests =
             Expect.stringContains html "the token has expired" "in the server's own words"
             Expect.stringContains html Dom.Text.signedOutStatus "and its state says it is signed out"
             Expect.stringContains html (Dom.attr Dom.Hooks.mcpSignInAgain "tracker") "with the way back in"
-            let again, effects = ClientModel.update (SignInAgainMsg (ConnectedService.Mcp tracker, "session")) model
-            Expect.equal again.Connect ConnectSheet.AddMcp "which opens the sheet adding a server"
-            Expect.equal (again.Mcp.Name, again.Mcp.NameTyped, again.Mcp.Scope) ("tracker", true, "session") "under its name and reach"
-            Expect.isTrue (List.contains (ClientEffect.Move DomMove.FocusConnectSheet) effects) "and the keyboard goes there"
+
+        testCase "signing in again to a server that takes a key asks for the key, not the address" <| fun () ->
+            let model = representativeModel |> withMcp OwnedByUser [ mcpRow "session" (Some "the server refused the key (401)") ]
+            let again, _ = ClientModel.update (SignInAgainMsg (ConnectedService.Mcp tracker, "session")) model
+            Expect.equal (again.Connect, again.Mcp.Step) (ConnectSheet.AddMcp, McpAddStep.Again ("tracker", "session", McpAuth.Key)) "the sheet asks for its key"
+
+        testCase "a new key from a row is sent for the server by name, with no address" <| fun () ->
+            let model = representativeModel |> withMcp OwnedByUser [ mcpRow "session" (Some "the server refused the key (401)") ]
+            let again = ClientModel.update (SignInAgainMsg (ConnectedService.Mcp tracker, "session")) model |> fst
+            let keyed = ClientModel.update (McpKeyTyped "sk-2") again |> fst
+            let _, effects = ClientModel.update (McpPressedMsg McpPress.Add) keyed
+            Expect.equal
+                (mcpWrites effects |> List.map (fun call -> call.Action, call.Request.Name, call.Request.Url, call.Request.Key))
+                [ McpAction.Connect, Some "tracker", None, Some "sk-2" ]
+                "the session finds its address"
+
+        testCase "signing in again to a server that signs in begins it at once, with no address" <| fun () ->
+            let signsIn = { mcpRow "session" None with Auth = McpAuth.SignIn; Credential = Some { Kind = OAuthConnection; SignInRequired = Some "expired"; Offline = OfflineChoice.Off } }
+            let model = representativeModel |> withMcp OwnedByUser [ signsIn ]
+            let _, effects = ClientModel.update (SignInAgainMsg (ConnectedService.Mcp tracker, "session")) model
+            Expect.equal
+                (mcpWrites effects |> List.map (fun call -> call.Action, call.Request.Name, call.Request.Scope, call.Request.Url))
+                [ McpAction.SignIn, Some "tracker", "session", None ]
+                "one sign-in, by name and reach"
+
+        testCase "signing in again from a row puts the keyboard on the sheet" <| fun () ->
+            let model = representativeModel |> withMcp OwnedByUser [ mcpRow "session" (Some "expired") ]
+            let _, effects = ClientModel.update (SignInAgainMsg (ConnectedService.Mcp tracker, "session")) model
+            Expect.isTrue (List.contains (ClientEffect.Move DomMove.FocusConnectSheet) effects) "where it asks"
 
         testCase "an MCP server being disconnected says so on its own row only" <| fun () ->
             let other = { mcpRow "mine" None with Server = McpServerName.create "wiki" |> expect }
@@ -1029,8 +1077,6 @@ let private uiChecklistTests =
         // --- adding a server, on the connect sheet ---------------------------------------
         // The address first; what the server wants decides what is asked next.
 
-        let mcpWrites (effects: ClientEffect list) =
-            effects |> List.choose (function ClientEffect.Mcp call -> Some call | _ -> None)
         let adding (model: ClientModel) =
             ClientModel.update (ConnectSheetMsg ConnectSheet.AddMcp) model |> fst
         let probed (url: string) (answered: Codecs.McpProbeAnswered) (keyInAddress: bool) (model: ClientModel) =
@@ -1146,6 +1192,14 @@ let private uiChecklistTests =
             Expect.equal declared.Connect ConnectSheet.AddMcp "its declaration is not the sign-in"
             let signedIn, _ = ClientModel.update (McpStatusMsg { Rows = [ mcpRow "mine" None ]; Owner = OwnedByUser }) declared
             Expect.equal (signedIn.Connect, signedIn.Mcp.Step) (ConnectSheet.Closed, McpAddStep.Address) "a working credential is"
+
+        testCase "the key's line says the header it is sent in" <| fun () ->
+            let found, _ = probed "https://mcp.tracker.example/mcp" (Codecs.McpProbeAnswered.KeyNeeded "no sign-in metadata") false representativeModel
+            let other = ClientModel.update (McpHeaderTyped "X-Api-Key") found |> fst
+            Expect.equal
+                ([ found; other ] |> List.map (fun model -> (Support.render model).Contains "Sent as Authorization: Bearer …", (Support.render model).Contains "Sent as X-Api-Key: …"))
+                [ true, false; false, true ]
+                "a bearer token by default, the whole value in another header"
 
         testCase "an address that may hold a key is said before it is stored" <| fun () ->
             let found, _ = probed "https://mcp.tracker.example/mcp?key=abc" Codecs.McpProbeAnswered.Open true representativeModel

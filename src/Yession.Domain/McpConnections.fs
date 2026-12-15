@@ -463,8 +463,43 @@ type McpReach =
     | AllMySessions
     | ThisSession of SessionId
 
+/// What a person's server asks for, as it was added: nothing (it answers as it is), a key, or
+/// a sign-in by OAuth. Kept on the declaration because a server with no credential is
+/// otherwise two things nobody can tell apart: an open server, which works, and one whose
+/// sign-in was begun and never approved, which does not. It is also how the page knows what
+/// "sign in again" means for a row without asking the person for the address again.
+[<RequireQualifiedAccess>]
+type McpAuth =
+    | Open
+    | Key
+    | SignIn
+
+module McpAuth =
+
+    /// The word for each, on the wire and in the store.
+    let word (auth: McpAuth) : string =
+        match auth with
+        | McpAuth.Open -> "open"
+        | McpAuth.Key -> "key"
+        | McpAuth.SignIn -> "sign-in"
+
+    let ofWord (word: string) : McpAuth option =
+        match word with
+        | "open" -> Some McpAuth.Open
+        | "key" -> Some McpAuth.Key
+        | "sign-in" -> Some McpAuth.SignIn
+        | _ -> None
+
+    /// What a server with this credential asks for: the credential says, when there is one (a
+    /// sign-in's grant or a key), and the declaration says when there is none.
+    let ofCredential (declared: McpAuth) (kind: ConnectionKind option) : McpAuth =
+        match kind with
+        | Some OAuthConnection -> McpAuth.SignIn
+        | Some StaticConnection -> McpAuth.Key
+        | None -> declared
+
 /// One of a person's MCP servers, value-free: the scope it is declared in, the name its tools
-/// are prefixed with, and where it answers. The Manager keeps it unencrypted, apart from any
+/// are prefixed with, where it answers, and what it asks for. The Manager keeps it unencrypted, apart from any
 /// credential, and every launch reading its scope is sent it on the status leg
 /// (`ConnectionStatusList.McpServers`), so where a server answers is known without a turn.
 /// The credential, if it has one (an open server has none), is an ordinary connection under
@@ -473,7 +508,8 @@ type McpReach =
 type McpConnection =
     { Scope : SecretScope
       Server : McpServerName
-      Endpoint : McpEndpoint }
+      Endpoint : McpEndpoint
+      Auth : McpAuth }
 
 module McpConnection =
 
@@ -508,13 +544,14 @@ module McpConnection =
     /// is what keeps a peer from naming a url at all: `CredentialOwner.ofPrincipal` gives a peer
     /// none. "This session only" is stored under the session's scope, which is the session's
     /// rather than the person's, the same as a session-scoped Claude or GitHub sign-in.
-    let add (owner: CredentialOwner) (reach: McpReach) (server: McpServerName) (endpoint: McpEndpoint) : McpConnection =
+    let add (owner: CredentialOwner) (reach: McpReach) (server: McpServerName) (endpoint: McpEndpoint) (auth: McpAuth) : McpConnection =
         { Scope =
             match reach with
             | McpReach.AllMySessions -> CredentialOwner.scope owner
             | McpReach.ThisSession sessionId -> SessionScope sessionId
           Server = server
-          Endpoint = endpoint }
+          Endpoint = endpoint
+          Auth = auth }
 
     /// The scopes a party's turn in a session reaches, most specific first: the session's own,
     /// then the party's own if they are somebody verified, then the deployment's. The order

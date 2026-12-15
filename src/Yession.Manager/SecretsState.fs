@@ -295,12 +295,17 @@ module SecretsCodec =
                 Encode.object
                     [ "scope", secretScope.Encode server.Scope
                       "server", Codec.mcpServerName.Encode server.Server
-                      "endpoint", Codec.mcpEndpoint.Encode server.Endpoint ]
+                      "endpoint", Codec.mcpEndpoint.Encode server.Endpoint
+                      "auth", Codec.mcpAuth.Encode server.Auth ]
           Decode =
             Decode.object (fun get ->
                 { McpConnection.Scope = get.Required.Field "scope" secretScope.Decode
                   McpConnection.Server = get.Required.Field "server" Codec.mcpServerName.Decode
-                  McpConnection.Endpoint = get.Required.Field "endpoint" Codec.mcpEndpoint.Decode }) }
+                  McpConnection.Endpoint = get.Required.Field "endpoint" Codec.mcpEndpoint.Decode
+                  // Absent from a declaration written before servers said what they ask
+                  // for: read as open. A credential it has still says what it is
+                  // (`McpAuth.ofCredential`); only one with none reads as working.
+                  McpConnection.Auth = get.Optional.Field "auth" Codec.mcpAuth.Decode |> Option.defaultValue McpAuth.Open }) }
 
     /// The declarations in a file or a frame, each read on its own: one this build cannot read
     /// (a header a newer build admits) is passed over rather than refusing the rest, and with
