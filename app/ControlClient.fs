@@ -269,6 +269,10 @@ type SessionConnections =
       /// they are away. Refused unless the owner is signed in here, and for any connection
       /// that is not a person's.
       SetOffline : ConnectionId -> OfflineChoice -> Async<Result<unit, string>>
+      /// Declare one of a person's MCP servers, or change where it answers. It comes back on
+      /// the status leg (`ConnectionStatusList.McpServers`); a changed address drops the
+      /// credential stored for the old one.
+      PutMcpServer : McpConnection -> Async<Result<unit, string>>
       Resolve : ConnectionId -> Async<Result<ConnectionKind * string, string>>
       /// `Resolve`, with the note the credential was begun with (`ConnectionResolveResponse.Note`):
       /// a person's OAuth MCP server's address, which its token alone does not say. One
@@ -312,6 +316,11 @@ let connections (endpoint: ControlEndpoint) (secret: string) : SessionConnection
         fun target choice ->
             post ControlRoute.SetConnectionOffline
                 (ControlWire.toString ControlWire.connectionOfflineRequest { Target = target; Choice = choice })
+                (fun _ -> Ok ())
+      PutMcpServer =
+        fun server ->
+            post ControlRoute.PutMcpServer
+                (ControlWire.toString ControlWire.mcpServerPutRequest { Server = server })
                 (fun _ -> Ok ())
       Resolve =
         fun target ->

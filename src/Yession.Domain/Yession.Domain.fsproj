@@ -119,6 +119,9 @@
          them to the host's for one party's turn. After Mcp.fs (the host's servers) and
          Connections.fs (owners and scopes). -->
     <Compile Include="McpConnections.fs" />
+    <!-- The connection-status frame: credential rows and MCP server declarations. After
+         McpConnections.fs, whose declarations it carries. -->
+    <Compile Include="ConnectionStatusList.fs" />
     <!-- The agent's tools as data (Plan 16, part A). Depends on nothing but Thoth: a
          descriptor is a name, a schema and a namespace, and knows nothing of sessions. -->
     <Compile Include="Tools.fs" />

@@ -503,8 +503,10 @@ let connectionsApiFor
     (audit: SecretStore.Audit.Sink)
     (store: SecretStore.Partition<ConnectionId, ConnectionMetadata>)
     (offline: SecretStore.OfflineGrants)
-    // A grant changes what launches may read, so every launch's status frame is sent again.
-    (grantChanged: unit -> unit)
+    (mcpServers: SecretStore.McpServers)
+    // A grant changes what launches may read, and a declared server what their frames say,
+    // so every launch's status frame is sent again.
+    (statusChanged: unit -> unit)
     (broker: Broker.BrokerService)
     : Control.ConnectionsApi =
     let authorize (caller: Control.ControlCaller) (action: ConnectionAction) (target: ConnectionId) =
@@ -612,8 +614,27 @@ let connectionsApiFor
                                     | Some (OfflineGrant.Sessions _) -> "sessions"
                                     | Some OfflineGrant.AllMySessions -> "all"
                                 audit (SecretStore.Audit.connectionOffline caller.SessionId request.Target said)
-                                grantChanged ()
+                                statusChanged ()
                                 return Ok ()
+            }
+      // Permitted where connecting the server's credential is: declaring a server in a scope
+      // is connecting something there. Whether a person may name this url (`McpPeoplePolicy`)
+      // and whether the name is free are the session's to ask before it declares, with the
+      // profile it read and the servers it has; every turn asks the policy again, and every
+      // dial (`McpDial`). This stores what a caller entitled to the scope said.
+      PutMcpServer =
+        fun caller request ->
+            async {
+                let id = McpConnection.id request.Server
+                match authorize caller ConnectCredential id with
+                | Error e -> return Error e
+                | Ok () ->
+                    match! mcpServers.Put request.Server with
+                    | Error e -> return Error (Control.SecretsFailed e)
+                    | Ok () ->
+                        audit (SecretStore.Audit.mcpServerDeclared caller.SessionId id)
+                        statusChanged ()
+                        return Ok ()
             }
       Resolve =
         fun caller request ->
@@ -644,11 +665,23 @@ let connectionsApiFor
             //
             // Plus each connection bound here on its owner's offline grant, by itself: the
             // grant is for that connection, not for everything its owner holds.
-            let readable =
-                SecretStore.SecretResolution.scopesFor caller.SessionId caller.Users caller.Local
-                |> List.collect (fun scope -> store.List scope |> List.map (fun m -> m.Id))
+            let scopes = SecretStore.SecretResolution.scopesFor caller.SessionId caller.Users caller.Local
+            let readable = scopes |> List.collect (fun scope -> store.List scope |> List.map (fun m -> m.Id))
             let offlineOnly = caller.Offline |> Set.toList |> List.filter (fun id -> not (List.contains id readable))
-            broker.StatusOf (OfflineGrant.here caller.SessionId caller.Members) (readable @ offlineOnly) }
+            // The servers declared in the same scopes, and each one whose credential is bound
+            // here on its owner's offline grant: the same set a turn could spend a credential
+            // of, so a frame never names a server the launch cannot use.
+            let servers =
+                (scopes |> List.collect mcpServers.List)
+                @ (offlineOnly
+                   |> List.map (fun id -> id.Scope)
+                   |> List.distinct
+                   |> List.collect mcpServers.List
+                   |> List.filter (fun server -> List.contains (McpConnection.id server) offlineOnly))
+            async {
+                let! statuses = broker.StatusOf (OfflineGrant.here caller.SessionId caller.Members) (readable @ offlineOnly)
+                return { Connections = statuses; McpServers = servers }
+            } }
 
 /// The connections a launch of `sessionId` may resolve on their owners' offline grants: the
 /// stored grants read against the session's stored members. What `resolveCaller` puts on
@@ -1104,7 +1137,7 @@ let createWithUi
     let connectionsApi : Control.ConnectionsApi option =
         match secretStore, broker with
         | Some store, Some b ->
-            Some (connectionsApiFor audit store.Connections store.Offline (fun () -> broadcastConnections.Value ()) b)
+            Some (connectionsApiFor audit store.Connections store.Offline store.McpServers (fun () -> broadcastConnections.Value ()) b)
         | _ -> None
 
     broadcastConnections.Value <-

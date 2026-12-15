@@ -278,6 +278,14 @@ let private flowTests =
 
 // --- Pure: wire codecs ---------------------------------------------------------------------
 
+let private linearName = McpServerName.create "linear" |> expect
+
+/// A person's MCP server called linear, declared in `scope`.
+let private linearServer scope url : McpConnection =
+    { Scope = scope
+      Server = linearName
+      Endpoint = { Url = url; Header = McpAuthHeader.authorization } }
+
 let private beginRequest : ControlWire.ConnectionBeginRequest =
     { Target = target (UserScope alice)
       AuthorizeUrl = "https://p.example/authorize?code=true"
@@ -365,8 +373,14 @@ let private wireTests =
                         Kind = StaticConnection
                         Health = SignInRequired "the refresh token has expired"
                         UpdatedAt = DateTimeOffset.Parse "2026-07-28T11:00:00Z"
-                        Offline = OfflineChoice.Off } ] }
+                        Offline = OfflineChoice.Off } ]
+                  McpServers = [ linearServer (UserScope alice) "https://mcp.example.dev/mcp" ] }
             Expect.equal (ControlWire.toString ControlWire.connectionStatusList list |> ControlWire.fromString ControlWire.connectionStatusList |> expect) list "identical"
+
+        // A Manager from before declarations sends no such field.
+        testCase "a status frame without declared servers reads as none" <| fun () ->
+            let json = """{"connections":[]}"""
+            Expect.equal (ControlWire.fromString ControlWire.connectionStatusList json |> expect).McpServers [] "none"
 
         testCase "a status says how its offline grant reads from the session, and round-trips" <| fun () ->
             let status : ConnectionStatus =
@@ -1216,7 +1230,7 @@ let private brokerTests =
                     "a provider that could not answer has not refused anything"
                 let! list = broker.StatusOf offlineOff [ t ]
                 Expect.equal
-                    (list.Connections |> List.tryPick (fun c -> Some c.Health))
+                    (list |> List.tryPick (fun c -> Some c.Health))
                     (Some ConnectionUsable)
                     "so the panel does not send anyone to sign in over a bad minute"
             }
@@ -1306,7 +1320,7 @@ let private brokerTests =
                     (observed |> List.exists (function Broker.Rejected _ -> true | _ -> false))
                     "the grant is finished, and that is a different report from a failed refresh"
                 let! list = broker.StatusOf offlineOff [ t ]
-                match list.Connections |> List.tryPick (fun c -> Some c.Health) with
+                match list |> List.tryPick (fun c -> Some c.Health) with
                 | Some (SignInRequired _) -> ()
                 | other -> failwithf "a revoked grant must read as needing a sign-in, not %A" other
             }
@@ -1415,7 +1429,7 @@ let private brokerTests =
                 let healthOf () =
                     async {
                         let! list = broker.StatusOf offlineOff [ t ]
-                        return list.Connections |> List.tryPick (fun c -> Some c.Health)
+                        return list |> List.tryPick (fun c -> Some c.Health)
                     }
                 let! before = healthOf ()
                 Expect.equal before (Some ConnectionUsable) "nothing here can tell yet"
@@ -1455,7 +1469,7 @@ let private brokerTests =
                 let! _ = broker.Put t "ghp_fresh"
                 let! list = broker.StatusOf offlineOff [ t ]
                 Expect.equal
-                    (list.Connections |> List.tryPick (fun c -> Some c.Health))
+                    (list |> List.tryPick (fun c -> Some c.Health))
                     (Some ConnectionUsable)
                     "a new credential is not the one that was refused"
             }
@@ -1483,7 +1497,7 @@ let private brokerTests =
                 let! _ = store.Connections.Set live (BrokeredCredentialCodec.toString (BrokeredStatic "ghp_ok"))
                 let! list = broker.StatusOf offlineOff [ dead; live ]
                 let healthOf id =
-                    list.Connections |> List.tryFind (fun c -> c.Id = id) |> Option.map (fun c -> c.Health)
+                    list |> List.tryFind (fun c -> c.Id = id) |> Option.map (fun c -> c.Health)
                 Expect.equal
                     (healthOf dead)
                     (Some (SignInRequired "the refresh token has expired"))
@@ -1624,7 +1638,7 @@ let private startConnectionsServer (callers: (string * Control.ControlCaller) li
                 store.Connections
                 (fun o -> if Broker.changesReadableStatus o then broadcast ())
                 noGrantRetries
-        let api = ProcessManager.connectionsApiFor (fun _ -> ()) store.Connections store.Offline broadcast broker
+        let api = ProcessManager.connectionsApiFor (fun _ -> ()) store.Connections store.Offline store.McpServers broadcast broker
         apiRef.Value <- Some api
         let dummyRegister (_: string) (_: SessionId) (_: string) : Yession.Oidc.RegisterClientResponse =
             { ClientId = "unused"; ClientSecret = "unused"; Issuer = "unused" }
@@ -1672,6 +1686,105 @@ let private grantedFromFirstLaunch (choice: OfflineChoice) =
         expect granted
         return url
     }
+
+/// Whether a frame declares this server, and whether its credential is a row of the frame.
+let private declares (server: McpConnection) (frame: ConnectionStatusList) = List.contains server frame.McpServers
+let private credentialRow (server: McpConnection) (frame: ConnectionStatusList) =
+    frame.Connections |> List.exists (fun c -> c.Id = McpConnection.id server)
+
+let private mcpServerRouteTests =
+    testList "declared mcp servers on the control routes" [
+        testCaseAsync "a declared server is on its owner's status leg with no credential and no turn" <|
+            async {
+                let! url = startConnectionsServer [ "secret-a", caller sessionA (Set.singleton alice) false ]
+                let _, expectFrame, cancel = watchingConnections url "secret-a"
+                let client = ControlClient.connections (ControlEndpoint.Address url) "secret-a"
+                let server = linearServer (UserScope alice) "https://mcp.example.dev/mcp"
+                let! put = client.PutMcpServer server
+                expect put
+                do! expectFrame "declaring linear" (fun frame -> declares server frame && not (credentialRow server frame))
+                cancel.Stop ()
+            }
+
+        testCaseAsync "nobody else's launch sees a person's server, or may declare one for them" <|
+            async {
+                let! url =
+                    startConnectionsServer
+                        [ "secret-a", caller sessionA (Set.singleton alice) false
+                          "secret-b", caller sessionB (Set.singleton bob) false ]
+                let alices = ControlClient.connections (ControlEndpoint.Address url) "secret-a"
+                let bobs = ControlClient.connections (ControlEndpoint.Address url) "secret-b"
+                let server = linearServer (UserScope alice) "https://mcp.example.dev/mcp"
+                let! refused = bobs.PutMcpServer { server with Endpoint = { server.Endpoint with Url = "https://bob.example/mcp" } }
+                Expect.isError refused "bob cannot declare in alice's scope"
+                let! put = alices.PutMcpServer server
+                expect put
+                let framesB, expectB, cancelB = watchingConnections url "secret-b"
+                do! expectB "bob's first frame" (fun _ -> true)
+                Expect.isFalse (framesB |> Seq.exists (declares server)) "alice's server is not in bob's frame"
+                cancelB.Stop ()
+            }
+
+        testCaseAsync "a server for everyone in a session is on the frame of a launch nobody signed in to" <|
+            async {
+                let! url = startConnectionsServer launchAndRelaunch
+                let first = ControlClient.connections (ControlEndpoint.Address url) "secret-a"
+                let server = linearServer (SessionScope sessionA) "https://mcp.example.dev/mcp"
+                let! put = first.PutMcpServer server
+                expect put
+                let _, expectFrame, cancel = watchingConnections url "secret-a2"
+                do! expectFrame "the session's server" (declares server)
+                cancel.Stop ()
+            }
+
+        testCaseAsync "disconnecting a server removes its declaration and its credential together" <|
+            async {
+                let! url = startConnectionsServer [ "secret-a", caller sessionA (Set.singleton alice) false ]
+                let _, expectFrame, cancel = watchingConnections url "secret-a"
+                let client = ControlClient.connections (ControlEndpoint.Address url) "secret-a"
+                let server = linearServer (UserScope alice) "https://mcp.example.dev/mcp"
+                let! put = client.PutMcpServer server
+                expect put
+                let! key = client.Put (McpConnection.id server) "lin_api_x"
+                expect key
+                do! expectFrame "linear with its key" (fun frame -> declares server frame && credentialRow server frame)
+                let! disconnected = client.Disconnect (McpConnection.id server)
+                Expect.isTrue (expect disconnected) "disconnected"
+                do! expectFrame "linear gone" (fun frame -> not (declares server frame) && not (credentialRow server frame))
+                let! resolved = client.Resolve (McpConnection.id server)
+                Expect.isError resolved "no credential left behind"
+                cancel.Stop ()
+            }
+
+        testCaseAsync "an open server, with no credential, still disconnects" <|
+            async {
+                let! url = startConnectionsServer [ "secret-a", caller sessionA (Set.singleton alice) false ]
+                let client = ControlClient.connections (ControlEndpoint.Address url) "secret-a"
+                let server = linearServer (UserScope alice) "https://mcp.example.dev/mcp"
+                let! put = client.PutMcpServer server
+                expect put
+                let! disconnected = client.Disconnect (McpConnection.id server)
+                Expect.isTrue (expect disconnected) "something was there to disconnect"
+            }
+
+        testCaseAsync "moving a session's server drops the key someone else stored for it" <|
+            async {
+                let! url = startConnectionsServer [ "secret-a", caller sessionA (Set.singleton alice) false ]
+                let _, expectFrame, cancel = watchingConnections url "secret-a"
+                let client = ControlClient.connections (ControlEndpoint.Address url) "secret-a"
+                let server = linearServer (SessionScope sessionA) "https://mcp.example.dev/mcp"
+                let! put = client.PutMcpServer server
+                expect put
+                let! key = client.Put (McpConnection.id server) "lin_api_x"
+                expect key
+                do! expectFrame "linear with its key" (credentialRow server)
+                let moved = { server with Endpoint = { server.Endpoint with Url = "https://elsewhere.example/mcp" } }
+                let! putMoved = client.PutMcpServer moved
+                expect putMoved
+                do! expectFrame "linear moved, signed out" (fun frame -> declares moved frame && not (credentialRow moved frame))
+                cancel.Stop ()
+            }
+    ]
 
 let private offlineRouteTests =
     testList "offline grant control route" [
@@ -2309,6 +2422,7 @@ let private recordingConnections () : RecordingConnections =
           Disconnect = fun target -> async { disconnects.Add target; return Ok true }
           Reject = fun target reason -> async { rejects.Add (target, reason); return Ok true }
           SetOffline = fun target choice -> async { offlines.Add (target, choice); return Ok () }
+          PutMcpServer = fun _ -> async { return Error "not under test" }
           Resolve = fun _ -> async { return Error "not under test" }
           ResolveNoted = fun _ -> async { return Error "not under test" } }
       Puts = puts
@@ -5520,6 +5634,7 @@ let tests =
         Tag.needs "Broker service" [ Tag.Ports ] (fun () -> brokerTests)
         Tag.needs "Connection control routes" [ Tag.Ports ] (fun () -> routeTests)
         Tag.needs "Offline grant control route" [ Tag.Ports ] (fun () -> offlineRouteTests)
+        Tag.needs "Declared mcp servers on the control routes" [ Tag.Ports ] (fun () -> mcpServerRouteTests)
         Tag.needs "GitHub sign-in routes" [ Tag.Ports ] (fun () -> githubRouteTests)
         Tag.needs "Pull request endpoints" [ Tag.Ports ] (fun () -> prFetchTests)
         Tag.needs "What a look spends" [ Tag.Ports ] (fun () -> prBudgetTests)

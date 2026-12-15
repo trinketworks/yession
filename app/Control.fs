@@ -35,6 +35,9 @@ module Yession.Host.Control
 //   RejectConnection     { target, reason }     -> { recorded }
 //   SetConnectionOffline { target, choice }     -> "ok" (the owner's offline grant, as
 //        chosen from this session: "off" | "session" | "all"; a person's connections only)
+//   PutMcpServer         { server }             -> "ok" (declare a person's MCP server, or
+//        change where it answers: `McpConnection`, no value. A changed address drops the
+//        credential stored for the old one.)
 //   ResolveConnection    { target }             -> { kind, value }
 //        (the ONE value-returning route (Plan 08): an agent turn needs the token
 //         in-process; policy gates it to targets whose scope the caller is bound to)
@@ -127,6 +130,9 @@ type ConnectionsApi =
       /// Change where the owner's connection may be used while they are away, as chosen
       /// from the caller's session.
       SetOffline : ControlCaller -> ControlWire.ConnectionOfflineRequest -> Async<Result<unit, SecretsError>>
+      /// Declare one of a person's MCP servers in a scope the caller may connect in, or change
+      /// one. Configuration, not a value: it comes back on the status leg.
+      PutMcpServer : ControlCaller -> ControlWire.McpServerPutRequest -> Async<Result<unit, SecretsError>>
       Status : ControlCaller -> Async<ConnectionStatusList> }
 
 /// The Manager's records handlers, pre-composed with authorization (`RecordAction` × the
@@ -388,6 +394,14 @@ let tryHandle
                         Async.StartImmediate (
                             async {
                                 let! outcome = api.SetOffline caller request
+                                respondWith (fun () -> "\"ok\"") outcome
+                            })))
+            | Some ControlRoute.PutMcpServer ->
+                withConnections (fun api ->
+                    decodeAnd (ControlWire.fromString ControlWire.mcpServerPutRequest) (fun request ->
+                        Async.StartImmediate (
+                            async {
+                                let! outcome = api.PutMcpServer caller request
                                 respondWith (fun () -> "\"ok\"") outcome
                             })))
             | Some ControlRoute.ResolveConnection ->

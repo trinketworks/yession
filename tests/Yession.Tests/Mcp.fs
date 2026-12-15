@@ -1990,6 +1990,7 @@ let private overBroker (broker: Broker.BrokerService) : ControlClient.SessionCon
       Disconnect = broker.Disconnect
       Reject = broker.Reject
       SetOffline = fun _ _ -> async { return Error "not under test" }
+      PutMcpServer = fun _ -> async { return Error "not under test" }
       Resolve = broker.Resolve
       ResolveNoted =
         fun target ->

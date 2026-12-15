@@ -210,6 +210,7 @@ let private stubConnections : ControlClient.SessionConnections =
       Disconnect = refuse
       Reject = fun _ _ -> refuse ()
       SetOffline = fun _ _ -> refuse ()
+      PutMcpServer = refuse
       Resolve = refuse
       ResolveNoted = refuse }
 

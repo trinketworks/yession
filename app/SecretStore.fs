@@ -54,6 +54,16 @@ type OfflineGrants =
       /// Replace one connection's grant, keeping its value. false = no such connection.
       Set : ConnectionId -> OfflineGrant option -> Async<Result<bool, string>> }
 
+/// The MCP servers people declared (`McpConnection`): where each answers, read and written
+/// without opening anything. A server's credential is in the connection partition under
+/// `McpConnection.id`, and a disconnect of that id removes both (`SecretsFile.removeConnection`).
+[<RequireQualifiedAccess>]
+type McpServers =
+    { List : SecretScope -> McpConnection list
+      /// Declare a server, or change one; a changed endpoint drops its credential
+      /// (`SecretsFile.putMcpServer`).
+      Put : McpConnection -> Async<Result<unit, string>> }
+
 /// The third family (`RecordId`): values session code keeps for a person across their
 /// sessions, sealed here and never read. Read, and a write at the revision its caller read
 /// (`RecordWrite`). Nothing lists or removes one: a session reaches a record by the name its
@@ -92,6 +102,8 @@ type SecretStore =
       /// Where each connection may be used while its owner is away. Stored with the
       /// connection partition's entries, so a disconnect drops a grant with its credential.
       Offline : OfflineGrants
+      /// The MCP servers people declared, beside the connection credentials.
+      McpServers : McpServers
       /// What the records routes read and write. Nothing else holds this partition.
       Records : RecordStore
       /// Why the records file could not be opened, when it could not: then every records call
@@ -344,16 +356,28 @@ let openStore (files: StoreFiles option) (keyStore: KeyStore.KeyStore) : Async<R
                                 | Some metadata -> return Ok metadata
                                 | None -> return Error "connection credential vanished during set"
                             }
+                      // Everything under the id, an MCP server's declaration with its
+                      // credential, in one write.
                       Delete =
                         fun id ->
                             async {
-                                let existed = SecretsFile.tryFindConnection id file |> Option.isSome
+                                let existed = SecretsFile.holdsConnection id file
                                 if existed then
                                     file <- SecretsFile.removeConnection id file
                                     save ()
                                 return Ok existed
                             }
                       Resolve = fun id -> opened (SecretsCipher.connectionAadFor id) (SecretsFile.tryFindConnection id file) }
+
+                let mcpServers : McpServers =
+                    { McpServers.List = fun scope -> SecretsFile.listMcpServers scope file
+                      McpServers.Put =
+                        fun server ->
+                            async {
+                                file <- SecretsFile.putMcpServer server file
+                                save ()
+                                return Ok ()
+                            } }
 
                 let offline : OfflineGrants =
                     { OfflineGrants.All = fun () -> SecretsFile.connectionGrants file
@@ -451,6 +475,7 @@ let openStore (files: StoreFiles option) (keyStore: KeyStore.KeyStore) : Async<R
                         { Secrets = secrets
                           Connections = connections
                           Offline = offline
+                          McpServers = mcpServers
                           Records = records
                           RecordsRefused =
                             match recordsLoaded with
@@ -691,6 +716,13 @@ module Audit =
         make "yession.connection.offline" Severity.info
             ([ session sessionId; "yession.connection.offline", StringValue grant ] @ connectionAttrs id)
             "connection offline grant changed"
+
+    /// Which server, not where: some servers put a key in their url, and the audit is not
+    /// where a key should end up.
+    let mcpServerDeclared (sessionId: SessionId) (id: ConnectionId) : Record =
+        make "yession.connection.declared" Severity.info
+            ([ session sessionId ] @ connectionAttrs id)
+            "mcp server declared or changed"
 
     let inject (sessionId: SessionId) (name: SecretName) (source: string) : Record =
         make "yession.secret.inject" Severity.info

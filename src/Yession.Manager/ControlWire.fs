@@ -429,6 +429,11 @@ module ControlWire =
     /// while they are away (`OfflineGrant.choose` with this session).
     type ConnectionOfflineRequest = { Target : ConnectionId; Choice : OfflineChoice }
 
+    /// A person declaring one of their MCP servers, or changing where it answers, from inside
+    /// a session: the server is the request (`McpConnection`), permitted where connecting its
+    /// credential is (`McpConnection.id`).
+    type McpServerPutRequest = { Server : McpConnection }
+
     /// A connection target, as `{scope, name}`: the shape a `SecretId` had on this wire
     /// before the store split its families, kept so neither end has to move together.
     let private connectionId : Codec<ConnectionId> =
@@ -505,15 +510,20 @@ module ControlWire =
                     |> Option.defaultValue OfflineChoice.Off }) }
 
     /// The `/control/connections` SSE frame: every connection the receiving launch may
-    /// currently read. Metadata only — the type cannot carry a value.
+    /// currently read, and the MCP servers declared in its scopes. Metadata only — the type
+    /// cannot carry a value. `mcpServers` is optional on the way in (`SecretsCodec.mcpServers`):
+    /// a Manager from before declarations sends none.
     let connectionStatusList : Codec<ConnectionStatusList> =
         { Encode =
             fun (l: ConnectionStatusList) ->
-                Encode.object [ "connections", l.Connections |> List.map connectionStatus.Encode |> Encode.list ]
+                Encode.object
+                    [ "connections", l.Connections |> List.map connectionStatus.Encode |> Encode.list
+                      "mcpServers", l.McpServers |> List.map SecretsCodec.mcpServer.Encode |> Encode.list ]
           Decode =
             Decode.object (fun get ->
                 { ConnectionStatusList.Connections =
-                    get.Required.Field "connections" (Decode.list connectionStatus.Decode) }) }
+                    get.Required.Field "connections" (Decode.list connectionStatus.Decode)
+                  ConnectionStatusList.McpServers = SecretsCodec.mcpServers get }) }
 
     let connectionBeginRequest : Codec<ConnectionBeginRequest> =
         { Encode =
@@ -644,6 +654,12 @@ module ControlWire =
             Decode.object (fun get ->
                 { ConnectionOfflineRequest.Target = get.Required.Field "target" connectionId.Decode
                   ConnectionOfflineRequest.Choice = get.Required.Field "choice" offlineChoice.Decode }) }
+
+    let mcpServerPutRequest : Codec<McpServerPutRequest> =
+        { Encode = fun (r: McpServerPutRequest) -> Encode.object [ "server", SecretsCodec.mcpServer.Encode r.Server ]
+          Decode =
+            Decode.object (fun get ->
+                { McpServerPutRequest.Server = get.Required.Field "server" SecretsCodec.mcpServer.Decode }) }
 
     let connectionResolveResponse : Codec<ConnectionResolveResponse> =
         { Encode =
