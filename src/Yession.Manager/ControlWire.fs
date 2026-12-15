@@ -350,12 +350,6 @@ module ControlWire =
     /// redirect URI, which only it knows, and begins with that. Both absent for every
     /// provider that predates them.
     ///
-    /// `Note` is text the session keeps beside the grant this flow gets, and gets back on
-    /// every resolve of it (`ConnectionResolveResponse.Note`): a person's MCP server's
-    /// address, which a turn needs with the token and which the token alone cannot say. The
-    /// broker stores it and never reads it. Not secret: it is in the store's sealed value,
-    /// as everything a grant holds is, but nothing about it needs to be.
-    ///
     /// `People` is present when a PERSON named the endpoints, as a person's MCP server's
     /// metadata does: the operator's `mcp-people` hosts, which the Manager does not hold
     /// itself. The broker then judges the token and registration endpoints by them before
@@ -372,7 +366,6 @@ module ControlWire =
           TokenDialect : TokenRequestDialect
           Resource : string option
           Registration : string option
-          Note : string option
           People : McpPeoplePolicy option }
 
     [<RequireQualifiedAccess>]
@@ -412,9 +405,7 @@ module ControlWire =
 
     [<RequireQualifiedAccess>]
     type ConnectionResolveRequest = { Target : ConnectionId }
-    /// `Note` is what the flow that got this grant was begun with (`ConnectionBeginRequest.Note`),
-    /// and absent for every other credential.
-    type ConnectionResolveResponse = { Kind : ConnectionKind; Value : string; Note : string option }
+    type ConnectionResolveResponse = { Kind : ConnectionKind; Value : string }
 
     /// A session reporting that the PROVIDER refused this credential — the one fact about a
     /// credential's health that the Manager can never work out for itself. A static token
@@ -538,7 +529,6 @@ module ControlWire =
                       "tokenDialect", TokenRequestDialect.codec.Encode r.TokenDialect
                       "resource", Encode.option Encode.string r.Resource
                       "registration", Encode.option Encode.string r.Registration
-                      "note", Encode.option Encode.string r.Note
                       "mcpPeople", Encode.option Codec.mcpPeoplePolicy.Encode r.People ]
           Decode =
             Decode.object (fun get ->
@@ -551,7 +541,8 @@ module ControlWire =
                   ConnectionBeginRequest.TokenDialect = TokenRequestDialect.field "tokenDialect" get
                   ConnectionBeginRequest.Resource = get.Optional.Field "resource" Decode.string
                   ConnectionBeginRequest.Registration = get.Optional.Field "registration" Decode.string
-                  ConnectionBeginRequest.Note = get.Optional.Field "note" Decode.string
+                  // A session that predates declarations sends a `note` too, which is ignored:
+                  // where a sign-in is for is the declaration's now (`McpConnection.boundUrl`).
                   ConnectionBeginRequest.People = get.Optional.Field "mcpPeople" Codec.mcpPeoplePolicy.Decode }) }
 
     let connectionBeginResponse : Codec<ConnectionBeginResponse> =
@@ -664,19 +655,11 @@ module ControlWire =
     let connectionResolveResponse : Codec<ConnectionResolveResponse> =
         { Encode =
             fun (r: ConnectionResolveResponse) ->
-                Encode.object
-                    [ yield "kind", connectionKind.Encode r.Kind
-                      yield "value", Encode.string r.Value
-                      // Omitted rather than null when there is none, so a resolve of every
-                      // credential that predates notes reads exactly as it always did.
-                      match r.Note with
-                      | Some note -> yield "note", Encode.string note
-                      | None -> () ]
+                Encode.object [ "kind", connectionKind.Encode r.Kind; "value", Encode.string r.Value ]
           Decode =
             Decode.object (fun get ->
                 { ConnectionResolveResponse.Kind = get.Required.Field "kind" connectionKind.Decode
-                  ConnectionResolveResponse.Value = get.Required.Field "value" Decode.string
-                  ConnectionResolveResponse.Note = get.Optional.Field "note" Decode.string }) }
+                  ConnectionResolveResponse.Value = get.Required.Field "value" Decode.string }) }
 
     // --- records ---------------------------------------------------------------------------
     // Values session code keeps for a person across their sessions (`RecordId`). The value

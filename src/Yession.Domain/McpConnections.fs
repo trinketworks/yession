@@ -71,6 +71,37 @@ module McpAuthHeader =
 /// every resolve, so an operator who closes a host closes it for connections already made.
 type McpEndpoint = { Url : string; Header : McpAuthHeader }
 
+module McpEndpoint =
+
+    /// The authority of a url: what is between `://` and the path, query or fragment.
+    let private authorityOf (url: string) : string option =
+        match url.IndexOf "://" with
+        | -1 -> None
+        | at ->
+            let rest = url.Substring (at + 3)
+            match rest.IndexOfAny [| '/'; '?'; '#'; '\\' |] with
+            | -1 -> Some rest
+            | ends -> Some (rest.Substring (0, ends))
+
+    /// Whether the address names a user or a password before its host
+    /// (`https://user:secret@host`). A declaration is stored unencrypted and goes to every
+    /// launch that reads its scope, so an address that carries a credential is refused, and
+    /// the credential goes in as a key, which is sealed.
+    let hasUserinfo (url: string) : bool =
+        authorityOf url |> Option.exists (fun authority -> authority.Contains "@")
+
+    /// Whether the address has a query. Some servers take their key there, and an address is
+    /// stored unencrypted, so the page is told before it stores one; a query is not refused,
+    /// because most say nothing secret.
+    let hasQuery (url: string) : bool =
+        let beforeFragment =
+            match url.IndexOf '#' with
+            | -1 -> url
+            | at -> url.Substring (0, at)
+        match beforeFragment.IndexOf '?' with
+        | -1 -> false
+        | at -> at < beforeFragment.Length - 1
+
 /// Why a url is not one a person may connect.
 [<RequireQualifiedAccess>]
 type McpUrlRefusal =
@@ -80,6 +111,9 @@ type McpUrlRefusal =
     /// and `0x7f.1` is 127.0.0.1 to that parser.
     | NotAUrl of url: string
     | NotHttps of url: string
+    /// It names a user or a password before its host (`McpEndpoint.hasUserinfo`). Not
+    /// repeated in the refusal: it is the credential.
+    | HoldsCredentials
     /// Loopback, link-local, private or unspecified, and not a host the operator opened.
     | PrivateHost of host: string
     /// A name that resolved to nothing here, on a dial no proxy carries. Nothing was judged,
@@ -93,6 +127,8 @@ module McpUrlRefusal =
         match refusal with
         | McpUrlRefusal.NotAUrl url -> sprintf "'%s' is not a server address (an absolute https url)" url
         | McpUrlRefusal.NotHttps url -> sprintf "'%s' is not https. A server you connect is reached over https" url
+        | McpUrlRefusal.HoldsCredentials ->
+            "this address has a user name or password in it. An address is stored unencrypted: give the credential as a key instead"
         | McpUrlRefusal.PrivateHost host ->
             sprintf "%s is an address on this host's own network. Only the operator can open one (mcp-people in the profile)" host
         | McpUrlRefusal.Unresolved (host, reason) -> sprintf "%s did not resolve here (%s)" host reason
@@ -267,6 +303,8 @@ module McpPeoplePolicy =
             | at -> Some (url.Substring(0, at).ToLowerInvariant ())
         let absolute, _ = Uri.TryCreate (url, UriKind.Absolute)
         match scheme, HostAddress.ofUrl url |> Option.bind (fun raw -> HostAddress.parse raw |> Option.map (fun h -> raw, h)) with
+        // First, so no refusal below repeats a url that carries a credential.
+        | _ when McpEndpoint.hasUserinfo url -> Error McpUrlRefusal.HoldsCredentials
         | Some scheme, Some (raw, host) when absolute && (scheme = "https" || scheme = "http") ->
             if opens policy host then Ok ()
             elif scheme <> "https" then Error (McpUrlRefusal.NotHttps url)
@@ -431,29 +469,17 @@ type McpReach =
     | AllMySessions
     | ThisSession of SessionId
 
-/// One of a person's MCP servers, value-free: the scope it is stored under, the name its tools
-/// are prefixed with, and where it answers. What a resolve reads. The credential, if it has
-/// one, is resolved per call through the connection it is stored as (`McpConnection.id`), as
-/// a Claude or GitHub credential is, and never travels with this.
+/// One of a person's MCP servers, value-free: the scope it is declared in, the name its tools
+/// are prefixed with, and where it answers. The Manager keeps it unencrypted, apart from any
+/// credential, and every launch reading its scope is sent it on the status leg
+/// (`ConnectionStatusList.McpServers`), so where a server answers is known without a turn.
+/// The credential, if it has one (an open server has none), is an ordinary connection under
+/// `McpConnection.id`, resolved per call as a Claude or GitHub credential is, and never
+/// travels with this.
 type McpConnection =
     { Scope : SecretScope
       Server : McpServerName
       Endpoint : McpEndpoint }
-
-/// What the connection partition holds, sealed, under `mcp/<name>`: where the server answers
-/// and the credential it wants, if any (an open server has none). One entry, so a disconnect
-/// takes the address with the credential.
-///
-/// The offline grant is NOT here. Every connection entry already carries its owner's grant
-/// beside the value, as cleartext the Manager decides on without opening anything
-/// (`SecretEntry.Offline`), and an MCP connection is one more entry. A second copy inside the
-/// value would be a second answer to "may this work while they are away".
-///
-/// Generic in the credential, because what a credential IS (a brokered grant, a pasted key)
-/// is the broker's type, after this project.
-type McpConnectionEntry<'credential> =
-    { Endpoint : McpEndpoint
-      Credential : 'credential option }
 
 module McpConnection =
 
@@ -508,6 +534,20 @@ module McpConnection =
           CredentialFor.person party |> Option.bind CredentialOwner.ofPrincipal |> Option.map CredentialOwner.scope
           Some LocalScope ]
         |> List.choose (fun scope -> scope)
+
+    /// The address a sign-in for `target` is bound to, from the servers declared in its scope:
+    /// `Ok None` for a target that is not an MCP server's (a Claude or GitHub sign-in is bound
+    /// to nothing), the declared url for one that is, and a refusal for an MCP server nobody
+    /// declared. The broker reads it when a sign-in begins and again before it stores the
+    /// grant, and stores nothing if the two differ: a token got for the address a server had
+    /// would otherwise be sent to the address it has now.
+    let boundUrl (declared: McpConnection list) (target: ConnectionId) : Result<string option, string> =
+        match serverOfName target.Name with
+        | None -> Ok None
+        | Some server ->
+            match declared |> List.tryFind (fun held -> held.Scope = target.Scope && held.Server = server) with
+            | Some held -> Ok (Some held.Endpoint.Url)
+            | None -> Error (sprintf "%s is not a declared server here" (McpServerName.value server))
 
 /// Where a server in a turn's set came from.
 [<RequireQualifiedAccess>]

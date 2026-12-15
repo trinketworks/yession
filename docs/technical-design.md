@@ -433,10 +433,13 @@ the grant dead still stops the refresh at once. That answer differs from a faile
 
 MCP servers are operator facts, like resources. The operator names each one, by url, under
 `mcp:` in the resources profile, and every session on the host reads the profile at boot and
-connects itself. The Manager holds no MCP state and never becomes an MCP client. Neither an
-agent nor a peer can name a url. A verified person can name their own server, within the
-operator's policy (`mcp-people:`), and it joins only the turns that person starts
-([a person may name an MCP url](decisions/2026-12-14-a-person-may-name-an-mcp-url.md)).
+connects itself. The Manager never becomes an MCP client. Neither an agent nor a peer can
+name a url. A verified person can name their own server, within the operator's policy
+(`mcp-people:`), for all their sessions or for everyone in one session, and it joins only the
+turns its scope reaches
+([a person may name an MCP url](decisions/2026-12-14-a-person-may-name-an-mcp-url.md)). The
+Manager keeps such a server's declaration (where it answers) unencrypted and apart from its
+credential, and sends it on the status leg; the credential is an ordinary connection.
 Signing in to one is the broker's standard flow with the server as the resource: the session
 finds the endpoints (`McpSignIn`) and hands them over as data, as for Claude and GitHub.
 A session admits a stream that a tool result offers only on the host the operator already

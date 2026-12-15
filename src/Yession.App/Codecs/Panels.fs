@@ -178,3 +178,24 @@ module McpProbeAnswered =
                 | "unreachable" -> because McpProbeAnswered.Unreachable
                 | "refused-by-policy" -> because McpProbeAnswered.Refused
                 | other -> Decode.fail (sprintf "unknown probe outcome '%s'" other)) }
+
+/// A probe's answer as the page is sent it: what the server wants, and whether its address
+/// may hold a key (`McpEndpoint.hasQuery`). The page says so before it stores the address,
+/// because a declaration is stored unencrypted; only a key given as a key is sealed.
+[<RequireQualifiedAccess>]
+type McpProbeReport =
+    { Answered : McpProbeAnswered
+      KeyInAddress : bool }
+
+module McpProbeReport =
+
+    let codec : Codec<McpProbeReport> =
+        { Encode =
+            fun (report: McpProbeReport) ->
+                Encode.object
+                    [ "answer", McpProbeAnswered.codec.Encode report.Answered
+                      "keyInAddress", Encode.bool report.KeyInAddress ]
+          Decode =
+            Decode.object (fun get ->
+                { McpProbeReport.Answered = get.Required.Field "answer" McpProbeAnswered.codec.Decode
+                  McpProbeReport.KeyInAddress = get.Required.Field "keyInAddress" Decode.bool }) }

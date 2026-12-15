@@ -561,67 +561,47 @@ let mayDial
         return routed |> Result.mapError McpUrlRefusal.describe
     }
 
-/// What one resolve of an MCP connection holds, as the entry it stands for. A key or an open
-/// server was put as the whole entry, so the value is the entry. A sign-in's value is the
-/// grant's access token, and the entry (its address, `Credential = None`) is the note the
-/// sign-in was begun with (`McpConnect.beginSignIn`), so the token is that entry's credential.
-let entryOfResolved (value: string) (note: string option) : Result<McpConnectionEntry<string>, string> =
-    match note with
-    | None -> Codec.fromString (Codec.mcpConnectionEntry Codec.string) value
-    | Some note ->
-        Codec.fromString (Codec.mcpConnectionEntry Codec.string) note
-        |> Result.map (fun entry -> { entry with Credential = Some value })
-
-/// A turn's person servers: the MCP connections in `stored` that `party` reaches in
-/// `sessionId`, each resolved through `resolve` (the per-turn route) and read as the entry it
-/// was stored as (`entryOfResolved`), then admitted beside the host's (`McpResolution.resolve`),
-/// with the header each one's credential rides in.
+/// A turn's person servers: the servers declared in the scopes `party` reaches in
+/// `sessionId` (`declared`, the status leg's `ConnectionStatusList.McpServers`), admitted
+/// beside the host's (`McpResolution.resolve`), each with its credential if it has one.
 ///
-/// Only the connections the party reaches are resolved. Another person's are never asked
+/// A server's credential is the connection under its id, resolved through `resolve` (the
+/// per-turn route) only when `stored` (the status leg's credential rows) holds one: an open
+/// server has none and is dialled without, and one signed in to has its token sent in its
+/// header. Only the servers the party reaches are resolved. Another person's are never asked
 /// for: the Manager would refuse them, and asking would be this session trying.
 ///
-/// Answers the servers and, for the session's log, why each connection the party reaches
-/// and does not get was left out: unreadable, or refused by the resolve (a name already
-/// taken, a url the operator has since closed).
+/// Answers the servers and, for the session's log, why each server the party reaches and
+/// does not get was left out: a credential that could not be read, or refused by the resolve
+/// (a name already taken, a url the operator has since closed).
 let turnServers
     (policy: McpPeoplePolicy)
     (sessionId: SessionId)
     (party: CredentialFor)
     (host: McpServerRef list)
+    (declared: McpConnection list)
     (stored: ConnectionId list)
-    (resolve: ConnectionId -> Async<Result<ConnectionKind * string * string option, string>>)
+    (resolve: ConnectionId -> Async<Result<ConnectionKind * string, string>>)
     : Async<PersonServer list * PersonServerFault list> =
     async {
-        let scopes = McpConnection.scopesFor sessionId party
-        let reached =
-            stored
-            |> List.filter (fun id -> List.contains id.Scope scopes)
-            |> List.choose (fun id -> McpConnection.serverOfName id.Name |> Option.map (fun server -> id, server))
-        let opened = ResizeArray ()
+        let resolution = McpResolution.resolve policy sessionId party host declared
+        let servers = ResizeArray ()
         let faults = ResizeArray ()
-        for id, server in reached do
-            match! resolve id with
-            | Error reason -> faults.Add { Server = server; Reason = sprintf "could not be read: %s" reason }
-            | Ok (_, value, note) ->
-                match entryOfResolved value note with
-                | Error reason -> faults.Add { Server = server; Reason = sprintf "is not a server this session can read: %s" reason }
-                | Ok entry -> opened.Add ({ Scope = id.Scope; Server = server; Endpoint = entry.Endpoint }, entry.Credential)
-        let credentials = opened |> Seq.map (fun (connection, credential) -> McpConnection.id connection, credential) |> Map.ofSeq
-        let resolution = McpResolution.resolve policy sessionId party host (opened |> Seq.map fst |> List.ofSeq)
-        let servers =
-            resolution.Servers
-            |> List.choose (fun resolved ->
-                match resolved.Source with
-                | McpSource.Host -> None
-                | McpSource.Connection (id, header) ->
-                    Some
-                        { Connection = id
-                          Server = resolved.Server
-                          Auth = Map.tryFind id credentials |> Option.flatten |> Option.map (McpAuthHeader.carry header) })
+        for resolved in resolution.Servers do
+            match resolved.Source with
+            | McpSource.Host -> ()
+            | McpSource.Connection (id, header) ->
+                let server auth = servers.Add { Connection = id; Server = resolved.Server; Auth = auth }
+                if List.contains id stored then
+                    match! resolve id with
+                    | Ok (_, credential) -> server (Some (McpAuthHeader.carry header credential))
+                    | Error reason ->
+                        faults.Add { Server = resolved.Server.Name; Reason = sprintf "its credential could not be read: %s" reason }
+                else server None
         let refused =
             resolution.Refused
             |> List.map (fun (connection, refusal) -> { Server = connection.Server; Reason = McpRefusal.describe refusal })
-        return servers, List.ofSeq faults @ refused
+        return List.ofSeq servers, List.ofSeq faults @ refused
     }
 
 // ---------------------------------------------------------------------------------------

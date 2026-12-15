@@ -287,23 +287,6 @@ module Codec =
                 { Yession.Domain.Access.McpPeoplePolicy.Hosts =
                     get.Required.Field "hosts" (Decode.list (viaSmartCtor Yession.Domain.Access.McpPeoplePolicy.checkHost Decode.string)) }) }
 
-    /// What the connection partition holds under `mcp/<name>` (`McpConnectionEntry`), over
-    /// whatever codec the credential has: the broker's, which is after this project.
-    /// `credential` is left out for an open server rather than written as null, so an entry
-    /// reads back as exactly the one written.
-    let mcpConnectionEntry (credential: Codec<'credential>) : Codec<Yession.Domain.Access.McpConnectionEntry<'credential>> =
-        { Encode =
-            fun (entry: Yession.Domain.Access.McpConnectionEntry<'credential>) ->
-                Encode.object
-                    [ yield "endpoint", mcpEndpoint.Encode entry.Endpoint
-                      match entry.Credential with
-                      | Some value -> yield "credential", credential.Encode value
-                      | None -> () ]
-          Decode =
-            Decode.object (fun get ->
-                { Yession.Domain.Access.McpConnectionEntry.Endpoint = get.Required.Field "endpoint" mcpEndpoint.Decode
-                  Yession.Domain.Access.McpConnectionEntry.Credential = get.Optional.Field "credential" credential.Decode }) }
-
     /// The transcript bound a lease event carries (Plan 14, stage 1).
     ///
     /// OPTIONAL on the way in, alone among the terminal payloads' value fields, because a log

@@ -273,11 +273,7 @@ type SessionConnections =
       /// the status leg (`ConnectionStatusList.McpServers`); a changed address drops the
       /// credential stored for the old one.
       PutMcpServer : McpConnection -> Async<Result<unit, string>>
-      Resolve : ConnectionId -> Async<Result<ConnectionKind * string, string>>
-      /// `Resolve`, with the note the credential was begun with (`ConnectionResolveResponse.Note`):
-      /// a person's OAuth MCP server's address, which its token alone does not say. One
-      /// route; only the reader that has a use for the note asks for it.
-      ResolveNoted : ConnectionId -> Async<Result<ConnectionKind * string * string option, string>> }
+      Resolve : ConnectionId -> Async<Result<ConnectionKind * string, string>> }
 
 let connections (endpoint: ControlEndpoint) (secret: string) : SessionConnections =
     let post (route: ControlRoute) (body: string) (decode: string -> Result<'a, string>) : Async<Result<'a, string>> =
@@ -326,12 +322,7 @@ let connections (endpoint: ControlEndpoint) (secret: string) : SessionConnection
         fun target ->
             post ControlRoute.ResolveConnection
                 (ControlWire.toString ControlWire.connectionResolveRequest { Target = target })
-                (ControlWire.fromString ControlWire.connectionResolveResponse >> Result.map (fun r -> r.Kind, r.Value))
-      ResolveNoted =
-        fun target ->
-            post ControlRoute.ResolveConnection
-                (ControlWire.toString ControlWire.connectionResolveRequest { Target = target })
-                (ControlWire.fromString ControlWire.connectionResolveResponse >> Result.map (fun r -> r.Kind, r.Value, r.Note)) }
+                (ControlWire.fromString ControlWire.connectionResolveResponse >> Result.map (fun r -> r.Kind, r.Value)) }
 
 /// The session side of records: values this session's code keeps for a person across their
 /// sessions, which the Manager stores and never reads. The code that owns a record's schema

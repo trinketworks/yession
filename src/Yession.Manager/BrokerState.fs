@@ -84,15 +84,11 @@ type OAuthGrant =
       /// token for whatever audience the server picks, and the MCP authorization spec asks for
       /// it on every token request.
       Resource : string option
-      /// What the session began the flow with beside it (`ConnectionBeginRequest.Note`),
-      /// handed back on every resolve. Kept across refreshes: a refresh renews the token, not
-      /// what the token is for.
-      Note : string option
       /// The operator's `mcp-people` hosts, where a person named this grant's endpoints
       /// (`ConnectionBeginRequest.People`): every post to `TokenUrl` is judged by them and
       /// dialled only to the addresses judged, refreshes included. `None` for an endpoint the
       /// session itself names (Claude, GitHub), which is posted to as written. Kept across
-      /// refreshes, as `Note` is.
+      /// refreshes: a refresh renews the token, not where it may be posted.
       People : McpPeoplePolicy option }
 
 /// What the broker stores: brokered OAuth tokens it can refresh, or a pasted static
@@ -115,7 +111,6 @@ module BrokeredCredentialCodec =
                       "clientId", Encode.string g.ClientId
                       "dialect", TokenRequestDialect.codec.Encode g.Dialect
                       "resource", Encode.option Encode.string g.Resource
-                      "note", Encode.option Encode.string g.Note
                       "mcpPeople", Encode.option Codec.mcpPeoplePolicy.Encode g.People ]
           Decode =
             Decode.object (fun get ->
@@ -132,8 +127,8 @@ module BrokeredCredentialCodec =
                   OAuthGrant.Dialect = TokenRequestDialect.field "dialect" get
                   // Absent on every grant stored before resources existed, which named none.
                   OAuthGrant.Resource = get.Optional.Field "resource" (Decode.option Decode.string) |> Option.flatten
-                  // Absent on every grant stored before notes existed, which had none.
-                  OAuthGrant.Note = get.Optional.Field "note" (Decode.option Decode.string) |> Option.flatten
+                  // A grant stored while a sign-in's address rode beside it has a `note`, which
+                  // is ignored: the address is the server's declaration now.
                   // Absent on every grant stored before a person could name endpoints: those
                   // were all a session's own, posted to as written.
                   OAuthGrant.People =
@@ -273,16 +268,15 @@ module BrokerFlow =
                   OAuthGrant.ClientId = clientId
                   OAuthGrant.Dialect = dialect
                   OAuthGrant.Resource = resource
-                  // What a token endpoint answers never says it: the flow's note is put on the
-                  // grant by whoever stores it (`Broker`'s exchange), and `merged` keeps it.
-                  OAuthGrant.Note = None
+                  // What a token endpoint answers never says it: the flow's hosts are put on
+                  // the grant by whoever stores it (`Broker`'s exchange), and `merged` keeps them.
                   OAuthGrant.People = None })
         Decode.fromString decoder json
 
     /// A refresh response may omit `refresh_token`; the previous one stays valid then
     /// (providers that rotate always send the successor).
     let merged (previous: OAuthGrant) (fresh: OAuthGrant) : OAuthGrant =
-        let fresh = { fresh with Note = previous.Note; People = previous.People }
+        let fresh = { fresh with People = previous.People }
         match fresh.RefreshToken with
         | Some _ -> fresh
         // The lifetime travels with the token it describes: keeping the old refresh token
@@ -368,8 +362,10 @@ type PendingFlow =
       /// The resource the session named at begin (RFC 8707); the exchange repeats it, and so
       /// does every refresh, through the grant.
       Resource : string option
-      /// The session's note at begin, stored on the grant the exchange gets.
-      Note : string option
+      /// The address the target's server was declared at when the flow began
+      /// (`McpConnection.boundUrl`), `None` for a target bound to nothing. The exchange stores
+      /// its grant only while the declaration still says the same.
+      Bound : string option
       /// The `mcp-people` hosts the session began with (`ConnectionBeginRequest.People`):
       /// the exchange is judged and pinned by them, and the grant keeps them.
       People : McpPeoplePolicy option }

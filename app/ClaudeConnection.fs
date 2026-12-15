@@ -68,7 +68,6 @@ let beginRequest (target: ConnectionId) : ControlWire.ConnectionBeginRequest =
       TokenDialect = JsonEncoded
       Resource = None
       Registration = None
-      Note = None
       People = None }
 
 /// Validate a pasted static credential: a `claude setup-token` token
