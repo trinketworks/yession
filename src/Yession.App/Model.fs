@@ -658,10 +658,13 @@ module McpPanel =
     let row (server: string) (scope: string) (panel: McpPanel) : McpRow option =
         panel.Rows |> List.tryFind (fun row -> McpServerName.value row.Server = server && row.Scope = scope)
 
-    /// Has the panel shown it?
+    /// Has the panel shown it? A credential asked for is one that works: a new key for a
+    /// server whose key was refused lands when the row stops saying so.
     let landed (expect: McpExpectation) (panel: McpPanel) : bool =
         match row expect.Server expect.Scope panel with
-        | Some held -> expect.Connected && (not expect.Credential || held.Credential.IsSome)
+        | Some held ->
+            expect.Connected
+            && (not expect.Credential || held.Credential |> Option.exists (fun credential -> credential.SignInRequired.IsNone))
         | None -> not expect.Connected
 
 /// Where adding a server has got to on the connect sheet: an address, what the server at it
@@ -677,6 +680,10 @@ type McpAddStep =
     /// A sign-in begun for `server` under `scope`: approve at `authorizeUrl` in another tab.
     /// The row's credential arriving ends it.
     | Approving of authorizeUrl: string * server: string * scope: string
+    /// A server already added, missing what it asks for (`McpRow.asks`): its key, asked for
+    /// here, or its sign-in, begun at once. From its row, so the address is the declaration's
+    /// and nobody types it again.
+    | Again of server: string * scope: string * McpAuth
 
 /// A person's own MCP servers, as the read stream last said them, and the connect sheet's
 /// form for adding one. The fields are held here, as Claude's are, so the rules that refuse
@@ -3352,6 +3359,21 @@ module McpPress =
                       Expect = None }
         | McpPress.Add ->
             match state.Step with
+            // No address: the session uses the one the server is declared at.
+            | McpAddStep.Again (name, scope, auth) ->
+                McpServerName.create name
+                |> Result.bind (fun server ->
+                    match auth with
+                    | McpAuth.SignIn -> Ok { Action = McpAction.SignIn; Request = request scope server; Expect = None }
+                    | McpAuth.Key ->
+                        match state.Key.Trim () with
+                        | "" -> Error "type the server's key"
+                        | key ->
+                            Ok
+                                { Action = McpAction.Connect
+                                  Request = { request scope server with Key = Some key }
+                                  Expect = Some { Server = name; Scope = scope; Connected = true; Credential = true } }
+                    | McpAuth.Open -> Error (sprintf "%s needs no key and no sign-in" name))
             | McpAddStep.Found (url, report) ->
                 checkedName state
                 |> Result.bind (fun server ->
@@ -6566,9 +6588,20 @@ module ClientModel =
             match service with
             | ConnectedService.Claude -> { model with Claude = { model.Claude with Scope = scope } }
             | ConnectedService.GitHub -> { model with GitHub = { model.GitHub with Scope = scope } }
-            | ConnectedService.Mcp _ ->
-                let model = connectSheetOn (ConnectSheet.Open service) model
-                { model with Mcp = { model.Mcp with Scope = scope } }
+            | ConnectedService.Mcp server ->
+                let name = McpServerName.value server
+                // What it asks for is the row's to say: a sign-in begins at once (`effects`),
+                // a key is asked for. A row this reader does not have is added again.
+                match model.Mcp.Status |> Option.bind (McpPanel.row name scope) |> Option.map McpRow.asks with
+                | Some ((McpAuth.SignIn | McpAuth.Key) as asks) ->
+                    let step = McpAddStep.Again (name, scope, asks)
+                    let mcp = { McpViewState.cleared model.Mcp with Name = name; NameTyped = true; Scope = scope; Step = step }
+                    let mcp = { mcp with Pending = (if asks = McpAuth.SignIn then Pending.Sending None else Pending.Ready) }
+                    { model with Connect = ConnectSheet.AddMcp; Mcp = mcp }
+                | Some McpAuth.Open
+                | None ->
+                    let model = connectSheetOn (ConnectSheet.Open service) model
+                    { model with Mcp = { model.Mcp with Scope = scope } }
         // Only from inside the face, whose controls are the only senders: the column is
         // already on screen, so nothing here needs `columnOn`.
         | OpenSettingsPageMsg page -> { model with Column = { model.Column with Face = ColumnFace.Settings page } }
@@ -7120,6 +7153,13 @@ module ClientModel =
             // it was only shown for a sign-in under way, because whatever was pressed is gone.
             | ConnectSheetMsg ConnectSheet.Closed -> [ ClientEffect.Move DomMove.FocusConnectOpener ]
             | ConnectSheetMsg _ when model.Connect <> next.Connect -> [ ClientEffect.Move DomMove.FocusConnectSheet ]
+            // A server's sign-in begins from its row, with nothing to ask first.
+            | SignInAgainMsg (ConnectedService.Mcp _, _) ->
+                let begun =
+                    match next.Mcp.Step with
+                    | McpAddStep.Again (_, _, McpAuth.SignIn) -> McpPress.call McpPress.Add next.Mcp |> Result.toList |> List.map ClientEffect.Mcp
+                    | _ -> []
+                begun @ [ ClientEffect.Move DomMove.FocusConnectSheet ]
             | SignInAgainMsg _ -> [ ClientEffect.Move DomMove.FocusConnectSheet ]
             // What the server wants replaces the Check that asked, and a sign-in begun
             // replaces the form, so the keyboard goes to the heading, as for any sheet whose

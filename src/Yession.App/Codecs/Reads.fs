@@ -329,8 +329,8 @@ module Reads =
                   Access.GitHubPanel.MineCredential = get.Optional.Field "mine" credentialRow.Decode
                   Access.GitHubPanel.Owner = get.Required.Field "owner" sharedOwner.Decode }) }
 
-    /// A person's own MCP servers as the session serves them: each by name, host and scope,
-    /// with the row the other panels' rows are when it has a credential.
+    /// A person's own MCP servers as the session serves them: each by name, host, scope and
+    /// what it asks for, with the row the other panels' rows are when it has a credential.
     let mcpPanel : Codec<Access.McpPanel> =
         let row : Codec<Access.McpRow> =
             { Encode =
@@ -339,6 +339,7 @@ module Reads =
                         [ yield "server", Encode.string (McpServerName.value row.Server)
                           yield "host", Encode.string row.Host
                           yield "scope", Encode.string row.Scope
+                          yield "auth", Codec.mcpAuth.Encode row.Auth
                           match row.Credential with
                           | Some credential -> yield "credential", credentialRow.Encode credential
                           | None -> () ]
@@ -354,6 +355,7 @@ module Reads =
                                  | Error e -> Decode.fail e))
                       Access.McpRow.Host = get.Required.Field "host" Decode.string
                       Access.McpRow.Scope = get.Required.Field "scope" Decode.string
+                      Access.McpRow.Auth = get.Required.Field "auth" Codec.mcpAuth.Decode
                       Access.McpRow.Credential = get.Optional.Field "credential" credentialRow.Decode }) }
         { Encode =
             fun (panel: Access.McpPanel) ->

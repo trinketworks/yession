@@ -85,8 +85,26 @@ type McpRow =
       /// The scope choice the routes take: "session" (everyone in this session) or "mine"
       /// (every session of theirs, or everyone's on a deployment that attributes nobody).
       Scope : string
-      /// The credential's row, or `None` for a server that needs none (an open server).
+      /// What the server asked for when it was added (`McpConnection.Auth`): with no
+      /// credential, an open server is working and one that wants a key or a sign-in is not.
+      Auth : McpAuth
+      /// The credential's row, or `None` for a server that has none: an open server, or one
+      /// whose key or sign-in never arrived (`Auth` says which).
       Credential : CredentialRow option }
+
+module McpRow =
+
+    /// What the row's server asks for now: its credential's kind when it has one, else what
+    /// it was added as. What "sign in again" begins.
+    let asks (row: McpRow) : McpAuth =
+        McpAuth.ofCredential row.Auth (row.Credential |> Option.map (fun credential -> credential.Kind))
+
+    /// Whether the row's server is missing what it asks for: a key or sign-in that never
+    /// arrived, or a credential that needs signing in again.
+    let signedOut (row: McpRow) : bool =
+        match row.Credential with
+        | Some credential -> credential.SignInRequired.IsSome
+        | None -> row.Auth <> McpAuth.Open
 
 /// The MCP servers of the person reading, in the order the page lists them. Only theirs and
 /// this session's: another person's server is never named to anyone but them.

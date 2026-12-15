@@ -1677,23 +1677,25 @@ let private withClaude (panel: ClaudePanel) (model: ClientModel) : ClientModel =
 let private inSettings (model: ClientModel) : ClientModel =
     { model with Column = { model.Column with Face = ColumnFace.Settings (Some SettingsPage.Connections); Collapsed = false; Drawer = true } }
 
-/// A person's own MCP servers on the Connections page, beside Claude: one of theirs that
-/// works, one open server that needs no key, and one held for this session that needs signing
-/// in again. The `mcp-servers` state, and with the first one's `⋮` open, `mcp-server-managed`.
+/// A person's own MCP servers on the Connections page, beside Claude: one of theirs whose key
+/// works, one open server that needs none, one whose sign-in never finished, and one held for
+/// this session whose sign-in needs doing again. The `mcp-servers` state, and with the first
+/// one's `⋮` open, `mcp-server-managed`.
 let private mcpServersModel : ClientModel =
     let server name = McpServerName.create name |> expect
-    let row name host scope credential : McpRow =
-        { Server = server name; Host = host; Scope = scope; Credential = credential }
-    let held signIn = Some { Kind = StaticConnection; SignInRequired = signIn; Offline = OfflineChoice.Off }
+    let row name host scope auth credential : McpRow =
+        { Server = server name; Host = host; Scope = scope; Auth = auth; Credential = credential }
+    let held kind signIn = Some { Kind = kind; SignInRequired = signIn; Offline = OfflineChoice.Off }
     { inSettings (withClaude claudeConnected shellModel) with
         Mcp =
             { shellModel.Mcp with
                 Status =
                     Some
                         { Rows =
-                            [ row "issue_tracker" "mcp.tracker.example" "mine" (held None)
-                              row "docs" "docs.example.org" "mine" None
-                              row "company_knowledge_base_search" "kb.internal.example.com" "session" (held (Some "the server refused the stored token (401)")) ]
+                            [ row "issue_tracker" "mcp.tracker.example" "mine" McpAuth.Key (held StaticConnection None)
+                              row "docs" "docs.example.org" "mine" McpAuth.Open None
+                              row "wiki" "mcp.wiki.example" "mine" McpAuth.SignIn None
+                              row "company_knowledge_base_search" "kb.internal.example.com" "session" McpAuth.SignIn (held OAuthConnection (Some "the server refused the stored token (401)")) ]
                           Owner = OwnedByUser } } }
 
 /// The connect sheet adding a server, at `step`, with an address typed and its name suggested.
@@ -2459,6 +2461,18 @@ do
           (fun () ->
               let report = { McpProbeReport.Answered = McpProbeAnswered.Unreachable "the server answered 404"; McpProbeReport.KeyInAddress = false }
               show (mcpAdding (McpAddStep.Found ("https://mcp.linear.example/mcp", report))))
+          "mcp-again-key",
+          (fun () ->
+              { mcpServersModel with
+                  Connect = ConnectSheet.AddMcp
+                  Mcp = { mcpServersModel.Mcp with Step = McpAddStep.Again ("issue_tracker", "mine", McpAuth.Key) } }
+              |> show)
+          "mcp-again-sign-in",
+          (fun () ->
+              { mcpServersModel with
+                  Connect = ConnectSheet.AddMcp
+                  Mcp = { mcpServersModel.Mcp with Step = McpAddStep.Again ("wiki", "mine", McpAuth.SignIn); Pending = Pending.Refused "the server answered 502" } }
+              |> show)
           "mcp-add-approving",
           (fun () -> show (mcpAdding (McpAddStep.Approving ("https://auth.linear.example/authorize", "linear", "mine"))))
           "mcp-server-managed",

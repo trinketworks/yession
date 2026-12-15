@@ -546,6 +546,7 @@ let private mcpFor (who: string) : McpPanel =
         [ { Server = McpServerName.create who |> expect
             Host = "mcp.example.com"
             Scope = "mine"
+            Auth = McpAuth.Key
             Credential = Some { Kind = StaticConnection; SignInRequired = None; Offline = OfflineChoice.Off } } ]
       Owner = OwnedByUser }
 

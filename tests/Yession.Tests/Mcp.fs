@@ -261,7 +261,7 @@ let private resolveTests =
     let bob = user "bob"
     let aliceTurn = CredentialFor.Person (Principal.User alice)
     let bobTurn = CredentialFor.Person (Principal.User bob)
-    let linear = McpConnection.add (UserOwner alice) McpReach.AllMySessions (server "linear") (endpoint "https://mcp.linear.app/mcp")
+    let linear = McpConnection.add (UserOwner alice) McpReach.AllMySessions (server "linear") (endpoint "https://mcp.linear.app/mcp") McpAuth.Open
     let resolvedNames (resolution: McpResolution) =
         resolution.Servers |> List.map (fun resolved -> McpServerName.value resolved.Server.Name)
 
@@ -279,7 +279,7 @@ let private resolveTests =
         }
 
         test "a server for this session only is in this session and no other" {
-            let here' = McpConnection.add (UserOwner alice) (McpReach.ThisSession here) (server "notion") (endpoint "https://mcp.notion.com/mcp")
+            let here' = McpConnection.add (UserOwner alice) (McpReach.ThisSession here) (server "notion") (endpoint "https://mcp.notion.com/mcp") McpAuth.Open
             Expect.equal
                 (resolvedNames (McpResolution.resolve McpPeoplePolicy.none here aliceTurn [] [ here' ]))
                 [ "notion" ]
@@ -292,7 +292,7 @@ let private resolveTests =
 
         test "a peer owns no server of their own" {
             let peer = CredentialFor.Person (Principal.Peer (PeerId.create "p1" |> expect))
-            let local = McpConnection.add LocalOwner McpReach.AllMySessions (server "shared") (endpoint "https://shared.example/mcp")
+            let local = McpConnection.add LocalOwner McpReach.AllMySessions (server "shared") (endpoint "https://shared.example/mcp") McpAuth.Open
             Expect.equal
                 (resolvedNames (McpResolution.resolve McpPeoplePolicy.none here peer [] [ linear; local ]))
                 [ "shared" ]
@@ -300,7 +300,7 @@ let private resolveTests =
         }
 
         test "a name already taken is refused, and the rest of the set stands" {
-            let clash = McpConnection.add (UserOwner alice) McpReach.AllMySessions (server "serial") (endpoint "https://serial.example/mcp")
+            let clash = McpConnection.add (UserOwner alice) McpReach.AllMySessions (server "serial") (endpoint "https://serial.example/mcp") McpAuth.Open
             let resolution = McpResolution.resolve McpPeoplePolicy.none here aliceTurn [ hostServer "serial" ] [ clash; linear ]
             Expect.equal (resolvedNames resolution) [ "serial"; "linear" ] "the host keeps its name, and linear still joins"
             Expect.equal
@@ -314,8 +314,8 @@ let private resolveTests =
         }
 
         test "the session's own server wins a name over a person's" {
-            let mine = McpConnection.add (UserOwner alice) McpReach.AllMySessions (server "linear") (endpoint "https://a.example/mcp")
-            let sessions = McpConnection.add (UserOwner bob) (McpReach.ThisSession here) (server "linear") (endpoint "https://b.example/mcp")
+            let mine = McpConnection.add (UserOwner alice) McpReach.AllMySessions (server "linear") (endpoint "https://a.example/mcp") McpAuth.Open
+            let sessions = McpConnection.add (UserOwner bob) (McpReach.ThisSession here) (server "linear") (endpoint "https://b.example/mcp") McpAuth.Open
             let resolution = McpResolution.resolve McpPeoplePolicy.none here aliceTurn [] [ mine; sessions ]
             Expect.equal
                 (resolution.Servers |> List.map (fun resolved -> resolved.Server.Transport))
@@ -325,7 +325,7 @@ let private resolveTests =
         }
 
         test "a url the operator has since closed is refused on resolve" {
-            let internal' = McpConnection.add (UserOwner alice) McpReach.AllMySessions (server "wiki") (endpoint "http://10.0.0.5/mcp")
+            let internal' = McpConnection.add (UserOwner alice) McpReach.AllMySessions (server "wiki") (endpoint "http://10.0.0.5/mcp") McpAuth.Open
             let opened = McpResolution.resolve ({ Hosts = [ "10.0.0.5" ] } : McpPeoplePolicy) here aliceTurn [] [ internal' ]
             Expect.equal (resolvedNames opened) [ "wiki" ] "admitted while the host is open"
             let closed = McpResolution.resolve McpPeoplePolicy.none here aliceTurn [] [ internal' ]
@@ -378,7 +378,7 @@ let private storeTests =
 
         test "a sign-in is bound to the address its server is declared at" {
             let alice = user "alice"
-            let declared = McpConnection.add (UserOwner alice) McpReach.AllMySessions (server "linear") (endpoint "https://mcp.linear.app/mcp")
+            let declared = McpConnection.add (UserOwner alice) McpReach.AllMySessions (server "linear") (endpoint "https://mcp.linear.app/mcp") McpAuth.Open
             let target = McpConnection.id declared
             Expect.equal (McpConnection.boundUrl [ declared ] target) (Ok (Some "https://mcp.linear.app/mcp")) "its address"
             Expect.isError (McpConnection.boundUrl [] target) "an undeclared server is not signed in to"
@@ -738,7 +738,7 @@ let private at (port: int) (path: string) (name: string) : McpServerRef =
 /// A person's server on the loopback provider, as a turn resolved it, with the key it is
 /// sent (`McpAuthHeader.carry`), or none.
 let private personAt (port: int) (path: string) (name: string) (key: string option) : McpClient.PersonServer =
-    { Connection = McpConnection.id (McpConnection.add (UserOwner (user "alice")) McpReach.AllMySessions (server name) (endpoint "https://unused.example"))
+    { Connection = McpConnection.id (McpConnection.add (UserOwner (user "alice")) McpReach.AllMySessions (server name) (endpoint "https://unused.example") McpAuth.Open)
       Server = at port path name
       Auth = key |> Option.map (McpAuthHeader.carry McpAuthHeader.authorization) }
 
@@ -1519,7 +1519,7 @@ let private personTurnTests =
     let bob = user "bob"
     let aliceTurn = CredentialFor.Person (Principal.User alice)
     let declare (scope: SecretScope) (name: string) (url: string) (header: string) : McpConnection =
-        { Scope = scope; Server = server name; Endpoint = { Url = url; Header = McpAuthHeader.create header |> expect } }
+        { Scope = scope; Server = server name; Endpoint = { Url = url; Header = McpAuthHeader.create header |> expect }; Auth = McpAuth.Key }
     /// A resolve over a fixed set of credentials, which remembers what it was asked for.
     let store (credentials: (McpConnection * string) list) =
         let asked = ref []
@@ -2242,10 +2242,70 @@ let addTests =
                 theirs.Stop ()
             }
 
+        testCaseAsync "each server is declared as what it asks for: a key, nothing, or a sign-in" <|
+            async {
+                let! theirs = startTheirServer ()
+                let! manager = brokered ()
+                let deps = depsOver manager []
+                let! keyed = McpConnect.connect deps owner party { asking "mine" (theirs.Origin + "/keyed") "notes" with Key = Some "k1" }
+                let! open' = McpConnect.connect deps owner party (asking "mine" (theirs.Origin + "/open") "wiki")
+                expect keyed
+                expect open'
+                let! _ = signedIn theirs manager
+                Expect.equal
+                    (manager.Declared () |> List.map (fun d -> McpServerName.value d.Server, d.Auth) |> List.sort)
+                    [ "notes", McpAuth.Key; "tracker", McpAuth.SignIn; "wiki", McpAuth.Open ]
+                    "what each was added as, which a row with no credential is read by"
+                theirs.Stop ()
+            }
+
+        testCaseAsync "signing in again names the server, not its address: the declared one is begun" <|
+            async {
+                let! theirs = startTheirServer ()
+                let! manager = brokered ()
+                let! _ = signedIn theirs manager
+                let! again = McpConnect.signIn (depsOver manager []) owner party { asking "mine" "" "tracker" with Url = None }
+                Expect.isTrue ((expect again).AuthorizeUrl.StartsWith (theirs.Origin + "/authorize?")) "begun at the server it is declared at"
+                theirs.Stop ()
+            }
+
+        testCaseAsync "a new key names the server, not its address, and goes in the header it was given" <|
+            async {
+                let! manager = brokered ()
+                let deps = depsOver manager []
+                let! keyed =
+                    McpConnect.connect deps owner party { asking "mine" "https://127.0.0.1:9/mcp" "notes" with Header = Some "X-Api-Key"; Key = Some "k1" }
+                expect keyed
+                let! rekeyed = McpConnect.connect deps owner party { asking "mine" "" "notes" with Url = None; Key = Some "k2" }
+                expect rekeyed
+                let! servers, _ = servers manager
+                Expect.equal
+                    (servers |> List.map (fun s -> s.Server.Transport, s.Auth))
+                    [ McpHttp "https://127.0.0.1:9/mcp", Some ("X-Api-Key", "k2") ]
+                    "the same address and header, with the new key"
+            }
+
+        testCaseAsync "a write with no address for a server nobody declared is refused" <|
+            async {
+                let! manager = brokered ()
+                let! keyed = McpConnect.connect (depsOver manager []) owner party { asking "mine" "" "ghost" with Url = None; Key = Some "k" }
+                Expect.equal keyed (Error "missing url") "there is no address to give the key to"
+            }
+
+        testCase "a row with no credential says what its server was added as" <| fun () ->
+            let declared =
+                [ { Scope = UserScope alice; Server = server "wiki"; Endpoint = endpoint "https://wiki.example/mcp"; Auth = McpAuth.SignIn } ]
+            let panel =
+                McpConnect.panelFor here (fun () -> declared) (fun () -> []) { Subject = "alice"; DisplayName = None; Attribution = AttributedUser alice }
+            Expect.equal
+                (panel.Rows |> List.map (fun row -> McpServerName.value row.Server, row.Auth, McpRow.signedOut row))
+                [ "wiki", McpAuth.SignIn, true ]
+                "a sign-in that never arrived: signed out, not working"
+
         testCaseAsync "a name the host or another of hers holds is refused, and so is an address the rule refuses" <|
             async {
                 let! manager = brokered ()
-                let held = { Scope = SessionScope here; Server = server "notes"; Endpoint = endpoint "https://notes.example/mcp" }
+                let held = { Scope = SessionScope here; Server = server "notes"; Endpoint = endpoint "https://notes.example/mcp"; Auth = McpAuth.Open }
                 let! declared = manager.Connections.PutMcpServer held
                 expect declared
                 let deps = depsOver manager [ hostServer "github" ]
@@ -2296,7 +2356,7 @@ let addTests =
                   Offline = offline }
             let stored (name: string) = McpConnection.storageName (server name)
             let declared (scope: SecretScope) (name: string) (url: string) : McpConnection =
-                { Scope = scope; Server = server name; Endpoint = { Url = url; Header = McpAuthHeader.authorization } }
+                { Scope = scope; Server = server name; Endpoint = { Url = url; Header = McpAuthHeader.authorization }; Auth = McpAuth.Open }
             let declarations =
                 [ declared (UserScope alice) "tracker" "https://mcp.tracker.example/mcp?key=k"
                   declared (SessionScope here) "tracker" "https://alice:pw@tracker.example:8443/mcp"

@@ -319,7 +319,8 @@ let private linearId : ConnectionId = { Scope = LocalScope; Name = McpConnection
 let private mcpServer scope url : McpConnection =
     { Scope = scope
       Server = linear
-      Endpoint = { Url = url; Header = McpAuthHeader.authorization } }
+      Endpoint = { Url = url; Header = McpAuthHeader.authorization }
+      Auth = McpAuth.Key }
 
 let private envelopeTests =
     testList "SecretsFile envelope" [
@@ -367,6 +368,14 @@ let private envelopeTests =
                 |> SecretsFile.upsertConnection (entry (UserScope alice) linearId.Name "iv1" "ct1")
             let round = SecretsCodec.toString file |> SecretsCodec.fromString |> expect
             Expect.equal round file "identical after round-trip"
+
+        testCase "a declaration from before servers said what they ask for reads as open" <| fun () ->
+            let file = SecretsFile.empty "k" |> SecretsFile.putMcpServer (mcpServer (UserScope alice) "https://mcp.example.dev/mcp")
+            let json = System.Text.RegularExpressions.Regex.Replace (SecretsCodec.toString file, ",\\s*\"auth\"\\s*:\\s*\"key\"", "")
+            Expect.equal
+                ((SecretsCodec.fromString json |> expect).McpServers |> List.map (fun server -> server.Auth))
+                [ McpAuth.Open ]
+                "an open server, which a credential stored for it would still say otherwise of"
 
         testCase "a file from before declarations reads as none declared" <| fun () ->
             let json = """{"version":2,"kekId":"k","entries":[],"connections":[]}"""
