@@ -278,6 +278,7 @@ let private representativeModel : ClientModel =
           Scope = "mine"
           Token = ""
           Polling = PollWaiting 0 }
+      Mcp = McpViewState.empty
       Connect = ConnectSheet.Closed
       Manage = None
       // The generated read surface (Plan 15), with all three shapes declared at once, so
@@ -939,6 +940,247 @@ let private uiChecklistTests =
         testCase "offline access is not offered on the deployment's shared credential" <| fun () ->
             let html = githubRows OwnedByDeployment connectedRow None
             Expect.isFalse (html.Contains Dom.Hooks.githubOffline) "nobody's to grant"
+
+        // --- a person's own MCP servers, in the same list ---------------------------------
+        // A row per server under each reach: its name, the reach, its state, and under its
+        // `⋮` what Claude's and GitHub's rows offer.
+
+        let tracker = McpServerName.create "tracker" |> expect
+        let mcpRow (scope: string) (signIn: string option) : McpRow =
+            { Server = tracker
+              Host = "mcp.tracker.example"
+              Scope = scope
+              Credential = Some { Kind = StaticConnection; SignInRequired = signIn; Offline = OfflineChoice.Off } }
+        let withMcp (owner: SharedOwner) (rows: McpRow list) (model: ClientModel) : ClientModel =
+            { model with Mcp = { model.Mcp with Status = Some { Rows = rows; Owner = owner } } }
+        let going (scope: string) : McpExpectation = { Server = "tracker"; Scope = scope; Connected = false; Credential = false }
+
+        testCase "a person's own MCP server has a row in the list, named and placed" <| fun () ->
+            let html = representativeModel |> withMcp OwnedByUser [ mcpRow "mine" None ] |> Support.render
+            Expect.stringContains html (Dom.attr Dom.Hooks.mcpConnected "tracker") "the server is listed by its name"
+            Expect.stringContains html (Dom.attr Dom.Hooks.mcpScope "mine") "under the reach it is held at"
+            Expect.stringContains html "mcp.tracker.example · all my sessions" "and says where it answers and where it reaches"
+            Expect.stringContains html (Dom.attr Dom.Hooks.mcpDisconnect "tracker") "its disconnect is under its fold"
+            Expect.stringContains html (Dom.attr Dom.Hooks.mcpOffline "tracker") "and so is its offline choice"
+            Expect.stringContains html "data-manage-toggle=\"mcp-tracker-mine\"" "the fold's own button names it"
+            Expect.stringContains html "aria-controls=\"manage-mcp-tracker-mine\"" "and points at what it folds"
+            Expect.stringContains html "id=\"manage-mcp-tracker-mine\"" "which is there to point at"
+            Expect.isFalse (html.Contains "data-connections-empty") "and the page is not empty"
+
+        testCase "an MCP server held for this session offers no offline choice" <| fun () ->
+            let html = representativeModel |> withMcp OwnedByUser [ mcpRow "session" None ] |> Support.render
+            Expect.stringContains html "mcp.tracker.example · everyone in this session" "it says where it reaches"
+            Expect.isFalse (html.Contains Dom.Hooks.mcpOffline) "a session's own needs no grant"
+
+        testCase "an MCP server with no credential says so, and offers no offline choice" <| fun () ->
+            let html = representativeModel |> withMcp OwnedByUser [ { mcpRow "mine" None with Credential = None } ] |> Support.render
+            Expect.stringContains html (Dom.attr Dom.Hooks.mcpConnected "tracker") "it is listed"
+            Expect.stringContains html "no credential" "and says what it has, not whether that works"
+            Expect.isFalse (html.Contains Dom.Hooks.mcpOffline) "there is no credential to grant"
+            Expect.stringContains html (Dom.attr Dom.Hooks.mcpDisconnect "tracker") "it can still be removed"
+
+        testCase "an MCP server that needs signing in again says so, why, and the way to" <| fun () ->
+            let model = representativeModel |> withMcp OwnedByUser [ mcpRow "session" (Some "the token has expired") ]
+            let html = Support.render model
+            Expect.stringContains html (Dom.attr Dom.Hooks.mcpSignInRequired "tracker") "the fault is on its row"
+            Expect.stringContains html "the token has expired" "in the server's own words"
+            Expect.stringContains html Dom.Text.signedOutStatus "and its state says it is signed out"
+            Expect.stringContains html (Dom.attr Dom.Hooks.mcpSignInAgain "tracker") "with the way back in"
+            let again, effects = ClientModel.update (SignInAgainMsg (ConnectedService.Mcp tracker, "session")) model
+            Expect.equal again.Connect ConnectSheet.AddMcp "which opens the sheet adding a server"
+            Expect.equal (again.Mcp.Name, again.Mcp.NameTyped, again.Mcp.Scope) ("tracker", true, "session") "under its name and reach"
+            Expect.isTrue (List.contains (ClientEffect.Move DomMove.FocusConnectSheet) effects) "and the keyboard goes there"
+
+        testCase "an MCP server being disconnected says so on its own row only" <| fun () ->
+            let other = { mcpRow "mine" None with Server = McpServerName.create "wiki" |> expect }
+            let html =
+                representativeModel
+                |> withMcp OwnedByUser [ mcpRow "mine" None; other ]
+                |> fun model -> { model with Mcp = { model.Mcp with Pending = Pending.Sending (Some (going "mine")) } }
+                |> Support.render
+            let rowOf (name: string) =
+                let start = html.IndexOf (Dom.attr Dom.Hooks.mcpConnected name)
+                let next = html.IndexOf (Dom.Hooks.mcpConnected, start + 1)
+                html.Substring (start, (if next < 0 then html.Length else next) - start)
+            Expect.stringContains (rowOf "tracker") "data-connection-wait=\"disconnecting\"" "the row it is about wears the wait"
+            Expect.isFalse ((rowOf "wiki").Contains "data-connection-wait") "and the other server's does not"
+
+        testCase "an MCP row's disconnect asks the session to drop that server at that reach" <| fun () ->
+            let model = representativeModel |> withMcp OwnedByUser [ mcpRow "session" None ]
+            let next, effects = ClientModel.update (McpPressedMsg (McpPress.Disconnect (tracker, "session"))) model
+            let writes = effects |> List.filter (function ClientEffect.Mcp _ -> true | _ -> false)
+            Expect.equal
+                writes
+                [ ClientEffect.Mcp
+                      { Action = McpAction.Disconnect
+                        Request = { Scope = "session"; Url = None; Name = Some "tracker"; Header = None; Key = None; Offline = None }
+                        Expect = Some (going "session") } ]
+                "one write, naming the server and its reach"
+            let call = match writes with [ ClientEffect.Mcp call ] -> call | _ -> failwith "no write"
+            let accepted, _ = ClientModel.update (McpAnsweredMsg (call, Ok McpReply.Accepted, 1_000L)) next
+            Expect.equal accepted.Mcp.Pending (Pending.Awaiting (going "session", 1_000L)) "accepted, the row waits for the panel"
+            let gone, _ = ClientModel.update (McpStatusMsg { Rows = []; Owner = OwnedByUser }) accepted
+            Expect.equal gone.Mcp.Pending Pending.Ready "and the panel without it ends the wait"
+            let refused, _ = ClientModel.update (McpAnsweredMsg (call, Error "no such server", 1_000L)) next
+            let said = Support.render refused
+            Expect.stringContains said Dom.Hooks.mcpError "a refusal is said"
+            Expect.stringContains said "no such server" "in the session's words"
+
+        // --- adding a server, on the connect sheet ---------------------------------------
+        // The address first; what the server wants decides what is asked next.
+
+        let mcpWrites (effects: ClientEffect list) =
+            effects |> List.choose (function ClientEffect.Mcp call -> Some call | _ -> None)
+        let adding (model: ClientModel) =
+            ClientModel.update (ConnectSheetMsg ConnectSheet.AddMcp) model |> fst
+        let probed (url: string) (answered: Codecs.McpProbeAnswered) (keyInAddress: bool) (model: ClientModel) =
+            let typed = ClientModel.update (McpUrlTyped url) (adding model) |> fst
+            let asked, effects = ClientModel.update (McpPressedMsg McpPress.Probe) typed
+            let call = match mcpWrites effects with [ call ] -> call | other -> failwithf "one probe, not %A" other
+            let report = { Codecs.McpProbeReport.Answered = answered; Codecs.McpProbeReport.KeyInAddress = keyInAddress }
+            ClientModel.update (McpAnsweredMsg (call, Ok (McpReply.Probed report), 1_000L)) asked
+
+        testCase "the chooser offers an MCP server beside Claude and GitHub" <| fun () ->
+            let html = representativeModel |> fun model -> { model with Connect = ConnectSheet.Choosing } |> Support.render
+            Expect.stringContains html (Dom.attr "data-connect-service" "mcp") "a server is one of the things to connect"
+            let sheet = Support.render (adding representativeModel)
+            Expect.stringContains sheet Dom.Hooks.mcpUrl "and choosing it asks for the address"
+            Expect.stringContains sheet Dom.Hooks.mcpProbe "with a way to check it"
+            Expect.isFalse (sheet.Contains Dom.Hooks.mcpName) "before anything about what it is called"
+
+        testCase "a name is suggested from the address, until one is typed" <| fun () ->
+            for url, name in
+                [ "https://mcp.linear.app/mcp", "linear"
+                  "https://api.github-copilot.example/mcp", "github_copilot"
+                  "https://docs.example.org", "docs"
+                  "http://127.0.0.1:8080/mcp", "127"
+                  "not a url", "" ] do
+                Expect.equal (McpPress.suggestedName url) name (sprintf "%s suggests '%s'" url name)
+            let typed = ClientModel.update (McpUrlTyped "https://mcp.linear.app/mcp") (adding representativeModel) |> fst
+            Expect.equal typed.Mcp.Name "linear" "the field follows the address"
+            let named = ClientModel.update (McpNameTyped "issues") typed |> fst
+            let moved = ClientModel.update (McpUrlTyped "https://mcp.other.app/mcp") named |> fst
+            Expect.equal moved.Mcp.Name "issues" "and stops once the person has named it"
+
+        testCase "a probe asks of the address typed, and what it finds is for that address only" <| fun () ->
+            let typed = ClientModel.update (McpUrlTyped "  https://mcp.tracker.example/mcp ") (adding representativeModel) |> fst
+            let asked, effects = ClientModel.update (McpPressedMsg McpPress.Probe) typed
+            Expect.equal
+                (mcpWrites effects |> List.map (fun call -> call.Action, call.Request.Url))
+                [ McpAction.Probe, Some "https://mcp.tracker.example/mcp" ]
+                "one probe, of the address as typed less its spaces"
+            Expect.stringContains (Support.render asked) "data-mcp-busy" "and the sheet says it is checking"
+            let call = mcpWrites effects |> List.head
+            let retyped = ClientModel.update (McpUrlTyped "https://elsewhere.example/mcp") asked |> fst
+            let late, _ =
+                ClientModel.update
+                    (McpAnsweredMsg (call, Ok (McpReply.Probed { Codecs.McpProbeReport.Answered = Codecs.McpProbeAnswered.Open; Codecs.McpProbeReport.KeyInAddress = false }), 1_000L))
+                    retyped
+            Expect.equal late.Mcp.Step McpAddStep.Address "an answer for an address no longer typed is not shown for this one"
+            let blank, none = ClientModel.update (McpPressedMsg McpPress.Probe) (adding representativeModel)
+            Expect.isEmpty (mcpWrites none) "no address asks nothing"
+            Expect.isSome (Pending.refusal blank.Mcp.Pending) "and says why"
+
+        testCase "an open server is added under the name and reach chosen, and the sheet goes when its row comes" <| fun () ->
+            let found, focus = probed "https://mcp.tracker.example/mcp" Codecs.McpProbeAnswered.Open false representativeModel
+            Expect.isTrue (List.contains (ClientEffect.Move DomMove.FocusConnectSheet) focus) "what was found replaced the Check, so the keyboard goes to the heading"
+            let html = Support.render found
+            Expect.stringContains html (Dom.attr Dom.Hooks.mcpFound "open") "it says it needs no key"
+            Expect.stringContains html Dom.Hooks.mcpName "and asks for a name"
+            Expect.isFalse (html.Contains Dom.Hooks.mcpKey) "and no key"
+            Expect.equal found.Mcp.Scope "mine" "theirs is the reach it starts on"
+            let next, effects = ClientModel.update (McpPressedMsg McpPress.Add) found
+            Expect.equal
+                (mcpWrites effects)
+                [ { Action = McpAction.Connect
+                    Request = { Scope = "mine"; Url = Some "https://mcp.tracker.example/mcp"; Name = Some "tracker"; Header = None; Key = None; Offline = None }
+                    Expect = Some { Server = "tracker"; Scope = "mine"; Connected = true; Credential = false } } ]
+                "one write, declaring it"
+            let call = mcpWrites effects |> List.head
+            let accepted, _ = ClientModel.update (McpAnsweredMsg (call, Ok McpReply.Accepted, 2_000L)) next
+            Expect.equal accepted.Connect ConnectSheet.AddMcp "the sheet stays until the row is there"
+            let row = { mcpRow "mine" None with Credential = None }
+            let shown, _ = ClientModel.update (McpStatusMsg { Rows = [ row ]; Owner = OwnedByUser }) accepted
+            Expect.equal shown.Connect ConnectSheet.Closed "and goes when it is"
+            Expect.equal (shown.Mcp.Step, shown.Mcp.Url, shown.Mcp.Pending) (McpAddStep.Address, "", Pending.Ready) "with the form put back"
+
+        testCase "a server that wants a key takes one, in the header named, and the key is not kept" <| fun () ->
+            let found, _ = probed "https://mcp.tracker.example/mcp" (Codecs.McpProbeAnswered.KeyNeeded "no sign-in metadata") false representativeModel
+            let html = Support.render found
+            Expect.stringContains html (Dom.attr Dom.Hooks.mcpFound "key") "it says it wants a key"
+            Expect.stringContains html Dom.Hooks.mcpKey "and asks for it"
+            let blank, none = ClientModel.update (McpPressedMsg McpPress.Add) found
+            Expect.isEmpty (mcpWrites none) "a blank key sends nothing"
+            Expect.isSome (Pending.refusal blank.Mcp.Pending) "and says so"
+            let keyed =
+                found
+                |> fun model -> ClientModel.update (McpKeyTyped "  sk-123 ") model |> fst
+                |> fun model -> ClientModel.update (McpHeaderTyped "X-Api-Key") model |> fst
+            let sent, effects = ClientModel.update (McpPressedMsg McpPress.Add) keyed
+            Expect.equal
+                (mcpWrites effects |> List.map (fun call -> call.Action, call.Request.Key, call.Request.Header, call.Expect))
+                [ McpAction.Connect, Some "sk-123", Some "X-Api-Key", Some { Server = "tracker"; Scope = "mine"; Connected = true; Credential = true } ]
+                "the key, in its header, waiting for the row's credential too"
+            Expect.equal sent.Mcp.Key "" "and the field no longer holds it"
+            let call = mcpWrites effects |> List.head
+            let accepted, _ = ClientModel.update (McpAnsweredMsg (call, Ok McpReply.Accepted, 2_000L)) sent
+            let declaredOnly, _ = ClientModel.update (McpStatusMsg { Rows = [ { mcpRow "mine" None with Credential = None } ]; Owner = OwnedByUser }) accepted
+            Expect.equal declaredOnly.Connect ConnectSheet.AddMcp "the declaration alone is half of it"
+            let both, _ = ClientModel.update (McpStatusMsg { Rows = [ mcpRow "mine" None ]; Owner = OwnedByUser }) declaredOnly
+            Expect.equal both.Connect ConnectSheet.Closed "the credential beside it is the rest"
+
+        testCase "a server that signs in is approved in another tab, and its credential arriving ends it" <| fun () ->
+            let found, _ = probed "https://mcp.tracker.example/mcp" (Codecs.McpProbeAnswered.SignInNeeded "https://auth.tracker.example") false representativeModel
+            Expect.stringContains (Support.render found) "Signs in at https://auth.tracker.example." "it names where"
+            let next, effects = ClientModel.update (McpPressedMsg McpPress.Add) found
+            let call = match mcpWrites effects with [ call ] -> call | other -> failwithf "one sign-in, not %A" other
+            Expect.equal (call.Action, call.Expect) (McpAction.SignIn, None) "a sign-in waits on a human, not on the status"
+            let begun, focus = ClientModel.update (McpAnsweredMsg (call, Ok (McpReply.Begun "https://auth.tracker.example/authorize?x=1"), 2_000L)) next
+            Expect.equal begun.Mcp.Step (McpAddStep.Approving ("https://auth.tracker.example/authorize?x=1", "tracker", "mine")) "it waits for the approval"
+            Expect.isTrue (List.contains (ClientEffect.Move DomMove.FocusConnectSheet) focus) "and the keyboard goes to the heading"
+            let html = Support.render begun
+            Expect.stringContains html Dom.Hooks.mcpAuthorize "the way to approve is on the sheet"
+            let closedAnyway = { begun with Connect = ConnectSheet.Closed } |> Support.render
+            Expect.stringContains closedAnyway Dom.Hooks.mcpAuthorize "and stays there while the approval is owed"
+            let declared, _ = ClientModel.update (McpStatusMsg { Rows = [ { mcpRow "mine" None with Credential = None } ]; Owner = OwnedByUser }) begun
+            Expect.equal declared.Connect ConnectSheet.AddMcp "its declaration is not the sign-in"
+            let signedIn, _ = ClientModel.update (McpStatusMsg { Rows = [ mcpRow "mine" None ]; Owner = OwnedByUser }) declared
+            Expect.equal (signedIn.Connect, signedIn.Mcp.Step) (ConnectSheet.Closed, McpAddStep.Address) "a working credential is"
+
+        testCase "an address that may hold a key is said before it is stored" <| fun () ->
+            let found, _ = probed "https://mcp.tracker.example/mcp?key=abc" Codecs.McpProbeAnswered.Open true representativeModel
+            Expect.stringContains (Support.render found) Dom.Hooks.mcpKeyInAddress "the note is on the sheet"
+            let plain, _ = probed "https://mcp.tracker.example/mcp" Codecs.McpProbeAnswered.Open false representativeModel
+            Expect.isFalse ((Support.render plain).Contains Dom.Hooks.mcpKeyInAddress) "and only then"
+
+        testCase "an address refused or not answering says so plainly, and offers nothing to add" <| fun () ->
+            let refused, _ = probed "https://10.0.0.5/mcp" (Codecs.McpProbeAnswered.Refused "10.0.0.5 is on a private network") false representativeModel
+            let html = Support.render refused
+            Expect.stringContains html (Dom.attr Dom.Hooks.mcpFound "refused") "refused"
+            Expect.stringContains html "10.0.0.5 is on a private network" "in the rule's words"
+            Expect.isFalse (html.Contains Dom.Hooks.mcpAdd) "nothing to add"
+            let down, _ = probed "https://mcp.tracker.example/mcp" (Codecs.McpProbeAnswered.Unreachable "the server answered 502") false representativeModel
+            let html = Support.render down
+            Expect.stringContains html (Dom.attr Dom.Hooks.mcpFound "unreachable") "not answering"
+            Expect.stringContains html Dom.Hooks.mcpProbe "with a way to check again"
+            let back, focus = ClientModel.update McpAddReset down
+            Expect.equal back.Mcp.Step McpAddStep.Address "another address starts again"
+            Expect.equal back.Mcp.Url "https://mcp.tracker.example/mcp" "from the one typed"
+            Expect.isTrue (List.contains (ClientEffect.Move DomMove.FocusMcpUrl) focus) "with the keyboard on it"
+
+        testCase "a name another of theirs holds is refused here, with the keyboard on the name" <| fun () ->
+            let model = representativeModel |> withMcp OwnedByUser [ mcpRow "session" None ]
+            let found, _ = probed "https://mcp.tracker.example/mcp" Codecs.McpProbeAnswered.Open false model
+            let refused, effects = ClientModel.update (McpPressedMsg McpPress.Add) found
+            Expect.isEmpty (mcpWrites effects) "nothing is sent"
+            Expect.isTrue (List.contains (ClientEffect.Move DomMove.FocusMcpName) effects) "the keyboard goes to the name"
+            Expect.stringContains (Support.render refused) "tracker is already the name of another of your servers here" "and says why, on the sheet"
+            let session = ClientModel.update (McpScopeChosen "session") found |> fst
+            let _, replaced = ClientModel.update (McpPressedMsg McpPress.Add) session
+            Expect.isNonEmpty (mcpWrites replaced) "the same name under the same reach replaces it"
+            let bad = ClientModel.update (McpNameTyped "Not A Name") found |> fst
+            let _, effects = ClientModel.update (McpPressedMsg McpPress.Add) bad
+            Expect.isTrue (List.contains (ClientEffect.Move DomMove.FocusMcpName) effects) "and so is a name the session would refuse"
 
         // Connecting the reach the sheet already names makes no sense while a working
         // credential is sitting there: its row already carries the state and the way to

@@ -1568,7 +1568,10 @@ Async.StartImmediate (
                 // why a panel could show a green dot over a credential the Manager already
                 // knew was finished.
                 let updated = list.Connections |> List.map (fun s -> s.Id, s) |> Map.ofList
-                // Read at each turn's start (`mcpServersFor`), so keeping it is all it needs.
+                // Read at each turn's start (`mcpServersFor`), and listed on the Connections
+                // page: an open server is a declaration and no credential, so its arrival
+                // moves no status and tells the drawers itself.
+                let declarationsMoved = list.McpServers <> mcpDeclarations
                 mcpDeclarations <- list.McpServers
                 // A frame that MOVES the status moves what a turn would run on: a sign-in
                 // gives an actor a credential it had none for, a disconnect takes one away,
@@ -1580,6 +1583,7 @@ Async.StartImmediate (
                 // A frame that changes nothing (the snapshot a resubscribe opens with)
                 // keeps it, or a dropped connection elsewhere would cost every session its
                 // catalogue.
+                if declarationsMoved && updated = connectionStatus then panelsChanged.Value ()
                 if updated <> connectionStatus then
                     let arrived = ConnectionStatusList.arrivals connectionStatus updated
                     connectionStatus <- updated
@@ -1615,6 +1619,7 @@ Async.StartImmediate (
                         (fun () -> envCreds || connectedSomewhere ())
                         listModels)
                     (GitHubConnection.panelFor sessionId (fun target -> Map.tryFind target connectionStatus))
+                    (McpConnect.panelFor sessionId (fun () -> mcpDeclarations) (fun () -> connectionStatus |> Map.toList |> List.map snd))
             | None -> Queries.noPanels
         panelsChanged.Value <- panelFeed.Changed
         // The browser-facing Claude connection surface: only meaningful with both a

@@ -329,6 +329,42 @@ module Reads =
                   Access.GitHubPanel.MineCredential = get.Optional.Field "mine" credentialRow.Decode
                   Access.GitHubPanel.Owner = get.Required.Field "owner" sharedOwner.Decode }) }
 
+    /// A person's own MCP servers as the session serves them: each by name, host and scope,
+    /// with the row the other panels' rows are when it has a credential.
+    let mcpPanel : Codec<Access.McpPanel> =
+        let row : Codec<Access.McpRow> =
+            { Encode =
+                fun (row: Access.McpRow) ->
+                    Encode.object
+                        [ yield "server", Encode.string (McpServerName.value row.Server)
+                          yield "host", Encode.string row.Host
+                          yield "scope", Encode.string row.Scope
+                          match row.Credential with
+                          | Some credential -> yield "credential", credentialRow.Encode credential
+                          | None -> () ]
+              Decode =
+                Decode.object (fun get ->
+                    { Access.McpRow.Server =
+                        get.Required.Field
+                            "server"
+                            (Decode.string
+                             |> Decode.andThen (fun raw ->
+                                 match McpServerName.create raw with
+                                 | Ok server -> Decode.succeed server
+                                 | Error e -> Decode.fail e))
+                      Access.McpRow.Host = get.Required.Field "host" Decode.string
+                      Access.McpRow.Scope = get.Required.Field "scope" Decode.string
+                      Access.McpRow.Credential = get.Optional.Field "credential" credentialRow.Decode }) }
+        { Encode =
+            fun (panel: Access.McpPanel) ->
+                Encode.object
+                    [ "rows", Encode.list (List.map row.Encode panel.Rows)
+                      "owner", sharedOwner.Encode panel.Owner ]
+          Decode =
+            Decode.object (fun get ->
+                { Access.McpPanel.Rows = get.Required.Field "rows" (Decode.list row.Decode)
+                  Access.McpPanel.Owner = get.Required.Field "owner" sharedOwner.Decode }) }
+
     /// One frame of the session's read stream. Tagged, for `queryFrame`'s reason: one
     /// connection carries every read model, and a client folds each frame by what it is.
     let readFrame : Codec<Tools.ReadFrame> =
@@ -341,7 +377,9 @@ module Reads =
                     Encode.object
                         [ "kind", Encode.string "panels"
                           "claude", claudePanel.Encode claude
-                          "github", githubPanel.Encode github ])
+                          "github", githubPanel.Encode github ]
+                | Tools.McpPanel panel ->
+                    Encode.object [ "kind", Encode.string "mcp-panel"; "panel", mcpPanel.Encode panel ])
           Decode =
             Decode.field "kind" Decode.string
             |> Decode.andThen (function
@@ -351,4 +389,5 @@ module Reads =
                         (fun claude github -> Tools.Panels (claude, github))
                         (Decode.field "claude" claudePanel.Decode)
                         (Decode.field "github" githubPanel.Decode)
+                | "mcp-panel" -> Decode.field "panel" mcpPanel.Decode |> Decode.map Tools.McpPanel
                 | other -> Decode.fail (sprintf "unknown read frame '%s'" other)) }

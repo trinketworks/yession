@@ -67,6 +67,8 @@ type McpAction =
     /// Begin signing in to one that signs in by OAuth: the reply is where to approve.
     | SignIn
     | Disconnect
+    /// As `ClaudeAction.Offline`, for one server of the caller's own, by name.
+    | Offline
 
 /// What a Claude panel write says, and the one place it is written.
 ///
@@ -128,13 +130,14 @@ module private ConnectionBody =
 /// what its tools are prefixed with, `Header` the request header a key rides in (absent:
 /// `Authorization`), `Key` the key, for a server that takes one. `Scope` is "mine" (every
 /// session of theirs) or "session" (this one), as the other panels' are. A probe reads only
-/// `Url`; a disconnect only `Name` and `Scope`.
+/// `Url`; a disconnect only `Name` and `Scope`; an offline write `Name` and `Offline`.
 type McpRequest =
     { Scope : string
       Url : string option
       Name : string option
       Header : string option
-      Key : string option }
+      Key : string option
+      Offline : Access.OfflineChoice option }
 
 module McpRequest =
 
@@ -148,14 +151,16 @@ module McpRequest =
                       yield! optionalField "url" request.Url
                       yield! optionalField "name" request.Name
                       yield! optionalField "header" request.Header
-                      yield! optionalField "key" request.Key ]
+                      yield! optionalField "key" request.Key
+                      yield! offlineField request.Offline ]
           Decode =
             Decode.object (fun get ->
                 { Scope = get.Optional.Field "scope" Decode.string |> Option.defaultValue defaultScope
                   Url = get.Optional.Field "url" Decode.string
                   Name = get.Optional.Field "name" Decode.string
                   Header = get.Optional.Field "header" Decode.string
-                  Key = get.Optional.Field "key" Decode.string }) }
+                  Key = get.Optional.Field "key" Decode.string
+                  Offline = offlineOf get }) }
 
 module ClaudeRequest =
 
@@ -411,6 +416,7 @@ module SessionRoute =
         | McpAction.Connect -> "connect"
         | McpAction.SignIn -> "sign-in"
         | McpAction.Disconnect -> "disconnect"
+        | McpAction.Offline -> "offline"
 
     let private githubSegment (action: GitHubAction) =
         match action with
@@ -603,6 +609,7 @@ module SessionRoute =
         | "POST", [ "mcp"; "connect" ] -> Some (Mcp McpAction.Connect)
         | "POST", [ "mcp"; "sign-in" ] -> Some (Mcp McpAction.SignIn)
         | "POST", [ "mcp"; "disconnect" ] -> Some (Mcp McpAction.Disconnect)
+        | "POST", [ "mcp"; "offline" ] -> Some (Mcp McpAction.Offline)
         | "GET", [ "github"; "repos" ] -> Some GitHubRepos
         | "GET", [ "github"; "repos"; owner; repo; "branches" ] when owner <> "" && repo <> "" ->
             Some (GitHubBranches (owner, repo))

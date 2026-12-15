@@ -641,6 +641,108 @@ type GitHubPress =
 /// flow begun (the code to show), or accepted with nothing to show yet.
 type GitHubAnswer = Result<GitHubFlowState option, string>
 
+/// What the MCP panel must SHOW for one of its writes to have landed: this server's row under
+/// this reach, there or gone. As `ConnectionExpectation`, with the server named, because the
+/// panel holds a row per server rather than one per reach. `Credential` asks for the row's
+/// credential too: a key is stored after the declaration, so the row alone is half of it.
+type McpExpectation =
+    { Server : string
+      Scope : string
+      Connected : bool
+      Credential : bool }
+
+/// The MCP panel's client-side rule, beside the state it reads.
+module McpPanel =
+
+    /// The row for one server under one reach, if the panel lists it.
+    let row (server: string) (scope: string) (panel: McpPanel) : McpRow option =
+        panel.Rows |> List.tryFind (fun row -> McpServerName.value row.Server = server && row.Scope = scope)
+
+    /// Has the panel shown it?
+    let landed (expect: McpExpectation) (panel: McpPanel) : bool =
+        match row expect.Server expect.Scope panel with
+        | Some held -> expect.Connected && (not expect.Credential || held.Credential.IsSome)
+        | None -> not expect.Connected
+
+/// Where adding a server has got to on the connect sheet: an address, what the server at it
+/// wants, then a sign-in in another tab for one that signs in. An address typed after a probe
+/// puts it back to the start, because what was found was found for the other address.
+[<RequireQualifiedAccess>]
+type McpAddStep =
+    | Address
+    /// Asked what the server at `url` wants; the answer is on its way.
+    | Probing of url: string
+    /// What the server at `url` said it wants.
+    | Found of url: string * McpProbeReport
+    /// A sign-in begun for `server` under `scope`: approve at `authorizeUrl` in another tab.
+    /// The row's credential arriving ends it.
+    | Approving of authorizeUrl: string * server: string * scope: string
+
+/// A person's own MCP servers, as the read stream last said them, and the connect sheet's
+/// form for adding one. The fields are held here, as Claude's are, so the rules that refuse
+/// a blank one sit with the state they read. This client's own: none of it is synced.
+[<RequireQualifiedAccess>]
+type McpViewState =
+    { Status : McpPanel option
+      Pending : Pending<McpExpectation>
+      Step : McpAddStep
+      Url : string
+      /// The name its tools are prefixed with. Suggested from the host until it is typed in.
+      Name : string
+      NameTyped : bool
+      /// "mine" (every session of theirs) or "session" (everyone in this one). Theirs first:
+      /// a server a person adds is most often one they bring to all their work.
+      Scope : string
+      Key : string
+      /// The header a key rides in; blank is `Authorization`.
+      Header : string }
+
+module McpViewState =
+
+    let empty : McpViewState =
+        { Status = None
+          Pending = Pending.Ready
+          Step = McpAddStep.Address
+          Url = ""
+          Name = ""
+          NameTyped = false
+          Scope = "mine"
+          Key = ""
+          Header = "" }
+
+    /// The form put back to its start, keeping what the stream said and what is in flight.
+    let cleared (state: McpViewState) : McpViewState =
+        { empty with Status = state.Status; Pending = state.Pending }
+
+/// One write the MCP rows ask the session for, as `ClaudeCall` is for Claude's.
+[<RequireQualifiedAccess>]
+type McpCall =
+    { Action : McpAction
+      Request : McpRequest
+      Expect : McpExpectation option }
+
+/// The MCP panel's presses: a row's, naming its server, and the connect sheet's.
+[<RequireQualifiedAccess>]
+type McpPress =
+    | Disconnect of server: McpServerName * scope: string
+    /// As `ClaudePress.Offline`, for one server.
+    | Offline of server: McpServerName * OfflineChoice
+    /// Ask the server at the typed address what it wants.
+    | Probe
+    /// Add the server the probe found: declared as it is, or signed in to.
+    | Add
+
+/// What an MCP write came back with, when it was not refused.
+[<RequireQualifiedAccess>]
+type McpReply =
+    | Accepted
+    | Probed of McpProbeReport
+    /// A sign-in begun: where the human approves.
+    | Begun of authorizeUrl: string
+
+/// What an MCP write came back with: refused with the session's reason, or its reply.
+type McpAnswer = Result<McpReply, string>
+
 /// The generated read surface's state (Plan 15), folded from the `/queries` stream.
 ///
 /// There is no `Busy` and no `Error` here, and their absence is the design rather than an
@@ -1572,6 +1674,8 @@ type ConnectSheet =
     | Closed
     | Choosing
     | Open of ConnectedService
+    /// Adding an MCP server by its address (`McpViewState`).
+    | AddMcp
 
 /// Which of its two faces the sidebar column shows.
 [<RequireQualifiedAccess>]
@@ -2252,6 +2356,8 @@ type ClientModel =
       Claude        : ClaudeViewState
       /// The GitHub connection panel's state (Plan 14), driven by the /github routes.
       GitHub        : GitHubViewState
+      /// The person's own MCP servers' rows, driven by the /mcp routes.
+      Mcp           : McpViewState
       /// The Connections page's connect sheet (`ConnectSheet`). This reader's own.
       Connect       : ConnectSheet
       /// The one row of "yours" whose disclosure is open (its service and reach), if any.
@@ -2456,6 +2562,10 @@ type DomMove =
     /// Onto the control the connect sheet opens from, the sheet having been put away: the
     /// page's `connect`, or on a page with nothing connected, a service's own button.
     | FocusConnectOpener
+    /// Onto the address of a server being added: "another address" replaced the control.
+    | FocusMcpUrl
+    /// Onto the name of a server being added: the name is what was refused.
+    | FocusMcpName
 
 /// Messages that drive the client model. Connection-lifecycle messages are produced by
 /// the connection driver (Connection.fs); the suffix avoids clashing with the
@@ -2606,6 +2716,20 @@ type ClientMsg =
     | GitHubPressedMsg of GitHubPress
     /// What a write came back with, as Claude's.
     | GitHubAnsweredMsg of GitHubCall * GitHubAnswer * at: int64
+    /// The person's own MCP servers, as the read stream says them.
+    | McpStatusMsg of McpPanel
+    /// The connect sheet's fields for adding a server, as typed (`McpViewState`).
+    | McpUrlTyped of string
+    | McpNameTyped of string
+    | McpScopeChosen of string
+    | McpKeyTyped of string
+    | McpHeaderTyped of string
+    /// Adding a server put back to its address (Cancel, or "use another address").
+    | McpAddReset
+    /// A press on an MCP row or on the sheet, as Claude's.
+    | McpPressedMsg of McpPress
+    /// What an MCP write came back with, as Claude's.
+    | McpAnsweredMsg of McpCall * McpAnswer * at: int64
     /// The interval before poll `round` has passed (`ClientModel.timers`).
     | GitHubPollDueMsg of round: int
     /// What poll `round` came back with.
@@ -3007,6 +3131,7 @@ type ClientEffect =
     | Launch of LaunchEffect
     | Claude of ClaudeCall
     | GitHub of GitHubCall
+    | Mcp of McpCall
     /// Ask poll `round` of the device flow begun for this scope.
     | GitHubPoll of round: int * scope: string
     | Move of DomMove
@@ -3165,6 +3290,91 @@ module GitHubPress =
                 { Action = GitHubAction.Offline
                   Request = { GitHubRequest.scoped "mine" with Offline = Some choice }
                   Expect = None }
+
+/// What each MCP press asks the session for.
+module McpPress =
+
+    /// A name for a server from its address's host: its most telling label, which is the
+    /// first that is not a service's usual prefix (`mcp.linear.app` is "linear"), in the
+    /// letters a name may hold. Only a suggestion: the field is the person's to change.
+    let suggestedName (url: string) : string =
+        let generic = set [ "mcp"; "www"; "api"; "app"; "server" ]
+        let labels =
+            McpEndpoint.hostOf (url.Trim ())
+            |> Option.map (fun host -> host.ToLowerInvariant().Trim('[', ']').Split '.' |> List.ofArray)
+            |> Option.defaultValue []
+        let telling =
+            match labels |> List.filter (fun label -> label <> "" && not (generic.Contains label)) with
+            | first :: _ :: _ -> first
+            | [ only ] -> only
+            | [] -> ""
+        let letters =
+            telling
+            |> String.map (fun c -> if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') then c else '_')
+        letters.Trim '_'
+
+    /// The name as typed, checked as the session checks it, and against the person's own
+    /// servers under the other reach: their turns here read both, so two servers cannot share
+    /// a name across them (`McpConnect.taken`). The same name under the same reach replaces.
+    let checkedName (state: McpViewState) : Result<McpServerName, string> =
+        match McpServerName.create state.Name with
+        | Error reason -> Error reason
+        | Ok server ->
+            let clash =
+                state.Status
+                |> Option.exists (fun panel ->
+                    panel.Rows |> List.exists (fun row -> row.Server = server && row.Scope <> state.Scope))
+            if clash then Error (sprintf "%s is already the name of another of your servers here" (McpServerName.value server))
+            else Ok server
+
+    let call (press: McpPress) (state: McpViewState) : Result<McpCall, string> =
+        let request (scope: string) (server: McpServerName) : McpRequest =
+            { Scope = scope; Url = None; Name = Some (McpServerName.value server); Header = None; Key = None; Offline = None }
+        match press with
+        | McpPress.Disconnect (server, scope) ->
+            Ok
+                { Action = McpAction.Disconnect
+                  Request = request scope server
+                  Expect = Some { Server = McpServerName.value server; Scope = scope; Connected = false; Credential = false } }
+        // As Claude's: only the person's own reach takes a grant.
+        | McpPress.Offline (server, choice) ->
+            Ok
+                { Action = McpAction.Offline
+                  Request = { request "mine" server with Offline = Some choice }
+                  Expect = None }
+        | McpPress.Probe ->
+            match state.Url.Trim () with
+            | "" -> Error "type the server's address"
+            | url ->
+                Ok
+                    { Action = McpAction.Probe
+                      Request = { Scope = state.Scope; Url = Some url; Name = None; Header = None; Key = None; Offline = None }
+                      Expect = None }
+        | McpPress.Add ->
+            match state.Step with
+            | McpAddStep.Found (url, report) ->
+                checkedName state
+                |> Result.bind (fun server ->
+                    let asked = { request state.Scope server with Url = Some url }
+                    let expect (credential: bool) =
+                        Some { Server = McpServerName.value server; Scope = state.Scope; Connected = true; Credential = credential }
+                    match report.Answered with
+                    | McpProbeAnswered.Open -> Ok { Action = McpAction.Connect; Request = asked; Expect = expect false }
+                    | McpProbeAnswered.KeyNeeded _ ->
+                        match state.Key.Trim (), state.Header.Trim () with
+                        | "", _ -> Error "type the server's key"
+                        | key, header ->
+                            Ok
+                                { Action = McpAction.Connect
+                                  Request = { asked with Key = Some key; Header = (if header = "" then None else Some header) }
+                                  Expect = expect true }
+                    // Waits on a human in another tab, not on the status.
+                    | McpProbeAnswered.SignInNeeded _ -> Ok { Action = McpAction.SignIn; Request = asked; Expect = None }
+                    | McpProbeAnswered.Unreachable reason
+                    | McpProbeAnswered.Refused reason -> Error reason)
+            | McpAddStep.Address
+            | McpAddStep.Probing _
+            | McpAddStep.Approving _ -> Error "check the address first"
 
 /// The device flow's poll, beside the state it reads.
 module GitHubPoll =
@@ -3356,6 +3566,7 @@ module ClientModel =
               Scope = "mine"
               Token = ""
               Polling = PollWaiting 0 }
+          Mcp = McpViewState.empty
           Connect = ConnectSheet.Closed
           Manage = None
           Queries = { Declared = []; Values = Map.empty } }
@@ -3437,6 +3648,10 @@ module ClientModel =
                     model.GitHub.Status |> Option.bind (fun panel -> panel.MineCredential)
                 | Yession.Domain.Access.ConnectedService.Claude ->
                     model.Claude.Status |> Option.bind (fun panel -> panel.MineCredential)
+                | Yession.Domain.Access.ConnectedService.Mcp server ->
+                    model.Mcp.Status
+                    |> Option.bind (fun panel -> panel.Rows |> List.tryFind (fun row -> row.Server = server && row.Scope = "mine"))
+                    |> Option.bind (fun row -> row.Credential)
             mine |> Option.exists (fun row -> row.Offline <> OfflineChoice.Off)
         Yession.Domain.Away.OfflineAsks.addressedTo
             (Attribution.actorFor model.Attribution.PeerUsers model.Peer.PeerId)
@@ -3456,6 +3671,7 @@ module ClientModel =
         match connection with
         | Yession.Domain.Access.ConnectedService.GitHub -> GitHubPressedMsg (GitHubPress.Offline choice)
         | Yession.Domain.Access.ConnectedService.Claude -> ClaudePressedMsg (ClaudePress.Offline choice)
+        | Yession.Domain.Access.ConnectedService.Mcp server -> McpPressedMsg (McpPress.Offline (server, choice))
 
     /// Every question waiting on this reader, in the order they would have arrived: the launch
     /// is the session's first question, repos waiting to be trusted follow in the order they
@@ -5405,15 +5621,17 @@ module ClientModel =
                           After = catchUpQuietMs
                           Fire = QueueShownMsg queueId })
         let pending =
-            [ "claude", model.Claude.Pending; "github", model.GitHub.Pending ]
-            |> List.choose (fun (panel, pending) ->
-                match pending with
-                | Pending.Awaiting (_, since) ->
+            [ "claude", Pending.since model.Claude.Pending
+              "github", Pending.since model.GitHub.Pending
+              "mcp", Pending.since model.Mcp.Pending ]
+            |> List.choose (fun (panel, since) ->
+                match since with
+                | Some since ->
                     Some
                         { Key = [ "pending"; panel; string since ]
                           After = int Pending.deadlineMillis
                           Fire = PendingWaitedMsg (since + Pending.deadlineMillis) }
-                | Pending.Ready | Pending.Sending _ | Pending.Overdue _ | Pending.Refused _ -> None)
+                | None -> None)
         effort @ waited @ dwell @ copied @ queueShown @ pending @ quiet @ GitHubPoll.timer model.GitHub
 
     /// Fold a message into the model — the state half of `update`, its only caller.
@@ -5467,6 +5685,13 @@ module ClientModel =
             let mine = model.GitHub.Status |> Option.bind (fun panel -> panel.MineCredential)
             let session = model.GitHub.Status |> Option.bind (fun panel -> panel.SessionCredential)
             { model with GitHub = { model.GitHub with Scope = reach model.GitHub.Scope mine session } }
+        // A server is added by its address, which is the sheet's to ask, under the name the
+        // row has: connecting it again is adding it again.
+        | ConnectSheet.Open (ConnectedService.Mcp server) ->
+            { model with
+                Connect = ConnectSheet.AddMcp
+                Mcp = { McpViewState.cleared model.Mcp with Name = McpServerName.value server; NameTyped = true } }
+        | ConnectSheet.AddMcp
         | ConnectSheet.Choosing
         | ConnectSheet.Closed -> model
 
@@ -6005,6 +6230,82 @@ module ClientModel =
                     | Some expect -> Pending.accepted GitHubPanel.landed expect at model.GitHub.Status
                     | None -> Pending.Ready
                 { model with GitHub = { model.GitHub with Pending = pending } }
+        | McpStatusMsg status ->
+            let pending = model.Mcp.Pending |> Pending.observed McpPanel.landed status
+            // A server added shows its row: the sheet did its job and goes, as a sign-in's
+            // does when its credential arrives from the other tab.
+            let added =
+                match model.Mcp.Step, Pending.waitingFor model.Mcp.Pending, pending with
+                | McpAddStep.Approving (_, server, scope), _, _ ->
+                    McpPanel.row server scope status
+                    |> Option.bind (fun row -> row.Credential)
+                    |> Option.exists (fun credential -> credential.SignInRequired.IsNone)
+                | _, Some (expect, _), Pending.Ready -> expect.Connected
+                | _ -> false
+            let mcp = { model.Mcp with Status = Some status; Pending = pending }
+            if added then
+                { model with
+                    Mcp = McpViewState.cleared mcp
+                    Connect = (if model.Connect = ConnectSheet.AddMcp then ConnectSheet.Closed else model.Connect) }
+            else { model with Mcp = mcp }
+        | McpUrlTyped url ->
+            let name = if model.Mcp.NameTyped then model.Mcp.Name else McpPress.suggestedName url
+            // What a probe found is for the address it was asked of, so another address
+            // starts again.
+            { model with Mcp = { model.Mcp with Url = url; Name = name; Step = McpAddStep.Address } }
+        | McpNameTyped name -> { model with Mcp = { model.Mcp with Name = name; NameTyped = true } }
+        | McpScopeChosen scope -> { model with Mcp = { model.Mcp with Scope = scope } }
+        | McpKeyTyped key -> { model with Mcp = { model.Mcp with Key = key } }
+        | McpHeaderTyped header -> { model with Mcp = { model.Mcp with Header = header } }
+        | McpAddReset -> { model with Mcp = { model.Mcp with Step = McpAddStep.Address; Key = ""; Pending = Pending.Ready } }
+        | McpPressedMsg press ->
+            match McpPress.call press model.Mcp with
+            | Ok call ->
+                let step =
+                    match call.Action, call.Request.Url with
+                    | McpAction.Probe, Some url -> McpAddStep.Probing url
+                    | _ -> model.Mcp.Step
+                // A key sent is not one to keep in a field.
+                let key = if call.Action = McpAction.Connect then "" else model.Mcp.Key
+                { model with Mcp = { model.Mcp with Pending = Pending.Sending call.Expect; Step = step; Key = key } }
+            | Error reason -> { model with Mcp = { model.Mcp with Pending = Pending.Refused reason } }
+        | McpAnsweredMsg (call, answer, at) ->
+            match answer with
+            | Error reason ->
+                // A probe refused is no answer about the server: the address is asked again.
+                let step =
+                    match model.Mcp.Step with
+                    | McpAddStep.Probing _ -> McpAddStep.Address
+                    | step -> step
+                { model with Mcp = { model.Mcp with Pending = Pending.Refused reason; Step = step } }
+            | Ok (McpReply.Probed report) ->
+                let step =
+                    match model.Mcp.Step, call.Request.Url with
+                    // Only while the address it was asked of is still the one typed.
+                    | McpAddStep.Probing asked, Some url when asked = url -> McpAddStep.Found (url, report)
+                    | step, _ -> step
+                { model with Mcp = { model.Mcp with Pending = Pending.Ready; Step = step } }
+            | Ok (McpReply.Begun authorizeUrl) ->
+                match call.Request.Name with
+                | Some server ->
+                    { model with
+                        Mcp = { model.Mcp with Pending = Pending.Ready; Step = McpAddStep.Approving (authorizeUrl, server, call.Request.Scope) } }
+                // `McpPress.call` names the server on every sign-in, so this is a call it
+                // did not make: there is no row whose credential could end the wait.
+                | None -> { model with Mcp = { model.Mcp with Pending = Pending.Refused "a sign-in began for no server" } }
+            | Ok McpReply.Accepted ->
+                let pending =
+                    match call.Expect with
+                    // `accepted`, as Claude's, for its reason.
+                    | Some expect -> Pending.accepted McpPanel.landed expect at model.Mcp.Status
+                    | None -> Pending.Ready
+                let model = { model with Mcp = { model.Mcp with Pending = pending } }
+                // The frame that shows it may already be here, and then nothing else will
+                // close the sheet.
+                match call.Expect, pending with
+                | Some expect, Pending.Ready when expect.Connected && model.Connect = ConnectSheet.AddMcp ->
+                    { model with Mcp = McpViewState.cleared model.Mcp; Connect = ConnectSheet.Closed }
+                | _ -> model
         | GitHubPollDueMsg round ->
             match GitHubPoll.due round model.GitHub with
             | Some _ -> { model with GitHub = { model.GitHub with Polling = PollAsking round } }
@@ -6033,7 +6334,8 @@ module ClientModel =
         | PendingWaitedMsg now ->
             { model with
                 Claude = { model.Claude with Pending = Pending.waited now model.Claude.Pending }
-                GitHub = { model.GitHub with Pending = Pending.waited now model.GitHub.Pending } }
+                GitHub = { model.GitHub with Pending = Pending.waited now model.GitHub.Pending }
+                Mcp = { model.Mcp with Pending = Pending.waited now model.Mcp.Pending } }
         | QueryFrameMsg (QueriesDeclared defs) ->
             // The declarations REPLACE rather than merge: a reconnect re-declares, and a
             // query the session has dropped must leave the surface with it.
@@ -6264,6 +6566,9 @@ module ClientModel =
             match service with
             | ConnectedService.Claude -> { model with Claude = { model.Claude with Scope = scope } }
             | ConnectedService.GitHub -> { model with GitHub = { model.GitHub with Scope = scope } }
+            | ConnectedService.Mcp _ ->
+                let model = connectSheetOn (ConnectSheet.Open service) model
+                { model with Mcp = { model.Mcp with Scope = scope } }
         // Only from inside the face, whose controls are the only senders: the column is
         // already on screen, so nothing here needs `columnOn`.
         | OpenSettingsPageMsg page -> { model with Column = { model.Column with Face = ColumnFace.Settings page } }
@@ -6766,6 +7071,14 @@ module ClientModel =
             | LaunchMsg launchMsg -> Launch.update launchMsg model.Launch |> snd |> List.map ClientEffect.Launch
             | ClaudePressedMsg press -> ClaudePress.call press model.Claude |> Result.toList |> List.map ClientEffect.Claude
             | GitHubPressedMsg press -> GitHubPress.call press model.GitHub |> Result.toList |> List.map ClientEffect.GitHub
+            // A name refused here goes to the name, which is what to change.
+            | McpPressedMsg press ->
+                match McpPress.call press model.Mcp, press with
+                | Ok call, _ -> [ ClientEffect.Mcp call ]
+                | Error _, McpPress.Add when (match model.Mcp.Step with McpAddStep.Found _ -> true | _ -> false)
+                                              && McpPress.checkedName model.Mcp |> Result.isError ->
+                    [ ClientEffect.Move DomMove.FocusMcpName ]
+                | Error _, _ -> []
             // Into the pane, and onto what the pane is FOR when it is a terminal: the reader
             // was moved, so their keyboard is too (`paneLanding`).
             | OpenInPaneMsg _ -> [ ClientEffect.Move (paneLanding next) ]
@@ -6808,6 +7121,11 @@ module ClientModel =
             | ConnectSheetMsg ConnectSheet.Closed -> [ ClientEffect.Move DomMove.FocusConnectOpener ]
             | ConnectSheetMsg _ when model.Connect <> next.Connect -> [ ClientEffect.Move DomMove.FocusConnectSheet ]
             | SignInAgainMsg _ -> [ ClientEffect.Move DomMove.FocusConnectSheet ]
+            // What the server wants replaces the Check that asked, and a sign-in begun
+            // replaces the form, so the keyboard goes to the heading, as for any sheet whose
+            // controls were replaced.
+            | McpAnsweredMsg _ when model.Mcp.Step <> next.Mcp.Step -> [ ClientEffect.Move DomMove.FocusConnectSheet ]
+            | McpAddReset when model.Connect = ConnectSheet.AddMcp && next.Connect = ConnectSheet.AddMcp -> [ ClientEffect.Move DomMove.FocusMcpUrl ]
             // The press replaced the control that made it, so the keyboard goes to what stands
             // in its place: a page's way back on the way in, the page's own row on the way out.
             | OpenSettingsPageMsg (Some _) when model.Column.Face <> next.Column.Face -> [ ClientEffect.Move DomMove.FocusSettingsBack ]

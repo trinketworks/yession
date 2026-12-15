@@ -200,6 +200,9 @@ type ReadFrame =
     /// Both panels together, because they are one answer to one question a person has open
     /// — what can this session reach — and the drawer shows them side by side.
     | Panels of Access.ClaudePanel * Access.GitHubPanel
+    /// The person's own MCP servers: a frame of its own rather than a third in the pair, so
+    /// a reader that knows only the pair reads every frame it did before.
+    | McpPanel of Access.McpPanel
 
 module QueryShape =
 
