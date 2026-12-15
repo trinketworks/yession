@@ -1786,6 +1786,7 @@ let private compositionTests =
                         match Codec.fromString Reads.readFrame data with
                         | Ok (Queried frame) -> frames.Add frame
                         | Ok (Panels _)
+                        | Ok (McpPanel _)
                         | Error _ -> ())
 
             let reposRows () =

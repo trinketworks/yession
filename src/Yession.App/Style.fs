@@ -1504,9 +1504,16 @@ module Style =
     let connectionRow = "flex flex-col gap-1"
     /// A connection's name: the thing the list is scanned for, in the body voice, so the
     /// caps of its state beside it stay the one caps word on the line.
-    let connectionName = body
-    /// A connection's state and its `⋮`, together at the row's trailing edge.
-    let connectionTrail = "flex items-center gap-2"
+    /// A person names their own servers, up to 64 characters with no space to break at, so a
+    /// long name wraps anywhere rather than pushing the state off the line.
+    let connectionName = cls [ body; "min-w-0 [overflow-wrap:anywhere]" ]
+    /// A connection's first line: its name, then its state and `⋮`. When the two do not fit
+    /// side by side (a person's own server can have a long name), the state moves under the
+    /// name, still at the trailing edge, rather than either being broken up.
+    let connectionLine = "flex flex-wrap items-baseline justify-between gap-x-2"
+    /// A connection's state and its `⋮`, together at the row's trailing edge. Never shrunk:
+    /// a state broken across two lines, dot above word, reads as two things.
+    let connectionTrail = "flex items-center gap-2 ml-auto shrink-0 whitespace-nowrap"
     /// What a connection's `⋮` discloses.
     let connectionManage = "flex flex-col gap-2 pt-2"
     /// The connect sheet under the page's head, set off from "yours" by a hairline so its

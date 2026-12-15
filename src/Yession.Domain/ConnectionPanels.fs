@@ -73,6 +73,28 @@ module SharedOwner =
         | UserOwner _ -> OwnedByUser
         | LocalOwner -> OwnedByDeployment
 
+/// One of a person's own MCP servers, as the Connections page lists it: the name its tools
+/// are prefixed with, the host it answers at, where it reaches, and the row of its
+/// credential. From its declaration (`McpConnection`), which is not secret, joined with the
+/// health of the credential stored under its id.
+type McpRow =
+    { Server : Yession.Domain.McpServerName
+      /// The host of the declared address. Only the host: the rest can carry a key in its
+      /// query (`McpEndpoint.hasQuery`), and the host is what a person recognises.
+      Host : string
+      /// The scope choice the routes take: "session" (everyone in this session) or "mine"
+      /// (every session of theirs, or everyone's on a deployment that attributes nobody).
+      Scope : string
+      /// The credential's row, or `None` for a server that needs none (an open server).
+      Credential : CredentialRow option }
+
+/// The MCP servers of the person reading, in the order the page lists them. Only theirs and
+/// this session's: another person's server is never named to anyone but them.
+type McpPanel =
+    { Rows : McpRow list
+      /// Who "mine" belongs to here, read as the other panels read it.
+      Owner : SharedOwner }
+
 /// What the picker knows about the models it can offer. Three states and no fourth,
 /// because a picker has exactly three honest things to say: I have not looked yet, here is
 /// the list, or here is why there is no list. A single `AgentModel list` could not tell the

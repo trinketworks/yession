@@ -2161,6 +2161,7 @@ let private awaitClaudePanel
                     match Codec.fromString Reads.readFrame data with
                     | Ok (Panels (claude, _)) -> seen.Add claude
                     | Ok (Queried _)
+                    | Ok (McpPanel _)
                     | Error _ -> ())
         try
             let! settled = settledWithin 10_000 (fun () -> seen |> Seq.exists predicate)
@@ -5109,6 +5110,25 @@ let private panelWireTests =
                 (Codec.toString Reads.githubPanel panel |> Codec.fromString Reads.githubPanel |> expect)
                 panel
                 "identical"
+
+        // A server with no credential is a row with none, not a row with an empty one.
+        testCase "an mcp panel round-trips, a server with no credential included" <| fun () ->
+            let server name = McpServerName.create name |> expect
+            let panel : McpPanel =
+                { Rows =
+                    [ { Server = server "tracker"
+                        Host = "mcp.tracker.example"
+                        Scope = "mine"
+                        Credential = Some { Kind = OAuthConnection; SignInRequired = Some "expired"; Offline = OfflineChoice.ThisSession } }
+                      { Server = server "docs"; Host = "docs.example.org"; Scope = "session"; Credential = None } ]
+                  Owner = OwnedByUser }
+            Expect.equal
+                (Codec.toString Reads.mcpPanel panel |> Codec.fromString Reads.mcpPanel |> expect)
+                panel
+                "identical"
+            Expect.isError
+                (Codec.fromString Reads.mcpPanel """{"rows":[{"server":"Not A Name","host":"x","scope":"mine"}],"owner":"user"}""")
+                "a name no server may have is refused"
 
         // The grant as this session reads it, on the row that shows and changes it.
         testCase "a row's offline choice round-trips" <| fun () ->

@@ -282,6 +282,37 @@ module Dom =
         /// ("mine") credential: a session's credential is usable with nobody signed in.
         let claudeOffline = "data-claude-offline"
         let githubOffline = "data-github-offline"
+        /// A person's own MCP server's row, valued by the server's name, with the reach it is
+        /// held under ("mine" | "session") beside it; and on it, as on Claude's and GitHub's,
+        /// the fold its `⋮` opens, its Disconnect, its offline choice and why it needs
+        /// signing in again, each valued by the server's name.
+        let mcpConnected = "data-mcp-connected"
+        let mcpScope = "data-mcp-scope"
+        let mcpManage = "data-mcp-manage"
+        let mcpDisconnect = "data-mcp-disconnect"
+        let mcpOffline = "data-mcp-offline"
+        let mcpSignInRequired = "data-mcp-signin-required"
+        /// Why the last write on an MCP row, or on the sheet adding one, was refused.
+        let mcpError = "data-mcp-error"
+        /// The host an MCP row's server answers at, valued by its name; and the way to sign
+        /// in to it again.
+        let mcpHost = "data-mcp-host"
+        let mcpSignInAgain = "data-mcp-sign-in-again"
+        /// The connect sheet adding a server: its address and the Check that asks the server
+        /// what it wants; what was found (valued "open" | "key" | "sign-in" | "unreachable" |
+        /// "refused") and the note that the address may hold a key; the name, reach, key and
+        /// header fields; the press that adds it; and the sign-in to approve in another tab.
+        let mcpUrl = "data-mcp-url"
+        let mcpProbe = "data-mcp-probe"
+        let mcpFound = "data-mcp-found"
+        let mcpKeyInAddress = "data-mcp-key-in-address"
+        let mcpName = "data-mcp-name"
+        let mcpScopeChoice = "data-mcp-scope-choice"
+        let mcpKey = "data-mcp-key"
+        let mcpHeader = "data-mcp-header"
+        let mcpAdd = "data-mcp-add"
+        let mcpAuthorize = "data-mcp-authorize"
+        let mcpOtherAddress = "data-mcp-other-address"
         /// The device code a person has to type into github.com, and the control that puts
         /// it on the clipboard. The code's hook is also the KEY its copy is remembered
         /// under (`ClientModel.Copied`): one name for the box, whichever half is asking.

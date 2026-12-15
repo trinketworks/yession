@@ -1677,6 +1677,32 @@ let private withClaude (panel: ClaudePanel) (model: ClientModel) : ClientModel =
 let private inSettings (model: ClientModel) : ClientModel =
     { model with Column = { model.Column with Face = ColumnFace.Settings (Some SettingsPage.Connections); Collapsed = false; Drawer = true } }
 
+/// A person's own MCP servers on the Connections page, beside Claude: one of theirs that
+/// works, one open server that needs no key, and one held for this session that needs signing
+/// in again. The `mcp-servers` state, and with the first one's `⋮` open, `mcp-server-managed`.
+let private mcpServersModel : ClientModel =
+    let server name = McpServerName.create name |> expect
+    let row name host scope credential : McpRow =
+        { Server = server name; Host = host; Scope = scope; Credential = credential }
+    let held signIn = Some { Kind = StaticConnection; SignInRequired = signIn; Offline = OfflineChoice.Off }
+    { inSettings (withClaude claudeConnected shellModel) with
+        Mcp =
+            { shellModel.Mcp with
+                Status =
+                    Some
+                        { Rows =
+                            [ row "issue_tracker" "mcp.tracker.example" "mine" (held None)
+                              row "docs" "docs.example.org" "mine" None
+                              row "company_knowledge_base_search" "kb.internal.example.com" "session" (held (Some "the server refused the stored token (401)")) ]
+                          Owner = OwnedByUser } } }
+
+/// The connect sheet adding a server, at `step`, with an address typed and its name suggested.
+let private mcpAdding (step: McpAddStep) : ClientModel =
+    let url = "https://mcp.linear.example/mcp"
+    { mcpServersModel with
+        Connect = ConnectSheet.AddMcp
+        Mcp = { mcpServersModel.Mcp with Step = step; Url = url; Name = McpPress.suggestedName url } }
+
 /// The pane open on `mode`.
 let private paneOn (mode: PaneMode) (model: ClientModel) : ClientModel =
     { model with Pane = Some mode; TerminalsOpen = true }
@@ -2112,6 +2138,7 @@ do
         | ClientEffect.Launch _
         | ClientEffect.Claude _
         | ClientEffect.GitHub _
+        | ClientEffect.Mcp _
         | ClientEffect.GitHubPoll _
         | ClientEffect.Upload _
         | ClientEffect.ForgetUpload _ -> ()
@@ -2418,6 +2445,26 @@ do
               for (peer, body) in draftBodies do seed (BodyKey.draft peer) body
               show draftSummaryModel)
           "settings", (fun () -> show (inSettings shellModel))
+          "mcp-servers", (fun () -> show mcpServersModel)
+          "mcp-add", (fun () -> show { mcpServersModel with Connect = ConnectSheet.AddMcp })
+          "mcp-add-key",
+          (fun () ->
+              let report = { McpProbeReport.Answered = McpProbeAnswered.KeyNeeded "no sign-in metadata"; McpProbeReport.KeyInAddress = false }
+              show (mcpAdding (McpAddStep.Found ("https://mcp.linear.example/mcp", report))))
+          "mcp-add-sign-in",
+          (fun () ->
+              let report = { McpProbeReport.Answered = McpProbeAnswered.SignInNeeded "https://auth.linear.example"; McpProbeReport.KeyInAddress = true }
+              show (mcpAdding (McpAddStep.Found ("https://mcp.linear.example/mcp?team=core", report))))
+          "mcp-add-unreachable",
+          (fun () ->
+              let report = { McpProbeReport.Answered = McpProbeAnswered.Unreachable "the server answered 404"; McpProbeReport.KeyInAddress = false }
+              show (mcpAdding (McpAddStep.Found ("https://mcp.linear.example/mcp", report))))
+          "mcp-add-approving",
+          (fun () -> show (mcpAdding (McpAddStep.Approving ("https://auth.linear.example/authorize", "linear", "mine"))))
+          "mcp-server-managed",
+          (fun () ->
+              let tracker = McpServerName.create "issue_tracker" |> expect
+              show { mcpServersModel with Manage = Some (ConnectedService.Mcp tracker, "mine") })
           "model-panel",
           (fun () ->
               let modelId id = ModelId.create id |> expect

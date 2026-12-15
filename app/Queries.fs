@@ -154,15 +154,19 @@ let private respondText (res: ServerResponse) (status: int) (text: string) =
 /// for different people, so there is no one value to send everybody. `Changed` is called
 /// where the Manager's status stream lands — a command is the only thing that moves this,
 /// exactly as `Invalidate` says for a query.
+///
+/// Two frames each time: the Claude and GitHub pair (`Panels`), then the person's own MCP
+/// servers (`McpPanel`), so a reader that knows only the pair reads what it always did.
 type PanelFeed =
-    { Subscribe : CookieIdentity -> Subscribe<Access.ClaudePanel * Access.GitHubPanel>
+    { Subscribe : CookieIdentity -> Subscribe<ReadFrame>
       Changed : unit -> unit }
 
-/// A feed over the two panel builders. Holds its subscribers as the query registry holds
-/// its sinks, and for the same reasons.
+/// A feed over the panel builders. Holds its subscribers as the query registry holds its
+/// sinks, and for the same reasons.
 let panels
     (claudeFor: CookieIdentity -> Async<Access.ClaudePanel>)
     (githubFor: CookieIdentity -> Access.GitHubPanel)
+    (mcpFor: CookieIdentity -> Access.McpPanel)
     : PanelFeed =
     let mutable sinks : (int * (unit -> unit)) list = []
     let mutable nextSink = 0
@@ -172,7 +176,8 @@ let panels
                 Async.StartImmediate (
                     async {
                         let! claude = claudeFor identity
-                        sink (claude, githubFor identity)
+                        sink (Panels (claude, githubFor identity))
+                        sink (McpPanel (mcpFor identity))
                     })
             let id = nextSink
             nextSink <- nextSink + 1
@@ -210,7 +215,7 @@ let routes
                 // hands back the sink both subscriptions write into.
                 let sink = Sse.stream req res (Codec.toString Reads.readFrame) (fun sink ->
                     let queries = registry.Subscribe (Queried >> sink)
-                    let panels = feed.Subscribe identity (Panels >> sink)
+                    let panels = feed.Subscribe identity sink
                     Subscription.ofStop (fun () ->
                         queries.Stop ()
                         panels.Stop ()))

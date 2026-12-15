@@ -985,6 +985,30 @@ let private githubPoll (scope: string) : Async<GitHubPollAnswer> =
             | Error reason -> return PollEnded (sprintf "the session's poll reply could not be read: %s" reason)
     }
 
+/// One write on a person's own MCP server. A probe answers with what the server wants and a
+/// sign-in with where to approve; every other write is accepted or refused, because the rows
+/// wait on the panel, not on what the write says back.
+let private mcpWrite (action: McpAction) (request: McpRequest) : Async<McpAnswer> =
+    async {
+        let! reply = postJson (Page.href (Mcp action)) (Codec.toString McpRequest.codec request)
+        if not reply.Ok then return Error reply.Body
+        else
+            match action with
+            | McpAction.Probe ->
+                return
+                    Codec.fromString McpProbeReport.codec reply.Body
+                    |> Result.map McpReply.Probed
+                    |> Result.mapError (sprintf "the session's probe reply could not be read: %s")
+            | McpAction.SignIn ->
+                return
+                    Codec.fromString AuthorizeBegun.codec reply.Body
+                    |> Result.map (fun begun -> McpReply.Begun begun.AuthorizeUrl)
+                    |> Result.mapError (sprintf "the session's sign-in reply could not be read: %s")
+            | McpAction.Connect
+            | McpAction.Disconnect
+            | McpAction.Offline -> return Ok McpReply.Accepted
+    }
+
 // --- The launch surface's reads ---------------------------------------------------------------
 // Three GETs, answered on this person's own credential by the session, read in the codec the
 // session encoded them with. A failure carries its status, because a 401 is the one answer
@@ -1242,6 +1266,7 @@ let private start () =
                     | Ok (Panels (claude, github)) ->
                         dispatchRef (ClaudeStatusMsg claude)
                         dispatchRef (GitHubStatusMsg github)
+                    | Ok (McpPanel panel) -> dispatchRef (McpStatusMsg panel)
                     | Error _ -> ())
             |> ignore
 
@@ -1337,6 +1362,7 @@ let private start () =
                     { Client.PanelWrites.Claude = claudeWrite
                       Client.PanelWrites.GitHub = githubWrite
                       Client.PanelWrites.GitHubPoll = githubPoll
+                      Client.PanelWrites.Mcp = mcpWrite
                       Client.PanelWrites.Now = nowMillis }
               Client.Ports.Moves = PaneShell.move
               Client.Ports.Clipboard = writeClipboard

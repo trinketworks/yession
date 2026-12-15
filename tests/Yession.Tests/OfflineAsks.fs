@@ -198,6 +198,11 @@ let private codecTests =
                 Yession.Domain.Link.Command (
                     Yession.Domain.Link.Request (RequestId.fresh (), Yession.Domain.Link.DismissOfflineAsk ConnectedService.GitHub))
             Expect.equal (Yession.Codecs.Codec.fromString codec (Yession.Codecs.Codec.toString codec frame)) (Ok frame) "round-trip"
+            let server = McpServerName.create "tracker" |> expect
+            let mcp =
+                Yession.Domain.Link.Command (
+                    Yession.Domain.Link.Request (RequestId.fresh (), Yession.Domain.Link.DismissOfflineAsk (ConnectedService.Mcp server)))
+            Expect.equal (Yession.Codecs.Codec.fromString codec (Yession.Codecs.Codec.toString codec mcp)) (Ok mcp) "and for a person's own server"
     ]
 
 // --- the card ----------------------------------------------------------------------------
@@ -273,6 +278,30 @@ let private cardTests =
                 (ClientModel.update (DismissOfflineAskMsg ConnectedService.GitHub) (clientOf ada [ SessionEvent.OfflineAccessAsked asked ]) |> snd)
                 [ ClientEffect.DismissOfflineAsk ConnectedService.GitHub ]
                 "one request, naming the connection"
+
+        // A person's own MCP server is a connection like the others: the agent may ask for
+        // it, the card names it, and Allow is the row's own offline choice for that server.
+        testCase "an ask for a person's MCP server is answered on that server's row" <| fun () ->
+            let tracker = McpServerName.create "tracker" |> expect
+            let forTracker = { asked with Connection = ConnectedService.Mcp tracker }
+            let model = clientOf ada [ SessionEvent.OfflineAccessAsked forTracker ]
+            Expect.stringContains (render model) (Dom.attr Dom.Hooks.offlineAsk "mcp/tracker") "the card names the server"
+            Expect.equal
+                (ClientModel.update (ClientModel.allowOffline (ConnectedService.Mcp tracker) model) model |> snd)
+                [ ClientEffect.Mcp
+                      { Action = McpAction.Offline
+                        Request = { Scope = "mine"; Url = None; Name = Some "tracker"; Header = None; Key = None; Offline = Some OfflineChoice.ThisSession }
+                        Expect = None } ]
+                "the owner's own grant on that server, this session"
+            let row (scope: string) (offline: OfflineChoice) : McpRow =
+                { Server = tracker; Host = "mcp.tracker.example"; Scope = scope; Credential = Some { Kind = StaticConnection; SignInRequired = None; Offline = offline } }
+            let showing (rows: McpRow list) = { model with Mcp = { model.Mcp with Status = Some { Rows = rows; Owner = OwnedByUser } } }
+            Expect.isNonEmpty
+                (ClientModel.offlineAsks (showing [ row "session" OfflineChoice.ThisSession; row "mine" OfflineChoice.Off ]))
+                "a grant on another reach, or none on hers, leaves the card"
+            Expect.isEmpty
+                (ClientModel.offlineAsks (showing [ row "mine" OfflineChoice.ThisSession ]))
+                "and her own row allowed takes it away"
     ]
 
 let tests =

@@ -164,6 +164,8 @@ module Client =
           GitHub : GitHubAction -> GitHubRequest -> Async<GitHubAnswer>
           /// One device-flow poll for a scope: the write that makes GitHub hand the grant over.
           GitHubPoll : string -> Async<GitHubPollAnswer>
+          /// A write on one of the person's own MCP servers.
+          Mcp : McpAction -> McpRequest -> Async<McpAnswer>
           Now : unit -> int64 }
 
     /// Where the bytes of the files this browser is sending are kept, and how they are sent
@@ -309,6 +311,14 @@ module Client =
                         async {
                             let! answer = panels.GitHub call.Action call.Request
                             dispatch (GitHubAnsweredMsg (call, answer, panels.Now ()))
+                        }))
+            | ClientEffect.Mcp call ->
+                ports.Panels
+                |> Option.iter (fun panels ->
+                    Async.StartImmediate (
+                        async {
+                            let! answer = panels.Mcp call.Action call.Request
+                            dispatch (McpAnsweredMsg (call, answer, panels.Now ()))
                         }))
             | ClientEffect.Move move -> ports.Moves move
             | ClientEffect.Remember preference -> ports.Remember preference

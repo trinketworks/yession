@@ -28,13 +28,14 @@ let secretNameOf (connection: ConnectedService) : SecretName =
     match connection with
     | ConnectedService.GitHub -> GitHubConnection.secretName
     | ConnectedService.Claude -> ClaudeConnection.secretName
+    | ConnectedService.Mcp server -> McpConnection.storageName server
 
 /// The service a person's own connection is for, from the storage name this session chose for
 /// it: `secretNameOf` read backwards. `None` for a name no connection uses.
 let serviceOf (name: SecretName) : ConnectedService option =
     if name = GitHubConnection.secretName then Some ConnectedService.GitHub
     elif name = ClaudeConnection.secretName then Some ConnectedService.Claude
-    else None
+    else McpConnection.serverOfName name |> Option.map ConnectedService.Mcp
 
 /// The person's own connection of this service as the statuses read it from this session
 /// (`OwnConnection.ofStatuses`, the same reading the prompt's facts are made from), if they
@@ -63,6 +64,11 @@ let private spentTarget
         match connection with
         | ConnectedService.GitHub -> GitHubConnection.turnTargets sessionId (CredentialFor.Person actor)
         | ConnectedService.Claude -> ClaudeConnection.turnTargets sessionId (CredentialFor.Person actor)
+        // Every scope a turn of theirs reaches holds a server of this name, in the order
+        // `McpConnection.scopesFor` gives; the name decides which is the connection asked of.
+        | ConnectedService.Mcp server ->
+            McpConnection.scopesFor sessionId (CredentialFor.Person actor)
+            |> List.map (fun scope -> { ConnectionId.Scope = scope; ConnectionId.Name = McpConnection.storageName server })
     targets |> List.filter (fun target -> Map.containsKey target heard) |> List.tryHead
 
 /// Whom to ask, or the answer the tool gives at once, with no card and nothing on the log.

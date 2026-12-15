@@ -92,6 +92,16 @@ module Pending =
         | Pending.Awaiting (expect, since) when now - since >= deadlineMillis -> Pending.Overdue expect
         | pending -> pending
 
+    /// When the wait that is still inside its deadline began, if one is: what the clock
+    /// that ends it is armed from (`ClientModel.timers`).
+    let since (pending: Pending<'expect>) : int64 option =
+        match pending with
+        | Pending.Awaiting (_, since) -> Some since
+        | Pending.Ready
+        | Pending.Sending _
+        | Pending.Overdue _
+        | Pending.Refused _ -> None
+
     /// Is something of ours in flight? A panel with a command on the way shows it working
     /// rather than offering the controls that would send a second one.
     let inFlight (pending: Pending<'expect>) : bool =

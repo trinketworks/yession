@@ -455,10 +455,7 @@ module Prompting =
     /// facts the `away` section reads. Facts, not instructions: what to do about them is the
     /// section's, which is the same every turn.
     let private connectionsText (context: Context) =
-        let service (connection: OwnConnection) =
-            match connection.Service with
-            | ConnectedService.GitHub -> "GitHub"
-            | ConnectedService.Claude -> "Claude"
+        let service (connection: OwnConnection) = ConnectedService.name connection.Service
         let offline (connection: OwnConnection) =
             match connection.Offline with
             | OfflineChoice.Off -> "does not work while they are away"

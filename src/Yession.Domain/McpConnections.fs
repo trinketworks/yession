@@ -83,6 +83,24 @@ module McpEndpoint =
             | -1 -> Some rest
             | ends -> Some (rest.Substring (0, ends))
 
+    /// The authority's host in a url, as a url parser would take it: after any user info,
+    /// before any port.
+    let hostOf (url: string) : string option =
+        authorityOf url
+        |> Option.bind (fun authority ->
+            let hostPort =
+                match authority.LastIndexOf '@' with
+                | -1 -> authority
+                | userinfo -> authority.Substring (userinfo + 1)
+            if hostPort.StartsWith "[" then
+                match hostPort.IndexOf ']' with
+                | -1 -> None
+                | close -> Some (hostPort.Substring (0, close + 1))
+            else
+                match hostPort.IndexOf ':' with
+                | -1 -> Some hostPort
+                | port -> Some (hostPort.Substring (0, port)))
+
     /// Whether the address names a user or a password before its host
     /// (`https://user:secret@host`). A declaration is stored unencrypted and goes to every
     /// launch that reads its scope, so an address that carries a credential is refused, and
@@ -245,30 +263,6 @@ module private HostAddress =
             elif g.[0] &&& 0xfe00us = 0xfc00us then true                        // unique local
             else false
 
-    /// The authority's host in a url, as a url parser would take it: after any user info,
-    /// before any port.
-    let ofUrl (url: string) : string option =
-        match url.IndexOf "://" with
-        | -1 -> None
-        | at ->
-            let rest = url.Substring (at + 3)
-            let authority =
-                match rest.IndexOfAny [| '/'; '?'; '#'; '\\' |] with
-                | -1 -> rest
-                | ends -> rest.Substring (0, ends)
-            let hostPort =
-                match authority.LastIndexOf '@' with
-                | -1 -> authority
-                | userinfo -> authority.Substring (userinfo + 1)
-            if hostPort.StartsWith "[" then
-                match hostPort.IndexOf ']' with
-                | -1 -> None
-                | close -> Some (hostPort.Substring (0, close + 1))
-            else
-                match hostPort.IndexOf ':' with
-                | -1 -> Some hostPort
-                | port -> Some (hostPort.Substring (0, port))
-
 /// The operator's say over which servers a person may connect: the hosts on this host's own
 /// networks that a person may name anyway (`mcp-people: { hosts: [...] }` in the profile). A
 /// host named here is the operator vouching for it, so it is admitted over `http` too, which
@@ -302,7 +296,7 @@ module McpPeoplePolicy =
             | -1 -> None
             | at -> Some (url.Substring(0, at).ToLowerInvariant ())
         let absolute, _ = Uri.TryCreate (url, UriKind.Absolute)
-        match scheme, HostAddress.ofUrl url |> Option.bind (fun raw -> HostAddress.parse raw |> Option.map (fun h -> raw, h)) with
+        match scheme, McpEndpoint.hostOf url |> Option.bind (fun raw -> HostAddress.parse raw |> Option.map (fun h -> raw, h)) with
         // First, so no refusal below repeats a url that carries a credential.
         | _ when McpEndpoint.hasUserinfo url -> Error McpUrlRefusal.HoldsCredentials
         | Some scheme, Some (raw, host) when absolute && (scheme = "https" || scheme = "http") ->
@@ -319,7 +313,7 @@ module McpPeopleDial =
     /// host is written as an address, which `McpPeoplePolicy.judge` has already judged, or
     /// the url is not one.
     let nameToResolve (url: string) : string option =
-        HostAddress.ofUrl url
+        McpEndpoint.hostOf url
         |> Option.bind (fun raw ->
             match HostAddress.parse raw with
             | Some (HostName name) -> Some name
@@ -333,7 +327,7 @@ module McpPeopleDial =
     /// An address this cannot read is refused rather than let through: what comes back from
     /// a resolver is an address, and one that is not is not something to dial.
     let judge (policy: McpPeoplePolicy) (url: string) (addresses: string list) : Result<unit, McpUrlRefusal> =
-        match HostAddress.ofUrl url |> Option.bind (fun raw -> HostAddress.parse raw |> Option.map (fun h -> raw, h)) with
+        match McpEndpoint.hostOf url |> Option.bind (fun raw -> HostAddress.parse raw |> Option.map (fun h -> raw, h)) with
         | None -> Error (McpUrlRefusal.NotAUrl url)
         | Some (_, host) when policy.Hosts |> List.exists (fun named -> HostAddress.parse named = Some host) -> Ok ()
         | Some (raw, _) ->
@@ -399,7 +393,7 @@ module ProxyEnvironment =
             if lower.StartsWith "https://" then Option.orElse environment.HttpProxy environment.HttpsProxy
             elif lower.StartsWith "http://" then environment.HttpProxy
             else None
-        match proxy |> Option.filter (fun p -> p <> ""), HostAddress.ofUrl url, portOf url with
+        match proxy |> Option.filter (fun p -> p <> ""), McpEndpoint.hostOf url, portOf url with
         | None, _, _ -> false
         | Some _, None, _ -> true
         | Some _, Some host, port ->
@@ -449,7 +443,7 @@ module McpRoute =
     /// the proxy resolves the name, so a name that does not resolve here is the proxy's to
     /// reach or not, and the request goes as written.
     let decide (policy: McpPeoplePolicy) (url: string) (proxied: bool) (looked: Result<string list, string>) : Result<McpRoute, McpUrlRefusal> =
-        let host = HostAddress.ofUrl url |> Option.defaultValue url
+        let host = McpEndpoint.hostOf url |> Option.defaultValue url
         let opened =
             HostAddress.parse host
             |> Option.exists (fun parsed -> policy.Hosts |> List.exists (fun named -> HostAddress.parse named = Some parsed))
