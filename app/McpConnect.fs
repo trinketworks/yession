@@ -3,14 +3,15 @@ module Yession.Host.McpConnect
 // A person adding their own MCP server, from the address they typed: the session's half of
 // docs/decisions/2026-12-14-a-person-may-name-an-mcp-url.md.
 //
-// Four writes, each about the caller's own connection. `probe` asks the server what it wants
-// (nothing, a key, or a sign-in) and says so; `connect` stores an open server or one that
-// takes a key; `signIn` begins the broker's flow for one that signs in by OAuth; `disconnect`
-// removes it. The address and the credential are one connection entry (`McpConnectionEntry`),
-// so one disconnect takes both. A sign-in's entry is the NOTE the flow was begun with, which
-// the broker keeps beside the grant and gives back on every resolve
-// (`ControlWire.ConnectionBeginRequest.Note`, read by `McpClient.entryOfResolved`): the
-// token alone does not say what server it is for.
+// Four writes, each about the caller's own server. `probe` asks the server what it wants
+// (nothing, a key, or a sign-in) and says so; `connect` declares an open server or one that
+// takes a key; `signIn` declares one that signs in by OAuth and begins the broker's flow for
+// it; `disconnect` removes it. A server is two things the Manager keeps apart: its
+// declaration (`McpConnection`: where it answers, stored unencrypted and sent on the status
+// leg) and, if it has one, its credential, an ordinary connection under the same id. The
+// Manager drops the credential when the address changes, takes both on a disconnect, and
+// keeps a sign-in's grant only while the declaration still says the address it began for
+// (`McpConnection.boundUrl`).
 //
 // Every address is held to the rule a turn's dial is (`McpPeoplePolicy.judge`, then what the
 // name resolves to, `McpDial.routeFor`), and every request goes by the route that judged
@@ -126,26 +127,23 @@ let reachOf (sessionId: SessionId) (choice: string) : Result<McpReach, string> =
     | "session" -> Ok (McpReach.ThisSession sessionId)
     | other -> Error (sprintf "unknown scope choice '%s' (expected 'session' or 'mine')" other)
 
-/// What a connection would join, for `McpResolution.admit`: the host's servers, and the
-/// caller's other connections that their turns here reach under a different scope. The same
-/// name at the same scope is the same connection, replaced. Only a name is asked of what is
-/// taken, so a stored connection stands in without its address being read.
+/// What a server would join, for `McpResolution.admit`: the host's servers, and the servers
+/// declared in the other scopes the caller's turns here reach. The same name at the same
+/// scope is the same server, replaced.
 let taken
     (sessionId: SessionId)
     (party: CredentialFor)
     (host: McpServerRef list)
-    (stored: ConnectionId list)
+    (declared: McpConnection list)
     (target: ConnectionId)
     : McpResolvedServer list =
     let scopes = McpConnection.scopesFor sessionId party
     let others =
-        stored
-        |> List.filter (fun id -> id <> target && List.contains id.Scope scopes)
-        |> List.choose (fun id ->
-            McpConnection.serverOfName id.Name
-            |> Option.map (fun server ->
-                { Server = { Name = server; Transport = McpHttp ""; Description = None }
-                  Source = McpSource.Connection (id, McpAuthHeader.authorization) }))
+        declared
+        |> List.filter (fun held -> McpConnection.id held <> target && List.contains held.Scope scopes)
+        |> List.map (fun held ->
+            { Server = { Name = held.Server; Transport = McpHttp held.Endpoint.Url; Description = None }
+              Source = McpSource.Connection (McpConnection.id held, held.Endpoint.Header) })
     (host |> List.map (fun server -> { Server = server; Source = McpSource.Host })) @ others
 
 /// What the session needs to act on a person's server. Injected, so a test drives it
@@ -156,8 +154,9 @@ type Deps =
       Route : Route
       /// The operator's servers, whose names a person's cannot take.
       Host : McpServerRef list
-      /// The connections this session can see, by id (the Manager's status stream).
-      Stored : unit -> ConnectionId list
+      /// The servers declared in the scopes this session reads (the status leg's
+      /// `ConnectionStatusList.McpServers`).
+      Declared : unit -> McpConnection list
       Connections : ControlClient.SessionConnections }
 
 /// The connection a write names, admitted: a name, an address the rule allows, and a name
@@ -179,14 +178,14 @@ let private admitted
         | Ok server, Ok reach ->
             let connection = McpConnection.add owner reach server { Url = url.Trim (); Header = header }
             let target = McpConnection.id connection
-            McpResolution.admit deps.Policy (taken deps.SessionId party deps.Host (deps.Stored ()) target) connection
+            McpResolution.admit deps.Policy (taken deps.SessionId party deps.Host (deps.Declared ()) target) connection
             |> Result.mapError McpRefusal.describe
             |> Result.map (fun () -> connection)
 
-let private entryJson (endpoint: McpEndpoint) (credential: string option) : string =
-    Codec.toString (Codec.mcpConnectionEntry Codec.string) { Endpoint = endpoint; Credential = credential }
-
-/// Store an open server, or one that takes a key: the whole entry, as the value.
+/// Declare an open server, or one that takes a key, and store the key as its credential. The
+/// declaration goes first: a changed address drops the credential stored for the old one, and
+/// the key given here is for the new. With no key, a credential already stored for the same
+/// address is kept.
 let connect (deps: Deps) (owner: CredentialOwner) (party: CredentialFor) (body: McpRequest) : Async<Result<unit, string>> =
     async {
         let header =
@@ -206,15 +205,22 @@ let connect (deps: Deps) (owner: CredentialOwner) (party: CredentialFor) (body: 
             match admitted deps owner party body header with
             | Error e -> return Error e
             | Ok connection ->
-                return! deps.Connections.Put (McpConnection.id connection) (entryJson connection.Endpoint key)
+                match! deps.Connections.PutMcpServer connection with
+                | Error e -> return Error e
+                | Ok () ->
+                    match key with
+                    | None -> return Ok ()
+                    | Some key -> return! deps.Connections.Put (McpConnection.id connection) key
     }
 
-/// Begin signing in to a server that signs in by OAuth. The server is asked again here, not
-/// taken from the page: what is begun is what this session found. The two endpoints the
-/// broker posts to are dial-checked first, as the server is, so one that resolves inward is
-/// refused before the person is sent to sign in rather than after. The broker judges them
-/// again by the same hosts at every post it makes and dials only what it judged
-/// (`ConnectionBeginRequest.People`), so this is the early answer, not the guard.
+/// Declare a server that signs in by OAuth, and begin signing in to it. The server is asked
+/// again here, not taken from the page: what is begun is what this session found. It is
+/// declared before the flow begins, because the broker binds the flow to the address the
+/// declaration says (`McpConnection.boundUrl`) and keeps the grant only while it says it.
+/// The two endpoints the broker posts to are dial-checked first, as the server is, so one
+/// that resolves inward is refused before the person is sent to sign in rather than after.
+/// The broker judges them again by the same hosts at every post it makes and dials only what
+/// it judged (`ConnectionBeginRequest.People`), so this is the early answer, not the guard.
 let signIn
     (deps: Deps)
     (owner: CredentialOwner)
@@ -233,17 +239,16 @@ let signIn
                 | Error refusal, _
                 | _, Error refusal -> return Error (McpUrlRefusal.describe refusal)
                 | Ok _, Ok _ ->
-                    let request =
-                        { McpSignIn.beginRequest deps.Policy (McpConnection.id connection) plan with
-                            Note = Some (entryJson connection.Endpoint None) }
-                    return! deps.Connections.Begin request
+                    match! deps.Connections.PutMcpServer connection with
+                    | Error e -> return Error e
+                    | Ok () -> return! deps.Connections.Begin (McpSignIn.beginRequest deps.Policy (McpConnection.id connection) plan)
             | Probed.Open -> return Error "this server is open: it needs no sign-in"
             | Probed.KeyNeeded reason -> return Error (sprintf "this server cannot be signed in to from here: %s" reason)
             | Probed.Unreachable reason
             | Probed.Refused reason -> return Error reason
     }
 
-/// Remove a person's server: its address and its credential are one entry.
+/// Remove a person's server: the Manager takes its declaration and its credential together.
 let disconnect (deps: Deps) (owner: CredentialOwner) (body: McpRequest) : Async<Result<bool, string>> =
     async {
         match body.Name |> Option.map McpServerName.create, reachOf deps.SessionId body.Scope with
@@ -295,8 +300,15 @@ let routes
                                         match body.Url with
                                         | None -> respondText res 400 "missing url"
                                         | Some url ->
-                                            let! probed = probe deps.Policy deps.Route (url.Trim ())
-                                            answer (Ok (Codec.toString McpProbeAnswered.codec (Probed.answered probed)))
+                                            let url = url.Trim ()
+                                            let! probed = probe deps.Policy deps.Route url
+                                            answer (
+                                                Ok (
+                                                    Codec.toString
+                                                        McpProbeReport.codec
+                                                        { McpProbeReport.Answered = Probed.answered probed
+                                                          McpProbeReport.KeyInAddress = McpEndpoint.hasQuery url }
+                                                ))
                                     | McpAction.Connect ->
                                         let! outcome = connect deps owner party body
                                         answer (outcome |> Result.map (fun () -> Codec.toString WriteAccepted.codec WriteAccepted))

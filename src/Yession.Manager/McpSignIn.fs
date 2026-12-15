@@ -183,7 +183,4 @@ module McpSignIn =
           TokenDialect = FormEncoded
           Resource = Some plan.Resource
           Registration = Some plan.RegistrationUrl
-          // The session puts the server's address here (`McpConnect`), which a plan does not
-          // carry: a plan is where to sign in, not what the sign-in is for.
-          Note = None
           People = Some policy }

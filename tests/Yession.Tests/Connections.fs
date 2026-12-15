@@ -51,7 +51,7 @@ let private grant : OAuthGrant =
       ClientId = "client-1"
       Dialect = FormEncoded
       Resource = None
-      Note = None; People = None }
+      People = None }
 
 // --- Pure: envelope codec ----------------------------------------------------------------
 
@@ -244,10 +244,6 @@ let private flowTests =
             let rotated = { grant with AccessToken = "at-2"; RefreshToken = Some "rt-2" }
             Expect.equal (BrokerFlow.merged grant rotated).RefreshToken (Some "rt-2") "rotation wins"
 
-        testCase "merged keeps the note a grant was begun with: a token response never carries one" <| fun () ->
-            let fresh = { grant with AccessToken = "at-2"; Note = None }
-            Expect.equal (BrokerFlow.merged { grant with Note = Some "n" } fresh).Note (Some "n") "the note outlives the token"
-
         testCase "merged keeps the hosts a person's grant is judged by: a token response never carries them" <| fun () ->
             let people = Some ({ Hosts = [ "wiki.internal" ] } : McpPeoplePolicy)
             let fresh = { grant with AccessToken = "at-2"; People = None }
@@ -266,7 +262,7 @@ let private flowTests =
         testCase "pending flows are single-use and expire" <| fun () ->
             let mutable clock = 0L
             let pending = PendingFlows (fun () -> clock)
-            let flow = { Verifier = "v"; Target = target (UserScope alice); TokenUrl = "t"; ClientId = "c"; Scopes = "s"; RedirectUri = "r"; Dialect = FormEncoded; Resource = None; Note = None; People = None }
+            let flow = { Verifier = "v"; Target = target (UserScope alice); TokenUrl = "t"; ClientId = "c"; Scopes = "s"; RedirectUri = "r"; Dialect = FormEncoded; Resource = None; Bound = None; People = None }
             pending.Add "st" flow
             Expect.equal (pending.Take "st") (Some flow) "first take"
             Expect.equal (pending.Take "st") None "single-use"
@@ -296,7 +292,7 @@ let private beginRequest : ControlWire.ConnectionBeginRequest =
       TokenDialect = FormEncoded
       Resource = None
       Registration = None
-      Note = None; People = None }
+      People = None }
 
 let private wireTests =
     testList "connection wire codecs" [
@@ -334,19 +330,25 @@ let private wireTests =
             Expect.equal (ControlWire.toString ControlWire.connectionPutRequest put |> ControlWire.fromString ControlWire.connectionPutRequest |> expect) put "put"
             let disc : ControlWire.ConnectionDisconnectRequest = { Target = target (UserScope alice) }
             Expect.equal (ControlWire.toString ControlWire.connectionDisconnectRequest disc |> ControlWire.fromString ControlWire.connectionDisconnectRequest |> expect) disc "disconnect"
-            let resolve : ControlWire.ConnectionResolveResponse = { Kind = OAuthConnection; Value = "at"; Note = None }
+            let resolve : ControlWire.ConnectionResolveResponse = { Kind = OAuthConnection; Value = "at" }
             Expect.equal (ControlWire.toString ControlWire.connectionResolveResponse resolve |> ControlWire.fromString ControlWire.connectionResolveResponse |> expect) resolve "resolve response"
-            let noted = { resolve with Note = Some "the server's address" }
-            Expect.equal (ControlWire.toString ControlWire.connectionResolveResponse noted |> ControlWire.fromString ControlWire.connectionResolveResponse |> expect) noted "resolve response with a note"
 
-        // Additive both ways: a Manager from before notes sends none, and a session from
-        // before them reads past one, so neither side has to move first.
-        testCase "a note is optional on the wire, in both directions" <| fun () ->
-            let older = """{"kind":"oauth","value":"at"}"""
-            Expect.equal (ControlWire.fromString ControlWire.connectionResolveResponse older |> expect).Note None "no note from an older Manager"
-            let noted = ControlWire.toString ControlWire.connectionBeginRequest { beginRequest with Note = Some "n" }
-            Expect.equal (ControlWire.fromString ControlWire.connectionBeginRequest noted |> expect).Note (Some "n") "the begin carries it"
-            Expect.equal (ControlWire.fromString ControlWire.connectionBeginRequest (ControlWire.toString ControlWire.connectionBeginRequest beginRequest) |> expect).Note None "and leaves it out when there is none"
+        // Where a person's sign-in is for is its server's declaration now, not a note the
+        // session sent beside it. One sent by a session from before declarations, or handed
+        // back by a Manager from before them, is read past.
+        testCase "a note on the wire, from either side, is read past" <| fun () ->
+            let noted = """{"kind":"oauth","value":"at","note":"{}"}"""
+            Expect.equal (ControlWire.fromString ControlWire.connectionResolveResponse noted |> expect) { Kind = OAuthConnection; Value = "at" } "a resolve"
+            let begun = ControlWire.toString ControlWire.connectionBeginRequest beginRequest
+            Expect.isFalse (begun.Contains "note") "a begin sends none"
+            let older = begun.TrimEnd('}') + ",\"note\":\"n\"}"
+            Expect.equal (ControlWire.fromString ControlWire.connectionBeginRequest older |> expect) beginRequest "a begin with one reads as one without"
+
+        testCase "a grant stored with a note reads without it" <| fun () ->
+            let stored = BrokeredCredentialCodec.toString (BrokeredOAuth grant)
+            let older = stored.Replace ("\"mcpPeople\":", "\"note\":\"{}\",\"mcpPeople\":")
+            Expect.stringContains older "\"note\"" "an envelope from while notes were written"
+            Expect.equal (BrokeredCredentialCodec.fromString older) (Ok (BrokeredOAuth grant)) "the grant, as it is"
 
         // Additive: a session from before people's endpoints sends none, and its endpoints are
         // its own, posted to as written.
@@ -831,7 +833,7 @@ let private brokerTests =
             async {
                 let! endpoint = startTokenEndpoint ()
                 let! store = openEphemeral ()
-                let broker = Broker.create (fun () -> "http://manager.local/connections/callback") store.Connections ignore noGrantRetries
+                let broker = Broker.create (fun () -> "http://manager.local/connections/callback") store.Connections ignore noGrantRetries Broker.unbound
                 let request = { beginRequest with TokenUrl = endpoint.Url }
                 let! began = broker.Begin request
                 let began = expect began
@@ -852,7 +854,7 @@ let private brokerTests =
             async {
                 let! endpoint = startTokenEndpoint ()
                 let! store = openEphemeral ()
-                let broker = Broker.create (fun () -> "http://m/cb") store.Connections ignore noGrantRetries
+                let broker = Broker.create (fun () -> "http://m/cb") store.Connections ignore noGrantRetries Broker.unbound
                 let! began = broker.Begin { beginRequest with TokenUrl = endpoint.Url }
                 let began = expect began
                 let! completed = broker.CompleteCallback began.State "the-code"
@@ -867,7 +869,7 @@ let private brokerTests =
                 let! registration = startTokenEndpoint ()
                 registration.SetResponse """{"client_id":"dyn-1"}"""
                 let! store = openEphemeral ()
-                let broker = Broker.create (fun () -> "http://m/cb") store.Connections ignore noGrantRetries
+                let broker = Broker.create (fun () -> "http://m/cb") store.Connections ignore noGrantRetries Broker.unbound
                 let! began = broker.Begin { beginRequest with ClientId = ""; Registration = Some registration.Url }
                 Expect.equal (Map.tryFind "client_id" (queryOf (expect began).AuthorizeUrl)) (Some "dyn-1") "the registered client"
             }
@@ -877,7 +879,7 @@ let private brokerTests =
                 let! registration = startTokenEndpoint ()
                 registration.SetResponse """{"client_id":"dyn-1"}"""
                 let! store = openEphemeral ()
-                let broker = Broker.create (fun () -> "http://manager.local/connections/callback") store.Connections ignore noGrantRetries
+                let broker = Broker.create (fun () -> "http://manager.local/connections/callback") store.Connections ignore noGrantRetries Broker.unbound
                 let! _ = broker.Begin { beginRequest with ClientId = ""; Registration = Some registration.Url }
                 let asked =
                     Decode.fromString
@@ -891,7 +893,7 @@ let private brokerTests =
         testCaseAsync "a begin with no client id and nowhere to register one is refused" <|
             async {
                 let! store = openEphemeral ()
-                let broker = Broker.create (fun () -> "http://m/cb") store.Connections ignore noGrantRetries
+                let broker = Broker.create (fun () -> "http://m/cb") store.Connections ignore noGrantRetries Broker.unbound
                 let! began = broker.Begin { beginRequest with ClientId = ""; Registration = None }
                 Expect.isError began "no client to begin as"
             }
@@ -900,7 +902,7 @@ let private brokerTests =
             async {
                 let! endpoint = startTokenEndpoint ()
                 let! store = openEphemeral ()
-                let broker = Broker.create (fun () -> "http://m/cb") store.Connections ignore noGrantRetries
+                let broker = Broker.create (fun () -> "http://m/cb") store.Connections ignore noGrantRetries Broker.unbound
                 let request = { beginRequest with TokenUrl = endpoint.Url; Resource = Some "https://mcp.example/mcp" }
                 let! began = broker.Begin request
                 let! _ = broker.CompleteCallback (expect began).State "the-code"
@@ -915,22 +917,32 @@ let private brokerTests =
                 Expect.equal resource (Some "https://mcp.example/mcp") "the grant knows its audience"
             }
 
-        testCaseAsync "an MCP connection's key comes back from a resolve as the entry it was put as" <|
+        // A person who moves or removes their server while its consent screen is open did not
+        // ask for a token for the address it had. The code is not spent, and nothing is kept.
+        testCaseAsync "a sign-in is kept only while its target is bound as it was when it began" <|
             async {
                 let! store = openEphemeral ()
-                let broker = Broker.create (fun () -> "http://m/cb") store.Connections ignore noGrantRetries
-                let server = McpServerName.create "linear" |> expect
-                let id : ConnectionId = { Scope = UserScope alice; Name = McpConnection.storageName server }
-                let header = McpAuthHeader.create "X-Api-Key" |> expect
-                let entry : McpConnectionEntry<string> =
-                    { Endpoint = { Url = "https://mcp.example/mcp"; Header = header }; Credential = Some "k-1" }
-                let! put = broker.Put id (Codec.toString (Codec.mcpConnectionEntry Codec.string) entry)
-                expect put
-                let! resolved = broker.Resolve id
-                let back =
-                    resolved
-                    |> Result.bind (fun (_, value) -> Codec.fromString (Codec.mcpConnectionEntry Codec.string) value)
-                Expect.equal back (Ok entry) "the endpoint and the key, together"
+                let bound : Result<string option, string> ref = ref (Ok (Some "https://mcp.example/mcp"))
+                let posted = ref 0
+                let leg : Broker.GrantLeg =
+                    fun _ ->
+                        async {
+                            posted.Value <- posted.Value + 1
+                            return Error { Message = "not under test"; Final = true; Outcome = Resilience.Http.Unreached }
+                        }
+                let broker = Broker.create (fun () -> "http://m/cb") store.Connections ignore leg (fun _ -> bound.Value)
+                let! moved = broker.Begin beginRequest
+                bound.Value <- Ok (Some "https://elsewhere.example/mcp")
+                let! afterMove = broker.CompleteCallback (expect moved).State "the-code"
+                Expect.isError afterMove "the address moved"
+                bound.Value <- Ok (Some "https://mcp.example/mcp")
+                let! gone = broker.Begin beginRequest
+                bound.Value <- Error "linear is not a declared server here"
+                let! afterGone = broker.CompleteCallback (expect gone).State "the-code"
+                Expect.isError afterGone "the server went"
+                Expect.equal posted.Value 0 "no code was spent"
+                let! refused = broker.Begin beginRequest
+                Expect.isError refused "and nothing is begun for a target that may not be signed in to"
             }
 
         testCaseAsync "a json-dialect provider gets JSON on both the exchange and the refresh" <|
@@ -940,7 +952,7 @@ let private brokerTests =
                 // still decides it when that grant renews.
                 let! endpoint = startTokenEndpoint ()
                 let! store = openEphemeral ()
-                let broker = Broker.create (fun () -> "http://m/cb") store.Connections ignore noGrantRetries
+                let broker = Broker.create (fun () -> "http://m/cb") store.Connections ignore noGrantRetries Broker.unbound
                 let request = { beginRequest with TokenUrl = endpoint.Url; TokenDialect = JsonEncoded }
                 let! began = broker.Begin request
                 let began = expect began
@@ -962,7 +974,7 @@ let private brokerTests =
                           ClientId = "cid"
                           Dialect = JsonEncoded
                           Resource = None
-                          Note = None; People = None }
+                          People = None }
                 let! seeded = store.Connections.Set request.Target (BrokeredCredentialCodec.toString stored)
                 expect (seeded |> Result.map ignore)
                 let! resolved = broker.Resolve request.Target
@@ -984,7 +996,7 @@ let private brokerTests =
                     fun policy url ->
                         McpDial.routeFor policy (fun _ -> false) (fun name -> async { lookups <- name :: lookups; return Ok [ "127.0.0.1" ] }) url
                 let! store = openEphemeral ()
-                let broker = Broker.create (fun () -> "http://m/cb") store.Connections ignore (Broker.askingBy route)
+                let broker = Broker.create (fun () -> "http://m/cb") store.Connections ignore (Broker.askingBy route) Broker.unbound
                 let people : McpPeoplePolicy = { Hosts = [ "token.yession.invalid" ] }
                 let request = { beginRequest with TokenUrl = named; People = Some people }
                 let! began = broker.Begin request
@@ -1013,7 +1025,7 @@ let private brokerTests =
                 let route : Broker.GrantRoute =
                     fun policy url -> McpDial.routeFor policy (fun _ -> false) (fun _ -> async { return Ok [ "10.0.0.5" ] }) url
                 let! store = openEphemeral ()
-                let broker = Broker.create (fun () -> "http://m/cb") store.Connections ignore (Broker.askingBy route)
+                let broker = Broker.create (fun () -> "http://m/cb") store.Connections ignore (Broker.askingBy route) Broker.unbound
                 let t = target (UserScope alice)
                 let stale =
                     BrokeredOAuth
@@ -1039,7 +1051,7 @@ let private brokerTests =
                     fun policy url ->
                         McpDial.routeFor policy (fun _ -> false) (fun _ -> async { lookups <- lookups + 1; return Ok [ "127.0.0.1" ] }) url
                 let! store = openEphemeral ()
-                let broker = Broker.create (fun () -> "http://m/cb") store.Connections ignore (Broker.askingBy route)
+                let broker = Broker.create (fun () -> "http://m/cb") store.Connections ignore (Broker.askingBy route) Broker.unbound
                 let request =
                     { beginRequest with
                         ClientId = ""
@@ -1055,7 +1067,7 @@ let private brokerTests =
                 let! endpoint = startTokenEndpoint ()
                 let route : Broker.GrantRoute = fun _ url -> async { return failwithf "%s was judged as a person's" url }
                 let! store = openEphemeral ()
-                let broker = Broker.create (fun () -> "http://m/cb") store.Connections ignore (Broker.askingBy route)
+                let broker = Broker.create (fun () -> "http://m/cb") store.Connections ignore (Broker.askingBy route) Broker.unbound
                 let request = { beginRequest with TokenUrl = endpoint.Url }
                 let! began = broker.Begin request
                 let! completed = broker.Complete request.Target (sprintf "the-code#%s" (expect began).State)
@@ -1067,7 +1079,7 @@ let private brokerTests =
             async {
                 let! endpoint = startTokenEndpoint ()
                 let! store = openEphemeral ()
-                let broker = Broker.create (fun () -> "http://manager.local/connections/callback") store.Connections ignore noGrantRetries
+                let broker = Broker.create (fun () -> "http://manager.local/connections/callback") store.Connections ignore noGrantRetries Broker.unbound
                 let request =
                     { beginRequest with
                         TokenUrl = endpoint.Url
@@ -1088,7 +1100,7 @@ let private brokerTests =
             async {
                 let! endpoint = startTokenEndpoint ()
                 let! store = openEphemeral ()
-                let broker = Broker.create (fun () -> "http://m/cb") store.Connections ignore noGrantRetries
+                let broker = Broker.create (fun () -> "http://m/cb") store.Connections ignore noGrantRetries Broker.unbound
                 let! unknown = broker.CompleteCallback "never-began" "c"
                 Expect.isError unknown "unknown state"
                 let request = { beginRequest with TokenUrl = endpoint.Url }
@@ -1106,7 +1118,7 @@ let private brokerTests =
             async {
                 let! endpoint = startTokenEndpoint ()
                 let! store = openEphemeral ()
-                let broker = Broker.create (fun () -> "http://m/cb") store.Connections ignore noGrantRetries
+                let broker = Broker.create (fun () -> "http://m/cb") store.Connections ignore noGrantRetries Broker.unbound
                 let request = { beginRequest with TokenUrl = endpoint.Url }
                 let! began = broker.Begin request
                 let! wrongTarget = broker.Complete (target (SessionScope sessionA)) (sprintf "code#%s" (expect began).State)
@@ -1123,7 +1135,7 @@ let private brokerTests =
         testCaseAsync "static put stores verbatim and never refreshes" <|
             async {
                 let! store = openEphemeral ()
-                let broker = Broker.create (fun () -> "http://m/cb") store.Connections ignore noGrantRetries
+                let broker = Broker.create (fun () -> "http://m/cb") store.Connections ignore noGrantRetries Broker.unbound
                 let t = target (UserScope bob)
                 let! put = broker.Put t "sk-ant-oat01-tok"
                 expect put
@@ -1137,7 +1149,7 @@ let private brokerTests =
             async {
                 let! endpoint = startTokenEndpoint ()
                 let! store = openEphemeral ()
-                let broker = Broker.create (fun () -> "http://m/cb") store.Connections ignore noGrantRetries
+                let broker = Broker.create (fun () -> "http://m/cb") store.Connections ignore noGrantRetries Broker.unbound
                 let t = target (UserScope alice)
                 // Seed a grant already inside the refresh margin, pointing at the fake.
                 let stale =
@@ -1150,7 +1162,7 @@ let private brokerTests =
                           ClientId = "cid"
                           Dialect = FormEncoded
                           Resource = None
-                          Note = None; People = None }
+                          People = None }
                 let! _ = store.Connections.Set t (BrokeredCredentialCodec.toString stale)
                 endpoint.SetResponse """{"access_token":"at-fresh","expires_in":3600}"""
                 let! resolved = broker.Resolve t
@@ -1174,7 +1186,7 @@ let private brokerTests =
             async {
                 let! endpoint = startTokenEndpoint ()
                 let! store = openEphemeral ()
-                let broker = Broker.create (fun () -> "http://m/cb") store.Connections ignore noGrantRetries
+                let broker = Broker.create (fun () -> "http://m/cb") store.Connections ignore noGrantRetries Broker.unbound
                 let t = target (UserScope alice)
                 let stale =
                     BrokeredOAuth
@@ -1186,7 +1198,7 @@ let private brokerTests =
                           ClientId = "cid"
                           Dialect = FormEncoded
                           Resource = None
-                          Note = None; People = None }
+                          People = None }
                 let! _ = store.Connections.Set t (BrokeredCredentialCodec.toString stale)
                 let! _ = store.Offline.Set t (Some OfflineGrant.AllMySessions)
                 endpoint.SetResponse """{"access_token":"at-fresh","expires_in":3600}"""
@@ -1203,7 +1215,7 @@ let private brokerTests =
                 let! endpoint = startTokenEndpoint ()
                 let! store = openEphemeral ()
                 let mutable observed : Broker.BrokerObservation list = []
-                let broker = Broker.create (fun () -> "http://m/cb") store.Connections (fun o -> observed <- o :: observed) noGrantRetries
+                let broker = Broker.create (fun () -> "http://m/cb") store.Connections (fun o -> observed <- o :: observed) noGrantRetries Broker.unbound
                 let t = target (UserScope alice)
                 let stale =
                     BrokeredOAuth
@@ -1215,7 +1227,7 @@ let private brokerTests =
                           ClientId = "cid"
                           Dialect = FormEncoded
                           Resource = None
-                          Note = None; People = None }
+                          People = None }
                 let! _ = store.Connections.Set t (BrokeredCredentialCodec.toString stale)
                 endpoint.SetResponse "refused"
                 let! resolved = broker.Resolve t
@@ -1246,7 +1258,7 @@ let private brokerTests =
                 // 503 between a session and its provider was a turn that could not run.
                 let! endpoint = startTokenEndpoint ()
                 let! store = openEphemeral ()
-                let broker = Broker.create (fun () -> "http://m/cb") store.Connections ignore grantRetries
+                let broker = Broker.create (fun () -> "http://m/cb") store.Connections ignore grantRetries Broker.unbound
                 let t = target (UserScope alice)
                 let due =
                     BrokeredOAuth
@@ -1258,7 +1270,7 @@ let private brokerTests =
                           ClientId = "cid"
                           Dialect = FormEncoded
                           Resource = None
-                          Note = None; People = None }
+                          People = None }
                 let! _ = store.Connections.Set t (BrokeredCredentialCodec.toString due)
                 endpoint.FailNext 2
                 endpoint.SetResponse """{"access_token":"at-fresh","refresh_token":"rt-2","expires_in":3600}"""
@@ -1274,7 +1286,7 @@ let private brokerTests =
                 // delays before a person learns they have to sign in again.
                 let! endpoint = startTokenEndpoint ()
                 let! store = openEphemeral ()
-                let broker = Broker.create (fun () -> "http://m/cb") store.Connections ignore grantRetries
+                let broker = Broker.create (fun () -> "http://m/cb") store.Connections ignore grantRetries Broker.unbound
                 let t = target (UserScope alice)
                 let due =
                     BrokeredOAuth
@@ -1286,7 +1298,7 @@ let private brokerTests =
                           ClientId = "cid"
                           Dialect = FormEncoded
                           Resource = None
-                          Note = None; People = None }
+                          People = None }
                 let! _ = store.Connections.Set t (BrokeredCredentialCodec.toString due)
                 endpoint.SetResponse "error=invalid_grant"
                 let! resolved = broker.Resolve t
@@ -1299,7 +1311,7 @@ let private brokerTests =
                 let! endpoint = startTokenEndpoint ()
                 let! store = openEphemeral ()
                 let mutable observed : Broker.BrokerObservation list = []
-                let broker = Broker.create (fun () -> "http://m/cb") store.Connections (fun o -> observed <- o :: observed) noGrantRetries
+                let broker = Broker.create (fun () -> "http://m/cb") store.Connections (fun o -> observed <- o :: observed) noGrantRetries Broker.unbound
                 let t = target (UserScope alice)
                 let due =
                     BrokeredOAuth
@@ -1311,7 +1323,7 @@ let private brokerTests =
                           ClientId = "cid"
                           Dialect = FormEncoded
                           Resource = None
-                          Note = None; People = None }
+                          People = None }
                 let! _ = store.Connections.Set t (BrokeredCredentialCodec.toString due)
                 endpoint.SetResponse "error=invalid_grant"
                 let! resolved = broker.Resolve t
@@ -1328,7 +1340,7 @@ let private brokerTests =
         testCaseAsync "a grant handed over by a session is refreshable, unlike a pasted one" <|
             async {
                 let! store = openEphemeral ()
-                let broker = Broker.create (fun () -> "http://m/cb") store.Connections ignore noGrantRetries
+                let broker = Broker.create (fun () -> "http://m/cb") store.Connections ignore noGrantRetries Broker.unbound
                 let t = target (UserScope alice)
                 let! stored =
                     broker.PutGrant
@@ -1364,7 +1376,7 @@ let private brokerTests =
             async {
                 let! endpoint = startTokenEndpoint ()
                 let! store = openEphemeral ()
-                let broker = Broker.create (fun () -> "http://m/cb") store.Connections ignore noGrantRetries
+                let broker = Broker.create (fun () -> "http://m/cb") store.Connections ignore noGrantRetries Broker.unbound
                 let t = target (UserScope alice)
                 // Due for refresh, and holding a refresh token that has itself lapsed.
                 let finished =
@@ -1377,7 +1389,7 @@ let private brokerTests =
                           ClientId = "cid"
                           Dialect = FormEncoded
                           Resource = None
-                          Note = None; People = None }
+                          People = None }
                 let! _ = store.Connections.Set t (BrokeredCredentialCodec.toString finished)
                 let! resolved = broker.Resolve t
                 match resolved with
@@ -1395,7 +1407,7 @@ let private brokerTests =
             async {
                 let! endpoint = startTokenEndpoint ()
                 let! store = openEphemeral ()
-                let broker = Broker.create (fun () -> "http://m/cb") store.Connections ignore noGrantRetries
+                let broker = Broker.create (fun () -> "http://m/cb") store.Connections ignore noGrantRetries Broker.unbound
                 let t = target (UserScope alice)
                 let finished =
                     BrokeredOAuth
@@ -1409,7 +1421,7 @@ let private brokerTests =
                           ClientId = "cid"
                           Dialect = FormEncoded
                           Resource = None
-                          Note = None; People = None }
+                          People = None }
                 let! _ = store.Connections.Set t (BrokeredCredentialCodec.toString finished)
                 match! broker.Resolve t with
                 | Error reason -> Expect.stringContains reason ". Sign in again." "the refusal says what to DO"
@@ -1423,7 +1435,7 @@ let private brokerTests =
         testCaseAsync "a provider's refusal is what makes a static token read as finished" <|
             async {
                 let! store = openEphemeral ()
-                let broker = Broker.create (fun () -> "http://m/cb") store.Connections ignore noGrantRetries
+                let broker = Broker.create (fun () -> "http://m/cb") store.Connections ignore noGrantRetries Broker.unbound
                 let t = target (UserScope alice)
                 let! _ = broker.Put t "ghu_expired"
                 let healthOf () =
@@ -1442,7 +1454,7 @@ let private brokerTests =
         testCaseAsync "the same refusal reported twice is news once" <|
             async {
                 let! store = openEphemeral ()
-                let broker = Broker.create (fun () -> "http://m/cb") store.Connections ignore noGrantRetries
+                let broker = Broker.create (fun () -> "http://m/cb") store.Connections ignore noGrantRetries Broker.unbound
                 let t = target (UserScope alice)
                 let! _ = broker.Put t "ghu_expired"
                 let! first = broker.Reject t "github refused this credential"
@@ -1456,7 +1468,7 @@ let private brokerTests =
         testCaseAsync "a refusal cannot outlive the credential it describes" <|
             async {
                 let! store = openEphemeral ()
-                let broker = Broker.create (fun () -> "http://m/cb") store.Connections ignore noGrantRetries
+                let broker = Broker.create (fun () -> "http://m/cb") store.Connections ignore noGrantRetries Broker.unbound
                 let t = target (UserScope alice)
                 // Nothing connected: there is nothing for a provider to have refused.
                 let! orphan = broker.Reject t "github refused this credential"
@@ -1477,7 +1489,7 @@ let private brokerTests =
         testCaseAsync "a status reports the same dead end a resolve refuses by" <|
             async {
                 let! store = openEphemeral ()
-                let broker = Broker.create (fun () -> "http://m/cb") store.Connections ignore noGrantRetries
+                let broker = Broker.create (fun () -> "http://m/cb") store.Connections ignore noGrantRetries Broker.unbound
                 let dead = target (UserScope alice)
                 let live = target (SessionScope sessionA)
                 let! _ =
@@ -1493,7 +1505,7 @@ let private brokerTests =
                                   ClientId = "cid"
                                   Dialect = FormEncoded
                                   Resource = None
-                                  Note = None; People = None }))
+                                  People = None }))
                 let! _ = store.Connections.Set live (BrokeredCredentialCodec.toString (BrokeredStatic "ghp_ok"))
                 let! list = broker.StatusOf offlineOff [ dead; live ]
                 let healthOf id =
@@ -1509,7 +1521,7 @@ let private brokerTests =
             async {
                 let! endpoint = startTokenEndpoint ()
                 let! store = openEphemeral ()
-                let broker = Broker.create (fun () -> "http://m/cb") store.Connections ignore noGrantRetries
+                let broker = Broker.create (fun () -> "http://m/cb") store.Connections ignore noGrantRetries Broker.unbound
                 let t = target (UserScope alice)
                 let stale =
                     BrokeredOAuth
@@ -1521,7 +1533,7 @@ let private brokerTests =
                           ClientId = "cid"
                           Dialect = FormEncoded
                           Resource = None
-                          Note = None; People = None }
+                          People = None }
                 let! _ = store.Connections.Set t (BrokeredCredentialCodec.toString stale)
                 endpoint.SetResponse """{"access_token":"at-fresh","refresh_token":"rt-fresh","expires_in":3600}"""
                 // A provider that rotates spends the refresh token it answers for. Two
@@ -1537,7 +1549,7 @@ let private brokerTests =
         testCaseAsync "disconnect deletes and reports existence" <|
             async {
                 let! store = openEphemeral ()
-                let broker = Broker.create (fun () -> "http://m/cb") store.Connections ignore noGrantRetries
+                let broker = Broker.create (fun () -> "http://m/cb") store.Connections ignore noGrantRetries Broker.unbound
                 let t = target (UserScope alice)
                 let! _ = broker.Put t "sk-ant-x"
                 let! first = broker.Disconnect t
@@ -1638,6 +1650,7 @@ let private startConnectionsServer (callers: (string * Control.ControlCaller) li
                 store.Connections
                 (fun o -> if Broker.changesReadableStatus o then broadcast ())
                 noGrantRetries
+                (fun target -> McpConnection.boundUrl (store.McpServers.List target.Scope) target)
         let api = ProcessManager.connectionsApiFor (fun _ -> ()) store.Connections store.Offline store.McpServers broadcast broker
         apiRef.Value <- Some api
         let dummyRegister (_: string) (_: SessionId) (_: string) : Yession.Oidc.RegisterClientResponse =
@@ -1765,6 +1778,29 @@ let private mcpServerRouteTests =
                 expect put
                 let! disconnected = client.Disconnect (McpConnection.id server)
                 Expect.isTrue (expect disconnected) "something was there to disconnect"
+            }
+
+        // A declaration is stored unencrypted, and goes to every launch reading its scope.
+        testCaseAsync "an address with a user name or password in it is not stored" <|
+            async {
+                let! url = startConnectionsServer [ "secret-a", caller sessionA (Set.singleton alice) false ]
+                let frames, expectFrame, cancel = watchingConnections url "secret-a"
+                let client = ControlClient.connections (ControlEndpoint.Address url) "secret-a"
+                let server = linearServer (UserScope alice) "https://alice:s3cret@mcp.example.dev/mcp"
+                let! put = client.PutMcpServer server
+                Expect.isError put "refused"
+                do! expectFrame "a frame" (fun _ -> true)
+                Expect.isFalse (frames |> Seq.exists (declares server)) "and nowhere on the status leg"
+                cancel.Stop ()
+            }
+
+        testCaseAsync "a sign-in to a server nobody declared is not begun" <|
+            async {
+                let! url = startConnectionsServer [ "secret-a", caller sessionA (Set.singleton alice) false ]
+                let client = ControlClient.connections (ControlEndpoint.Address url) "secret-a"
+                let server = linearServer (UserScope alice) "https://mcp.example.dev/mcp"
+                let! begun = client.Begin { beginRequest with Target = McpConnection.id server; Resource = Some server.Endpoint.Url }
+                Expect.isError begun "declare it first"
             }
 
         testCaseAsync "moving a session's server drops the key someone else stored for it" <|
@@ -2423,8 +2459,7 @@ let private recordingConnections () : RecordingConnections =
           Reject = fun target reason -> async { rejects.Add (target, reason); return Ok true }
           SetOffline = fun target choice -> async { offlines.Add (target, choice); return Ok () }
           PutMcpServer = fun _ -> async { return Error "not under test" }
-          Resolve = fun _ -> async { return Error "not under test" }
-          ResolveNoted = fun _ -> async { return Error "not under test" } }
+          Resolve = fun _ -> async { return Error "not under test" } }
       Puts = puts
       Grants = grants
       Disconnects = disconnects

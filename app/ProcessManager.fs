@@ -628,6 +628,10 @@ let connectionsApiFor
                 let id = McpConnection.id request.Server
                 match authorize caller ConnectCredential id with
                 | Error e -> return Error e
+                // Asked here as well as by the session: a declaration is stored unencrypted, and
+                // this is the store.
+                | Ok () when McpEndpoint.hasUserinfo request.Server.Endpoint.Url ->
+                    return Error (Control.SecretsDenied (McpUrlRefusal.describe McpUrlRefusal.HoldsCredentials))
                 | Ok () ->
                     match! mcpServers.Put request.Server with
                     | Error e -> return Error (Control.SecretsFailed e)
@@ -646,12 +650,10 @@ let connectionsApiFor
                     match outcome with
                     | Error e -> return Error e
                     | Ok (kind, value) ->
-                        let! note = broker.NoteOf request.Target
                         return
                             Ok
                                 { ControlWire.ConnectionResolveResponse.Kind = kind
-                                  ControlWire.ConnectionResolveResponse.Value = value
-                                  ControlWire.ConnectionResolveResponse.Note = note }
+                                  ControlWire.ConnectionResolveResponse.Value = value }
             }
       Status =
         fun caller ->
@@ -1132,7 +1134,10 @@ let createWithUi
                 // waiting for the deadline, real waiting and real jitter for the backoff.
                 (Broker.resilient
                     Resilience.Policy.sleep
-                    (Broker.grantPolicy Resilience.Policy.sleep Interop.random)))
+                    (Broker.grantPolicy Resilience.Policy.sleep Interop.random))
+                // A sign-in to a person's MCP server is for the address it is declared at, read
+                // when it begins and again before its grant is stored.
+                (fun target -> McpConnection.boundUrl (store.McpServers.List target.Scope) target))
 
     let connectionsApi : Control.ConnectionsApi option =
         match secretStore, broker with

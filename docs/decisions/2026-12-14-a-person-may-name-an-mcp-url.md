@@ -1,6 +1,8 @@
 # A person may name an MCP url
 
-> Decided 2026-12-14 · Related: `McpPeoplePolicy`, `McpPeopleDial`, `McpConnection` and
+> Decided 2026-12-14, declaration split 2026-12-15 · Related: `ConnectionStatusList` in
+> `src/Yession.Domain/ConnectionStatusList.fs`, `SecretsFile.putMcpServer` in
+> `src/Yession.Manager/SecretsState.fs`, `McpPeoplePolicy`, `McpPeopleDial`, `McpConnection` and
 > `McpResolution` in `src/Yession.Domain/McpConnections.fs`, `McpClient.turnServers` and
 > `McpClient.mayDial` in `app/McpClient.fs`, `McpDial` in `app/McpDial.fs`,
 > `McpConnect` in `app/McpConnect.fs`, `GrantCall` in `app/Broker.fs`,
@@ -24,12 +26,14 @@ reached from a process on the host.
 
 **A verified person may name an MCP url. An agent and a peer still cannot.**
 `McpConnection.add` takes a `CredentialOwner`, which `CredentialOwner.ofPrincipal` never
-gives a peer. The connection is stored in the connection partition, under `mcp/<name>`, at
-the person's scope or the session's.
+gives a peer. The server is declared at the person's scope ("all my sessions") or the
+session's ("everyone in this session").
 
-**Only the turns that person starts get it.** `McpResolution.resolve` gives a turn the host's
-servers and the connections of the party whose turn it is. Alice's server, and its tool
-descriptions, never reach Bob's turn.
+**Only the turns its scope reaches get it.** `McpResolution.resolve` gives a turn the host's
+servers and the servers declared in the scopes the turn's party reaches
+(`McpConnection.scopesFor`). Alice's server for all her sessions, and its tool descriptions,
+never reach Bob's turn. A server for everyone in a session is in every turn there, as a
+session-wide Claude or GitHub credential is.
 
 **Every url a person's server leads to is held to one rule.** `McpPeoplePolicy.judge`: https,
 and not an address on the host's own networks (loopback, link-local, private, unspecified),
@@ -49,12 +53,33 @@ public client for its own redirect (RFC 7591), and names the server as the resou
 authorization request, the exchange and every refresh (RFC 8707). The Manager still never
 learns which service it brokered.
 
-**A server's address is kept with its credential, as one connection.** A key or an open server
-is stored as one entry, the address with the key. A sign-in's address goes to the broker as
-the begin request's note. The broker keeps the note beside the grant it gets, through every
-refresh, and returns it on each resolve (`ConnectionResolveResponse.Note`). The token does not
-say which server it is for, and the broker still does not read the note. One disconnect
-removes both.
+**A server's declaration is kept apart from its credential.** The declaration
+(`McpConnection`: scope, name, address, the header a credential rides in) is not secret.
+The Manager stores it unencrypted in `secrets.json` and sends it on the status leg to every
+launch that reads its scope (`ConnectionStatusList.McpServers`), so a page can show where a
+server answers, and a turn can reach an open one, without resolving anything. Its
+credential, if it has one, is an ordinary connection under the same id, `mcp/<name>`: a key
+put as a static value, or a grant from a sign-in. A turn resolves it per call, as it does a
+Claude or GitHub credential. An open server has no credential at all.
+
+The two stay one thing to the person who changes them:
+
+- A changed address, or header, drops the stored credential in the same write
+  (`SecretsFile.putMcpServer`). A credential was given for the server at one address. Anyone
+  who may declare in a shared scope could otherwise point a key someone else stored at a
+  server of their own.
+- A disconnect of the id removes the declaration and the credential together.
+- A sign-in is bound to the address the server is declared at. The broker reads the
+  declaration when the flow begins (`McpConnection.boundUrl`) and again before it spends the
+  code, and keeps nothing if it changed or went. A token got for the address a server had is
+  not sent to the address it has now. A sign-in for a server nobody declared is not begun.
+
+**An address that carries a credential is refused.** A user name or password before the
+host (`https://user:secret@host`) is refused by the rule (`McpUrlRefusal.HoldsCredentials`),
+and again by the Manager before it stores a declaration: the declaration is stored
+unencrypted and sent to every launch in its scope. A key goes in as a key, which is sealed.
+A query string is allowed, because most say nothing secret, but the probe tells the page
+that the address may hold a key (`McpProbeReport.KeyInAddress`), so the person can move it.
 
 ## Consequences
 
@@ -77,5 +102,9 @@ removes both.
 - The session still checks the token and registration endpoints before it sends a person
   to sign in (`McpConnect.signIn`). That is the early answer, so nobody consents at a
   provider whose token endpoint will be refused afterwards; the broker's check is the guard.
+- An open server can only be used where it is declared: a launch reads it in its scopes, or,
+  on its owner's offline grant, beside the credential bound there. An open server has no
+  credential to grant, so it is not offered offline. Declaring it for the session is how it
+  reaches turns while its owner is away.
 - An operator who wants no person-named servers at all has, today, no switch beyond opening no
   hosts: public https servers stay admitted. A switch is a later change if one is asked for.

@@ -999,7 +999,7 @@ let private resolutionTests =
 let private githubName = SecretName.create "github" |> expect
 let private githubAt scope : ConnectionId = { Scope = scope; Name = githubName }
 let private brokerOver (store: SecretStore.SecretStore) =
-    Broker.create (fun () -> "http://m/cb") store.Connections ignore Broker.asking
+    Broker.create (fun () -> "http://m/cb") store.Connections ignore Broker.asking Broker.unbound
 
 /// A version 1 file at `path`, sealed under the key `keyStore` holds: entries as a Manager
 /// wrote them before the store split its families, every one under the generic AAD.

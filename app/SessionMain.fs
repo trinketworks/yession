@@ -670,6 +670,11 @@ let private envCreds = (ambientCredential ()).IsSome
 // mid-session flips the agent gate without a relaunch.
 let mutable private connectionStatus : Map<ConnectionId, ConnectionStatus> = Map.empty
 
+/// The MCP servers people declared in the scopes this launch reads, from the same frame as
+/// `connectionStatus` (`ConnectionStatusList.McpServers`). A server's credential, if it has
+/// one, is a row there under its id.
+let mutable private mcpDeclarations : McpConnection list = []
+
 let private connectionsClient =
     controlChannel |> Option.map (fun (url, secret) -> ControlClient.connections url secret)
 
@@ -1169,8 +1174,9 @@ let private mcpServersFor (person: Principal) : Async<ToolRegistry list> =
                     sessionId
                     (CredentialFor.Person person)
                     mcpDeclared.Servers
+                    mcpDeclarations
                     (connectionStatus |> Map.toList |> List.map fst)
-                    client.ResolveNoted
+                    client.Resolve
             let! registries, faults = mcpPeople.ForTurn servers
             logPersonServerFaults (unread @ faults)
             return registries
@@ -1562,6 +1568,8 @@ Async.StartImmediate (
                 // why a panel could show a green dot over a credential the Manager already
                 // knew was finished.
                 let updated = list.Connections |> List.map (fun s -> s.Id, s) |> Map.ofList
+                // Read at each turn's start (`mcpServersFor`), so keeping it is all it needs.
+                mcpDeclarations <- list.McpServers
                 // A frame that MOVES the status moves what a turn would run on: a sign-in
                 // gives an actor a credential it had none for, a disconnect takes one away,
                 // and a fresh sign-in under the same target is a different account behind
@@ -1677,7 +1685,7 @@ Async.StartImmediate (
                               Policy = mcpPeoplePolicy
                               Route = mcpRoute
                               Host = mcpDeclared.Servers
-                              Stored = fun () -> connectionStatus |> Map.toList |> List.map fst
+                              Declared = fun () -> mcpDeclarations
                               Connections = client }
                             a
                             sessionMount)

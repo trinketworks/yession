@@ -256,12 +256,15 @@ type BrokerService =
       StatusOf : (ConnectionId -> OfflineGrant option -> OfflineChoice) -> ConnectionId list -> Async<ConnectionStatus list>
       /// The credential's current value, refreshing a due OAuth grant first (standard
       /// refresh grant at the envelope's own token URL). The ONLY value-returning path.
-      Resolve : ConnectionId -> Async<Result<ConnectionKind * string, string>>
-      /// The note the flow that got this credential was begun with (`OAuthGrant.Note`), or
-      /// `None`: for a static value, a grant begun without one, or nothing stored. Beside
-      /// `Resolve` rather than in its answer, because no credential before MCP's has one and
-      /// every reader of a resolve would otherwise carry a field that is always empty.
-      NoteOf : ConnectionId -> Async<string option> }
+      Resolve : ConnectionId -> Async<Result<ConnectionKind * string, string>> }
+
+/// What a sign-in for a target is bound to, read when it begins and again before its grant
+/// is stored (`McpConnection.boundUrl`): `Ok None` for a target bound to nothing, `Error` for
+/// one that may not be signed in to now.
+type Binding = ConnectionId -> Result<string option, string>
+
+/// Every target bound to nothing: a broker with no person's MCP servers to sign in to.
+let unbound : Binding = fun _ -> Ok None
 
 // The redirect URI arrives as a thunk: it derives from the Manager's public origin,
 // which is only known once its server listens — flows begin well after that.
@@ -270,6 +273,7 @@ let create
     (store: SecretStore.Partition<ConnectionId, ConnectionMetadata>)
     (observe: BrokerObservation -> unit)
     (ask: GrantLeg)
+    (binding: Binding)
     : BrokerService =
 
     // Every token request goes through the leg the composition root handed in, so no call
@@ -332,14 +336,22 @@ let create
             // authorize URL carried — the flow's pended one, never re-derived.
             let request =
                 BrokerFlow.exchangeRequest flow.Dialect flow.ClientId flow.RedirectUri flow.Verifier flow.Resource state code
-            match! grantAt flow.TokenUrl flow.People request with
-            // Nothing is stored yet, so there is no credential to mark — a first exchange
-            // that fails leaves the target exactly as empty as it was.
-            | Error failure -> return Error failure.Message
-            | Ok json ->
-                match BrokerFlow.decodeTokenResponse (now ()) flow.TokenUrl flow.ClientId flow.Dialect flow.Resource json with
-                | Error e -> return Error (sprintf "token response malformed: %s" e)
-                | Ok grant -> return! storeCredential flow.Target (BrokeredOAuth { grant with Note = flow.Note; People = flow.People })
+            // Asked before the code is spent, so a refused one leaves the target as it was.
+            // A person who changed their server's address, or removed it, while the consent
+            // screen was open did not ask for a token for the address it had.
+            match binding flow.Target with
+            | Error e -> return Error (sprintf "this sign-in can no longer be kept: %s" e)
+            | Ok bound when bound <> flow.Bound ->
+                return Error "this server's address changed while signing in. Sign in again"
+            | Ok _ ->
+                match! grantAt flow.TokenUrl flow.People request with
+                // Nothing is stored yet, so there is no credential to mark — a first exchange
+                // that fails leaves the target exactly as empty as it was.
+                | Error failure -> return Error failure.Message
+                | Ok json ->
+                    match BrokerFlow.decodeTokenResponse (now ()) flow.TokenUrl flow.ClientId flow.Dialect flow.Resource json with
+                    | Error e -> return Error (sprintf "token response malformed: %s" e)
+                    | Ok grant -> return! storeCredential flow.Target (BrokeredOAuth { grant with People = flow.People })
         }
 
     let loadCredential (target: ConnectionId) : Async<Result<BrokeredCredential option, string>> =
@@ -480,29 +492,32 @@ let create
                 // redirect set cannot include this Manager (completion arrives as a
                 // paste then — e.g. a provider-hosted code-display page).
                 let flowRedirect = defaultArg request.RedirectUri (redirectUri ())
-                match! clientFor request flowRedirect with
+                match binding request.Target with
                 | Error e -> return Error e
-                | Ok clientId ->
-                    let verifier = randomVerifier ()
-                    let state = randomVerifier ()
-                    let! challenge = s256Challenge verifier |> Interop.awaitPromise
-                    pending.Add
-                        state
-                        { Verifier = verifier
-                          Target = request.Target
-                          TokenUrl = request.TokenUrl
-                          ClientId = clientId
-                          Scopes = request.Scopes
-                          RedirectUri = flowRedirect
-                          Dialect = request.TokenDialect
-                          Resource = request.Resource
-                          Note = request.Note
-                          People = request.People }
-                    return
-                        Ok
-                            { ControlWire.ConnectionBeginResponse.AuthorizeUrl =
-                                BrokerFlow.authorizeUrl request.AuthorizeUrl clientId flowRedirect request.Scopes request.Resource state challenge
-                              ControlWire.ConnectionBeginResponse.State = state }
+                | Ok bound ->
+                    match! clientFor request flowRedirect with
+                    | Error e -> return Error e
+                    | Ok clientId ->
+                        let verifier = randomVerifier ()
+                        let state = randomVerifier ()
+                        let! challenge = s256Challenge verifier |> Interop.awaitPromise
+                        pending.Add
+                            state
+                            { Verifier = verifier
+                              Target = request.Target
+                              TokenUrl = request.TokenUrl
+                              ClientId = clientId
+                              Scopes = request.Scopes
+                              RedirectUri = flowRedirect
+                              Dialect = request.TokenDialect
+                              Resource = request.Resource
+                              Bound = bound
+                              People = request.People }
+                        return
+                            Ok
+                                { ControlWire.ConnectionBeginResponse.AuthorizeUrl =
+                                    BrokerFlow.authorizeUrl request.AuthorizeUrl clientId flowRedirect request.Scopes request.Resource state challenge
+                                  ControlWire.ConnectionBeginResponse.State = state }
             }
       CompleteCallback =
         fun state code ->
@@ -553,7 +568,6 @@ let create
                           ClientId = request.ClientId
                           Dialect = request.TokenDialect
                           Resource = None
-                          Note = None
                           People = None }
                     return! storeCredential request.Target (BrokeredOAuth grant)
             }
@@ -605,13 +619,4 @@ let create
                     | Ok None | Error _ -> ()
                 return statuses
             }
-      Resolve = fun target -> resolve target
-      NoteOf =
-        fun target ->
-            async {
-                match! loadCredential target with
-                | Ok (Some (BrokeredOAuth grant)) -> return grant.Note
-                | Ok (Some (BrokeredStatic _))
-                | Ok None
-                | Error _ -> return None
-            } } 
+      Resolve = fun target -> resolve target } 
