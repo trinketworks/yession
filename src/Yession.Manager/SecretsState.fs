@@ -37,6 +37,12 @@ type SecretEntry =
 /// the other (`SecretId` vs `ConnectionId`). A file at `Version` 1 predates the split and
 /// holds everything in `Entries`; `SecretStore.openStore` sorts it, because sorting needs
 /// the values and only the store can decrypt them.
+///
+/// Beside them, the MCP servers people declared (`McpConnection`): where each answers, which
+/// is configuration and not a secret, so it is cleartext like the entries' metadata. A
+/// server's credential, if it has one, is an ordinary connection entry under
+/// `McpConnection.id`. One file, so that removing a server removes its credential in the
+/// same write.
 type SecretsFile =
     { /// Schema version — the migration hook (ManagerState discipline).
       Version : int
@@ -46,7 +52,9 @@ type SecretsFile =
       /// Generic secrets, in first-set order; (Scope, Name) is the key.
       Entries : SecretEntry list
       /// Connection credentials, in first-set order; (Scope, Name) is the key.
-      Connections : SecretEntry list }
+      Connections : SecretEntry list
+      /// MCP server declarations, in first-put order; (Scope, Server) is the key.
+      McpServers : McpConnection list }
 
 /// Insert/find/remove over one family's list, keyed by (Scope, Name). Private to this file:
 /// callers go through `SecretsFile`, whose functions name the family by the key's type.
@@ -77,7 +85,7 @@ module SecretsFile =
     let currentVersion = 2
 
     let empty (kekId: string) : SecretsFile =
-        { Version = currentVersion; KekId = kekId; Entries = []; Connections = [] }
+        { Version = currentVersion; KekId = kekId; Entries = []; Connections = []; McpServers = [] }
 
     let tryFind (id: SecretId) (file: SecretsFile) : SecretEntry option =
         EntryList.tryFind id.Scope id.Name file.Entries
@@ -122,8 +130,36 @@ module SecretsFile =
         file.Connections
         |> List.map (fun e -> { ConnectionId.Scope = e.Scope; ConnectionId.Name = e.Name }, e.Offline)
 
+    let private isMcpServer (id: ConnectionId) (server: McpConnection) = McpConnection.id server = id
+
+    /// Whether anything is stored under this id: a credential, or an MCP server's declaration.
+    let holdsConnection (id: ConnectionId) (file: SecretsFile) : bool =
+        Option.isSome (tryFindConnection id file) || List.exists (isMcpServer id) file.McpServers
+
+    /// Everything stored under a connection id: its credential with its offline grant, and,
+    /// for an MCP server, its declaration. A disconnect is of the id, so it leaves nothing
+    /// behind for the next connection of that name to inherit.
     let removeConnection (id: ConnectionId) (file: SecretsFile) : SecretsFile =
-        { file with Connections = EntryList.remove id.Scope id.Name file.Connections }
+        { file with
+            Connections = EntryList.remove id.Scope id.Name file.Connections
+            McpServers = file.McpServers |> List.filter (isMcpServer id >> not) }
+
+    /// Declare an MCP server, or change one, by (Scope, Server). A changed endpoint drops the
+    /// stored credential in the same write: a credential was given for the server at one
+    /// address, and anyone who may declare in a shared scope could otherwise point a key
+    /// someone else stored at a server of their own.
+    let putMcpServer (server: McpConnection) (file: SecretsFile) : SecretsFile =
+        let id = McpConnection.id server
+        match file.McpServers |> List.tryFind (isMcpServer id) with
+        | Some existing when existing = server -> file
+        | Some _ ->
+            { file with
+                Connections = EntryList.remove id.Scope id.Name file.Connections
+                McpServers = file.McpServers |> List.map (fun held -> if isMcpServer id held then server else held) }
+        | None -> { file with McpServers = file.McpServers @ [ server ] }
+
+    let listMcpServers (scope: SecretScope) (file: SecretsFile) : McpConnection list =
+        file.McpServers |> List.filter (fun server -> server.Scope = scope)
 
     let listConnections (scope: SecretScope) (file: SecretsFile) : ConnectionMetadata list =
         file.Connections
@@ -252,6 +288,29 @@ module SecretsCodec =
                             | OfflineGrant.Sessions sessions -> not (Set.isEmpty sessions)
                             | OfflineGrant.AllMySessions -> true) }) }
 
+    /// A declared MCP server. Shared with the control wire.
+    let mcpServer : Codec<McpConnection> =
+        { Encode =
+            fun (server: McpConnection) ->
+                Encode.object
+                    [ "scope", secretScope.Encode server.Scope
+                      "server", Codec.mcpServerName.Encode server.Server
+                      "endpoint", Codec.mcpEndpoint.Encode server.Endpoint ]
+          Decode =
+            Decode.object (fun get ->
+                { McpConnection.Scope = get.Required.Field "scope" secretScope.Decode
+                  McpConnection.Server = get.Required.Field "server" Codec.mcpServerName.Decode
+                  McpConnection.Endpoint = get.Required.Field "endpoint" Codec.mcpEndpoint.Decode }) }
+
+    /// The declarations in a file or a frame, each read on its own: one this build cannot read
+    /// (a header a newer build admits) is passed over rather than refusing the rest, and with
+    /// it every credential in the file. A server passed over is one nobody's turn has, which
+    /// claims less. Absent reads as none: a file or a Manager from before declarations.
+    let mcpServers (get: Decode.IGetters) : McpConnection list =
+        get.Optional.Field "mcpServers" (Decode.list (Decode.oneOf [ mcpServer.Decode |> Decode.map Some; Decode.succeed None ]))
+        |> Option.defaultValue []
+        |> List.choose id
+
     let private secretEntry : Codec<SecretEntry> = entryCodec false
     let private connectionEntry : Codec<SecretEntry> = entryCodec true
 
@@ -266,10 +325,14 @@ module SecretsCodec =
                     [ "version", Encode.int f.Version
                       "kekId", Encode.string f.KekId
                       "entries", f.Entries |> List.map secretEntry.Encode |> Encode.list
-                      "connections", f.Connections |> List.map connectionEntry.Encode |> Encode.list ]
+                      "connections", f.Connections |> List.map connectionEntry.Encode |> Encode.list
+                      "mcpServers", f.McpServers |> List.map mcpServer.Encode |> Encode.list ]
           // Version-DISPATCHED, as `ManagerCodec` is. A version 1 file has no `connections`:
           // it predates the split, and everything it holds is in `entries` until the store
-          // sorts it. A version this build has never heard of is refused rather than read as
+          // sorts it. `mcpServers` is optional within version 2, as `offline` is on an entry: a
+          // version 2 build from before it ignores it and drops it at its next write, which
+          // leaves each server's credential stored with no server to send it to — the safe
+          // direction. A version this build has never heard of is refused rather than read as
           // the newest one it knows: read that way, a downgrade would drop what it does not
           // recognise and save the loss back over the original.
           Decode =
@@ -280,7 +343,8 @@ module SecretsCodec =
                         { SecretsFile.Version = version
                           SecretsFile.KekId = get.Required.Field "kekId" Decode.string
                           SecretsFile.Entries = get.Required.Field "entries" (Decode.list secretEntry.Decode)
-                          SecretsFile.Connections = connections get })
+                          SecretsFile.Connections = connections get
+                          SecretsFile.McpServers = mcpServers get })
                 match version with
                 | 1 -> file (fun _ -> [])
                 | 2 -> file (fun get -> get.Required.Field "connections" (Decode.list connectionEntry.Decode))

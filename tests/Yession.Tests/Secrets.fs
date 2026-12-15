@@ -312,6 +312,15 @@ let private entry scope entryName iv ct : SecretEntry =
       Ciphertext = ct
       Offline = None }
 
+let private linear = McpServerName.create "linear" |> expect
+/// Where a server called linear's credential is stored, in whichever scope.
+let private linearId : ConnectionId = { Scope = LocalScope; Name = McpConnection.storageName linear }
+
+let private mcpServer scope url : McpConnection =
+    { Scope = scope
+      Server = linear
+      Endpoint = { Url = url; Header = McpAuthHeader.authorization } }
+
 let private envelopeTests =
     testList "SecretsFile envelope" [
         testCase "round-trips through the codec" <| fun () ->
@@ -350,6 +359,55 @@ let private envelopeTests =
                 |> SecretsFile.upsertConnection granted
                 |> SecretsFile.upsertConnection (entry (UserScope alice) name "iv2" "ct2")
             Expect.equal (file.Connections |> List.map (fun e -> e.Offline)) [ Some OfflineGrant.AllMySessions ] "grant survives"
+
+        testCase "a declared MCP server round-trips beside the credentials" <| fun () ->
+            let file =
+                SecretsFile.empty "k"
+                |> SecretsFile.putMcpServer (mcpServer (UserScope alice) "https://mcp.example.dev/mcp")
+                |> SecretsFile.upsertConnection (entry (UserScope alice) linearId.Name "iv1" "ct1")
+            let round = SecretsCodec.toString file |> SecretsCodec.fromString |> expect
+            Expect.equal round file "identical after round-trip"
+
+        testCase "a file from before declarations reads as none declared" <| fun () ->
+            let json = """{"version":2,"kekId":"k","entries":[],"connections":[]}"""
+            Expect.equal (SecretsCodec.fromString json |> expect).McpServers [] "none"
+
+        testCase "a declaration this build cannot read is passed over, and the rest of the file opens" <| fun () ->
+            let file =
+                SecretsFile.empty "k"
+                |> SecretsFile.putMcpServer (mcpServer (UserScope alice) "https://mcp.example.dev/mcp")
+                |> SecretsFile.upsertConnection (entry (UserScope alice) linearId.Name "iv1" "ct1")
+            let json = (SecretsCodec.toString file).Replace ("\"Authorization\"", "\"Host\"")
+            let read = SecretsCodec.fromString json |> expect
+            Expect.equal read.McpServers [] "passed over"
+            Expect.equal read.Connections file.Connections "the credential still opens"
+
+        testCase "moving a declared server drops the credential given for its old address" <| fun () ->
+            let file =
+                SecretsFile.empty "k"
+                |> SecretsFile.putMcpServer (mcpServer (SessionScope sessionA) "https://mcp.example.dev/mcp")
+                |> SecretsFile.upsertConnection (entry (SessionScope sessionA) linearId.Name "iv1" "ct1")
+            let same = file |> SecretsFile.putMcpServer (mcpServer (SessionScope sessionA) "https://mcp.example.dev/mcp")
+            Expect.equal same.Connections file.Connections "declaring it again as it was keeps the credential"
+            let moved = file |> SecretsFile.putMcpServer (mcpServer (SessionScope sessionA) "https://elsewhere.example/mcp")
+            Expect.equal moved.Connections [] "a key is not sent to a server it was not given for"
+            Expect.equal (moved.McpServers |> List.map (fun server -> server.Endpoint.Url)) [ "https://elsewhere.example/mcp" ] "replaced, not appended"
+
+        testCase "removing a server's connection removes its declaration with its credential" <| fun () ->
+            let other = mcpServer (UserScope bob) "https://mcp.example.dev/mcp"
+            let file =
+                SecretsFile.empty "k"
+                |> SecretsFile.putMcpServer (mcpServer (UserScope alice) "https://mcp.example.dev/mcp")
+                |> SecretsFile.putMcpServer other
+                |> SecretsFile.upsertConnection (entry (UserScope alice) linearId.Name "iv1" "ct1")
+            let id = { linearId with Scope = UserScope alice }
+            Expect.isTrue (SecretsFile.holdsConnection id file) "held"
+            let removed = file |> SecretsFile.removeConnection id
+            Expect.equal removed.Connections [] "credential gone"
+            Expect.equal removed.McpServers [ other ] "bob's is not alice's"
+            Expect.isFalse (SecretsFile.holdsConnection id removed) "nothing left under the id"
+            let openServer = SecretsFile.empty "k" |> SecretsFile.putMcpServer (mcpServer (UserScope alice) "https://mcp.example.dev/mcp")
+            Expect.isTrue (SecretsFile.holdsConnection id openServer) "an open server is held with no credential"
 
         testCase "unknown scope kind fails the decode" <| fun () ->
             let json = """{"version":1,"kekId":"k","entries":[{"scope":{"kind":"planet","sessionId":"x"},"name":"n","createdAt":"2026-07-24T10:00:00Z","updatedAt":"2026-07-24T10:00:00Z","iv":"a","ciphertext":"b"}]}"""

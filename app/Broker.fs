@@ -249,10 +249,11 @@ type BrokerService =
       /// expiry, so "it stopped working" only ever arrives from whoever spent it.
       /// Answers whether this changed anything.
       Reject : ConnectionId -> string -> Async<Result<bool, string>>
-      /// Metadata for whichever of `targets` exist — never values. `offlineHere` reads each
-      /// one's stored offline grant from the session the list is for (`OfflineGrant.here`):
-      /// the broker stores the grant with the credential and has no view of sessions.
-      StatusOf : (ConnectionId -> OfflineGrant option -> OfflineChoice) -> ConnectionId list -> Async<ConnectionStatusList>
+      /// Metadata for whichever of `targets` exist — never values: the credential rows of a
+      /// status frame. `offlineHere` reads each one's stored offline grant from the session
+      /// the list is for (`OfflineGrant.here`): the broker stores the grant with the
+      /// credential and has no view of sessions.
+      StatusOf : (ConnectionId -> OfflineGrant option -> OfflineChoice) -> ConnectionId list -> Async<ConnectionStatus list>
       /// The credential's current value, refreshing a due OAuth grant first (standard
       /// refresh grant at the envelope's own token URL). The ONLY value-returning path.
       Resolve : ConnectionId -> Async<Result<ConnectionKind * string, string>>
@@ -602,7 +603,7 @@ let create
                                   UpdatedAt = updatedAt
                                   Offline = offlineHere target (metadata |> Option.bind (fun m -> m.Offline)) } ]
                     | Ok None | Error _ -> ()
-                return { Connections = statuses }
+                return statuses
             }
       Resolve = fun target -> resolve target
       NoteOf =

@@ -500,7 +500,9 @@ Unknown names fail the boot, as for `--auth`.
 
 Durable secrets are one AES-256-GCM file in the data directory, `secrets.json`. The key comes from
 the macOS Keychain, the Windows Credential Manager, or the Linux Secret Service. There is no key
-file and no key variable. Beside it, `records.json` holds what sessions keep for a person across
+file and no key variable. The same file lists the MCP servers people connect: the name and
+address of each, in cleartext, because an address is configuration. Its key or sign-in is sealed
+like any credential. Beside it, `records.json` holds what sessions keep for a person across
 their sessions, sealed under the same key
 ([ADR](decisions/2026-11-01-records-are-a-third-family-of-the-store.md)). A Manager that cannot
 read `records.json` (a newer build wrote it, or another key sealed it) says so at boot as
