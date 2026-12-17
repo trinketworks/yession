@@ -1864,6 +1864,27 @@ let private launchUnavailableModel : ClientModel =
                 Listing = ListingUnavailable ("GitHub answered 401 — connect an account to list your repositories", true)
                 More = MoreIdle } }
 
+/// The card whose search was asked and refused: the provider's reason, said as why.
+let private launchFailedModel : ClientModel =
+    { launchModel with
+        Launch =
+            { launchModel.Launch with
+                Listing = ListingUnavailable ("GitHub does not let this credential see that organisation", false)
+                More = MoreIdle } }
+
+/// A file refused on its way into the session's artifacts, past the cap: its row, in the
+/// pane's list, says why.
+let private uploadRefusedModel : ClientModel =
+    { shellModel with
+        TerminalsOpen = true
+        Switcher = true
+        Uploads =
+            [ { Id = "u-huge"
+                Name = "huge.iso"
+                Bytes = 2_000_000_000L
+                Into = UploadInto.Artifacts
+                State = UploadState.Refused "huge.iso is 2 GB. A file may be at most 100 MB." } ] }
+
 /// The add sent and admitted: the clone is under way, so the card has stepped aside for the
 /// timeline (`Launch.committed`).
 let private launchCloningModel : ClientModel =
@@ -2519,6 +2540,8 @@ do
           "launch-over", (fun () -> show launchOverModel)
           "launch-branch", (fun () -> show launchBranchModel)
           "launch-unavailable", (fun () -> show launchUnavailableModel)
+          "launch-failed", (fun () -> show launchFailedModel)
+          "upload-refused", (fun () -> show uploadRefusedModel)
           "launch-cloning", (fun () -> show launchCloningModel)
           "launch-trust", (fun () -> show launchTrustModel)
           "ask-stack", (fun () -> show askStackModel)
