@@ -245,6 +245,8 @@ module Dom =
         let settingsPanel = "data-settings-panel"
         /// A row of the settings menu, valued by the page it opens (`SettingsPage.word`).
         let settingsOpen = "data-settings-open"
+        /// The menu's Connections row's mark: one of its connections is signed out.
+        let settingsAttention = "data-settings-attention"
         /// One settings page's body, valued by the page (`SettingsPage.word`).
         let settingsPage = "data-settings-page"
         /// A settings page's way back to the menu, where the menu's own way out stands.

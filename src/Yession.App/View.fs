@@ -1216,7 +1216,7 @@ module View =
             | Codecs.McpProbeAnswered.Unreachable reason ->
                 html $"""
                     {shown}
-                    <span class="{Style.statusErr}" role="alert" data-mcp-found="unreachable">Did not answer as an MCP server.</span>
+                    <span class="{Style.smallErr}" role="alert" data-mcp-found="unreachable">Did not answer as an MCP server.</span>
                     <details class="{Style.detailNote}" data-detail="mcp">{credentialReason reason}</details>
                     <div class="{Style.settingsActions}">
                       <button type="button" class="{Style.btn}" data-mcp-probe @click={Ev(fun _ -> dispatch (McpPressedMsg McpPress.Probe))}>Check again</button>
@@ -1224,7 +1224,7 @@ module View =
             | Codecs.McpProbeAnswered.Refused reason ->
                 html $"""
                     {shown}
-                    <span class="{Style.statusErr}" role="alert" data-mcp-found="refused">This address can't be used here.</span>
+                    <span class="{Style.smallErr}" role="alert" data-mcp-found="refused">This address can't be used here.</span>
                     <span class="{Style.small}">{reason}</span>"""
         let controls =
             match mcp.Step with
@@ -1252,7 +1252,7 @@ module View =
                     {busy "waiting for the sign-in…"}"""
         let refusal =
             match Pending.refusal mcp.Pending with
-            | Some reason -> html $"""<span class="{Style.statusErr}" role="alert" data-mcp-error>{reason}</span>"""
+            | Some reason -> html $"""<span class="{Style.smallErr}" role="alert" data-mcp-error>{reason}</span>"""
             | None -> Lit.nothing
         html $"""<div class="{Style.connectionSheetBody}" data-mcp-panel>{controls}{refusal}</div>"""
 
@@ -1605,14 +1605,14 @@ module View =
         let errors =
             let line (hook: string) (pending: Pending<ConnectionExpectation>) =
                 match Pending.refusal pending, hook with
-                | Some reason, "claude" -> html $"""<span class="{Style.statusErr}" data-claude-error>{reason}</span>"""
-                | Some reason, _ -> html $"""<span class="{Style.statusErr}" data-github-error>{reason}</span>"""
+                | Some reason, "claude" -> html $"""<span class="{Style.smallErr}" data-claude-error>{reason}</span>"""
+                | Some reason, _ -> html $"""<span class="{Style.smallErr}" data-github-error>{reason}</span>"""
                 | None, _ -> Lit.nothing
             // The sheet says its own refusals, beside the field they are about.
             let mcp =
                 match Pending.refusal model.Mcp.Pending, sheet with
                 | Some _, ConnectSheet.AddMcp -> Lit.nothing
-                | Some reason, _ -> html $"""<span class="{Style.statusErr}" data-mcp-error>{reason}</span>"""
+                | Some reason, _ -> html $"""<span class="{Style.smallErr}" data-mcp-error>{reason}</span>"""
                 | None, _ -> Lit.nothing
             html $"""{line "claude" model.Claude.Pending}{line "github" model.GitHub.Pending}{mcp}"""
         html $"""
@@ -1784,11 +1784,16 @@ module View =
     /// always here, because connecting is always possible.
     ///
     /// The Connections row carries the one fact worth carrying out of its page: a credential
-    /// that needs signing in again, in the attention mark's "wrong" shape and ink, so the
-    /// menu says where the fault is without the reader opening each page.
+    /// that needs signing in again, or an MCP server missing the key or sign-in it asks for
+    /// (`McpRow.signedOut`), in the attention mark's "wrong" shape and ink, so the menu says
+    /// where the fault is without the reader opening each page. Its count is the page's rows.
     let private settingsMenu (dispatch: ClientMsg -> unit) (model: ClientModel) (away: bool) : TemplateResult =
-        let rows = connectionRows model
-        let broken = rows |> List.exists (fun row -> row.SignInRequired.IsSome)
+        let credentials = connectionRows model
+        let servers = model.Mcp.Status |> Option.map (fun panel -> panel.Rows) |> Option.defaultValue []
+        let listed = List.length credentials + List.length servers
+        let broken =
+            credentials |> List.exists (fun row -> row.SignInRequired.IsSome)
+            || servers |> List.exists McpRow.signedOut
         let entry (page: SettingsPage) (aside: TemplateResult) =
             html $"""
                 <button type="button" class="{Style.settingsEntry}" data-settings-open="{SettingsPage.word page}"
@@ -1797,12 +1802,11 @@ module View =
                 </button>"""
         let connectionsAside =
             let count =
-                match rows with
-                | [] -> Lit.nothing
-                | rows -> html $"""<span class="{Style.small}">{List.length rows} connected</span>"""
+                if listed = 0 then Lit.nothing
+                else html $"""<span class="{Style.small}">{listed} connected</span>"""
             let fault =
                 if broken then
-                    html $"""<span class="{Style.standingMarkSeat}" data-settings-attention>{Icon.attention Standings.Wrong}</span><span class="{Style.srOnly}">, one needs signing in again</span>"""
+                    html $"""<span class="{Style.standingMarkSeat}" data-settings-attention>{Icon.attention Standings.Wrong}</span><span class="{Style.srOnly}">, one is {Dom.Text.signedOutStatus}</span>"""
                 else Lit.nothing
             html $"""{count}{fault}"""
         html $"""

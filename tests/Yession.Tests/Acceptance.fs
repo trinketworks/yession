@@ -998,6 +998,18 @@ let private uiChecklistTests =
             let row = onlyRow { mcpRow "mine" None with Auth = McpAuth.Key; Credential = None }
             Expect.stringContains row (Dom.attr Dom.Hooks.mcpSignInAgain "tracker") "the way in is on its row"
 
+        testCase "the settings menu marks Connections when an MCP server's sign-in never arrived" <| fun () ->
+            let html = representativeModel |> withMcp OwnedByUser [ { mcpRow "mine" None with Auth = McpAuth.SignIn; Credential = None } ] |> Support.render
+            Expect.stringContains html Dom.Hooks.settingsAttention "the fault shows before the page is opened"
+
+        testCase "the settings menu marks Connections when an MCP server needs signing in again" <| fun () ->
+            let html = representativeModel |> withMcp OwnedByUser [ mcpRow "mine" (Some "the token has expired") ] |> Support.render
+            Expect.stringContains html Dom.Hooks.settingsAttention "the fault shows before the page is opened"
+
+        testCase "the settings menu leaves Connections unmarked for an open MCP server" <| fun () ->
+            let html = representativeModel |> withMcp OwnedByUser [ { mcpRow "mine" None with Auth = McpAuth.Open; Credential = None } ] |> Support.render
+            Expect.isFalse (html.Contains Dom.Hooks.settingsAttention) "it lacks nothing"
+
         testCase "an MCP server with no credential offers no offline choice" <| fun () ->
             let html = representativeModel |> withMcp OwnedByUser [ { mcpRow "mine" None with Auth = McpAuth.Open; Credential = None } ] |> Support.render
             Expect.isFalse (html.Contains Dom.Hooks.mcpOffline) "there is no credential to grant"
