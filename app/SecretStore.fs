@@ -62,7 +62,11 @@ type McpServers =
     { List : SecretScope -> McpConnection list
       /// Declare a server, or change one; a changed endpoint drops its credential
       /// (`SecretsFile.putMcpServer`).
-      Put : McpConnection -> Async<Result<unit, string>> }
+      Put : McpConnection -> Async<Result<unit, string>>
+      /// Every person's grant for all their open servers (`OpenServersAway`).
+      Away : unit -> OpenServersAway list
+      /// Replace one person's grant for their open servers; `None` is off.
+      SetAway : UserId -> OfflineGrant option -> Async<Result<unit, string>> }
 
 /// The third family (`RecordId`): values session code keeps for a person across their
 /// sessions, sealed here and never read. Read, and a write at the revision its caller read
@@ -377,6 +381,14 @@ let openStore (files: StoreFiles option) (keyStore: KeyStore.KeyStore) : Async<R
                                 file <- SecretsFile.putMcpServer server file
                                 save ()
                                 return Ok ()
+                            }
+                      McpServers.Away = fun () -> file.OpenAway
+                      McpServers.SetAway =
+                        fun owner grant ->
+                            async {
+                                file <- SecretsFile.setOpenAway owner grant file
+                                save ()
+                                return Ok ()
                             } }
 
                 let offline : OfflineGrants =
@@ -654,6 +666,7 @@ module Audit =
         | SecretAccess (a, _) -> sprintf "%A" a
         | ConnectionAccess (a, _) -> sprintf "%A" a
         | RecordAccess (a, _) -> sprintf "%A" a
+        | OpenServersAwayAccess _ -> "SetOpenServersAway"
 
     /// A record's owner, in the scope attributes its owner's credentials are logged with, and
     /// its name. Never its value: the Manager does not read one.
@@ -669,6 +682,7 @@ module Audit =
             | ConnectionAccess (_, id) ->
                 ("yession.secret.name", StringValue (SecretName.value id.Name)) :: scopeAttrs id.Scope
             | RecordAccess (_, id) -> recordAttrs id
+            | OpenServersAwayAccess user -> scopeAttrs (UserScope user)
         make "yession.authz.deny" Severity.warn
             ([ session sessionId
                "yession.authz.action", StringValue (actionLabel access)
@@ -716,6 +730,11 @@ module Audit =
         make "yession.connection.offline" Severity.info
             ([ session sessionId; "yession.connection.offline", StringValue grant ] @ connectionAttrs id)
             "connection offline grant changed"
+
+    let openServersAway (sessionId: SessionId) (owner: UserId) (grant: string) : Record =
+        make "yession.connection.open_servers_away" Severity.info
+            ([ session sessionId; "yession.connection.offline", StringValue grant ] @ scopeAttrs (UserScope owner))
+            "open mcp servers' offline grant changed"
 
     /// Which server, not where: some servers put a key in their url, and the audit is not
     /// where a key should end up.

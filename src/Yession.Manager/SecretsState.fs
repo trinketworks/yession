@@ -54,7 +54,11 @@ type SecretsFile =
       /// Connection credentials, in first-set order; (Scope, Name) is the key.
       Connections : SecretEntry list
       /// MCP server declarations, in first-put order; (Scope, Server) is the key.
-      McpServers : McpConnection list }
+      McpServers : McpConnection list
+      /// Each person's one grant for all their open MCP servers, beside the declarations it
+      /// is about. A person's choice, not a server's: it stays when they remove their last
+      /// open server, and covers the next one they add.
+      OpenAway : OpenServersAway list }
 
 /// Insert/find/remove over one family's list, keyed by (Scope, Name). Private to this file:
 /// callers go through `SecretsFile`, whose functions name the family by the key's type.
@@ -85,7 +89,7 @@ module SecretsFile =
     let currentVersion = 2
 
     let empty (kekId: string) : SecretsFile =
-        { Version = currentVersion; KekId = kekId; Entries = []; Connections = []; McpServers = [] }
+        { Version = currentVersion; KekId = kekId; Entries = []; Connections = []; McpServers = []; OpenAway = [] }
 
     let tryFind (id: SecretId) (file: SecretsFile) : SecretEntry option =
         EntryList.tryFind id.Scope id.Name file.Entries
@@ -158,6 +162,13 @@ module SecretsFile =
                 McpServers = file.McpServers |> List.map (fun held -> if isMcpServer id held then server else held) }
         | None -> { file with McpServers = file.McpServers @ [ server ] }
 
+    /// Replace one person's grant for their open servers. `None` removes it: off is no grant.
+    let setOpenAway (owner: UserId) (grant: OfflineGrant option) (file: SecretsFile) : SecretsFile =
+        let others = file.OpenAway |> List.filter (fun away -> away.Owner <> owner)
+        match grant with
+        | None -> { file with OpenAway = others }
+        | Some grant -> { file with OpenAway = others @ [ { Owner = owner; Grant = grant } ] }
+
     let listMcpServers (scope: SecretScope) (file: SecretsFile) : McpConnection list =
         file.McpServers |> List.filter (fun server -> server.Scope = scope)
 
@@ -181,7 +192,8 @@ module SecretsCodec =
                 | Ok v -> Decode.succeed v
                 | Error e -> Decode.fail e) }
 
-    let private userSubject : Codec<UserId> =
+    /// A person's id, as their scope's `sub`. Shared with the control wire.
+    let userSubject : Codec<UserId> =
         { Encode = UserId.value >> Encode.string
           Decode =
             Decode.string
@@ -316,6 +328,28 @@ module SecretsCodec =
         |> Option.defaultValue []
         |> List.choose id
 
+    /// One person's grant for their open servers, `{"sub":...,"grant":{...}}`.
+    let private openAway : Codec<OpenServersAway> =
+        { Encode =
+            fun (away: OpenServersAway) ->
+                Encode.object [ "sub", userSubject.Encode away.Owner; "grant", offlineGrant.Encode away.Grant ]
+          Decode =
+            Decode.object (fun get ->
+                { OpenServersAway.Owner = get.Required.Field "sub" userSubject.Decode
+                  OpenServersAway.Grant = get.Required.Field "grant" offlineGrant.Decode }) }
+
+    /// The grants for open servers, each read on its own as an entry's `offline` is: one this
+    /// build cannot read (or a "sessions" that names none) is no grant, which only ever means
+    /// the owner's open servers wait for them. Absent reads as none: a file from before them.
+    let private openAways (get: Decode.IGetters) : OpenServersAway list =
+        get.Optional.Field "mcpOpenAway" (Decode.list (Decode.oneOf [ openAway.Decode |> Decode.map Some; Decode.succeed None ]))
+        |> Option.defaultValue []
+        |> List.choose id
+        |> List.filter (fun away ->
+            match away.Grant with
+            | OfflineGrant.Sessions sessions -> not (Set.isEmpty sessions)
+            | OfflineGrant.AllMySessions -> true)
+
     let private secretEntry : Codec<SecretEntry> = entryCodec false
     let private connectionEntry : Codec<SecretEntry> = entryCodec true
 
@@ -331,13 +365,14 @@ module SecretsCodec =
                       "kekId", Encode.string f.KekId
                       "entries", f.Entries |> List.map secretEntry.Encode |> Encode.list
                       "connections", f.Connections |> List.map connectionEntry.Encode |> Encode.list
-                      "mcpServers", f.McpServers |> List.map mcpServer.Encode |> Encode.list ]
+                      "mcpServers", f.McpServers |> List.map mcpServer.Encode |> Encode.list
+                      "mcpOpenAway", f.OpenAway |> List.map openAway.Encode |> Encode.list ]
           // Version-DISPATCHED, as `ManagerCodec` is. A version 1 file has no `connections`:
           // it predates the split, and everything it holds is in `entries` until the store
           // sorts it. `mcpServers` is optional within version 2, as `offline` is on an entry: a
           // version 2 build from before it ignores it and drops it at its next write, which
           // leaves each server's credential stored with no server to send it to — the safe
-          // direction. A version this build has never heard of is refused rather than read as
+          // direction. `mcpOpenAway` likewise: dropped, it reads as off. A version this build has never heard of is refused rather than read as
           // the newest one it knows: read that way, a downgrade would drop what it does not
           // recognise and save the loss back over the original.
           Decode =
@@ -349,7 +384,8 @@ module SecretsCodec =
                           SecretsFile.KekId = get.Required.Field "kekId" Decode.string
                           SecretsFile.Entries = get.Required.Field "entries" (Decode.list secretEntry.Decode)
                           SecretsFile.Connections = connections get
-                          SecretsFile.McpServers = mcpServers get })
+                          SecretsFile.McpServers = mcpServers get
+                          SecretsFile.OpenAway = openAways get })
                 match version with
                 | 1 -> file (fun _ -> [])
                 | 2 -> file (fun get -> get.Required.Field "connections" (Decode.list connectionEntry.Decode))

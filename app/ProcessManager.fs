@@ -640,6 +640,35 @@ let connectionsApiFor
                         statusChanged ()
                         return Ok ()
             }
+      // A person's own choice about their own open servers, permitted where changing their
+      // credentials is (`OpenServersAwayAccess`). Read and chosen as a credential's grant is
+      // (`OfflineGrant.choose`), so "this session" adds this one to those named so far.
+      SetMcpOpenAway =
+        fun caller request ->
+            async {
+                let access = OpenServersAwayAccess request.Owner
+                match Policy.authorize { Subject = Control.ControlCaller.subject caller; Access = access } with
+                | Deny reason ->
+                    audit (SecretStore.Audit.authzDeny caller.SessionId access reason)
+                    return Error (Control.SecretsDenied reason)
+                | Permit ->
+                    let current =
+                        mcpServers.Away ()
+                        |> List.tryFind (fun away -> away.Owner = request.Owner)
+                        |> Option.map (fun away -> away.Grant)
+                    let next = OfflineGrant.choose caller.SessionId request.Choice current
+                    match! mcpServers.SetAway request.Owner next with
+                    | Error e -> return Error (Control.SecretsFailed e)
+                    | Ok () ->
+                        let said =
+                            match next with
+                            | None -> "off"
+                            | Some (OfflineGrant.Sessions _) -> "sessions"
+                            | Some OfflineGrant.AllMySessions -> "all"
+                        audit (SecretStore.Audit.openServersAway caller.SessionId request.Owner said)
+                        statusChanged ()
+                        return Ok ()
+            }
       Resolve =
         fun caller request ->
             async {
@@ -673,6 +702,15 @@ let connectionsApiFor
             // The servers declared in the same scopes, and each one whose credential is bound
             // here on its owner's offline grant: the same set a turn could spend a credential
             // of, so a frame never names a server the launch cannot use.
+            //
+            // And the open servers of each person NOT signed in here whose one grant for their
+            // open servers covers this session (`OpenServersAway`): an open server has no
+            // credential to be bound by, so without this a person's open servers would stop
+            // with them. Only servers with nothing stored under their id: one that holds a
+            // credential comes on that credential's own grant, or not at all.
+            let away = mcpServers.Away ()
+            let credentialed (id: ConnectionId) =
+                id.Scope |> store.List |> List.exists (fun metadata -> metadata.Id = id)
             let servers =
                 (scopes |> List.collect mcpServers.List)
                 @ (offlineOnly
@@ -680,9 +718,15 @@ let connectionsApiFor
                    |> List.distinct
                    |> List.collect mcpServers.List
                    |> List.filter (fun server -> List.contains (McpConnection.id server) offlineOnly))
+            let openAway =
+                OpenServersAway.serversHere caller.SessionId caller.Members caller.Users away mcpServers.List credentialed
+                |> List.filter (fun server -> not (List.contains server servers))
             async {
                 let! statuses = broker.StatusOf (OfflineGrant.here caller.SessionId caller.Members) (readable @ offlineOnly)
-                return { Connections = statuses; McpServers = servers }
+                return
+                    { Connections = statuses
+                      McpServers = servers @ openAway
+                      OpenAway = OpenServersAway.choices caller.SessionId caller.Members caller.Users away }
             } }
 
 /// The connections a launch of `sessionId` may resolve on their owners' offline grants: the

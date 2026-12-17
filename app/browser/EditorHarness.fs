@@ -1696,7 +1696,8 @@ let private mcpServersModel : ClientModel =
                               row "docs" "docs.example.org" "mine" McpAuth.Open None
                               row "wiki" "mcp.wiki.example" "mine" McpAuth.SignIn None
                               row "company_knowledge_base_search" "kb.internal.example.com" "session" McpAuth.SignIn (held OAuthConnection (Some "the server refused the stored token (401)")) ]
-                          Owner = OwnedByUser } } }
+                          Owner = OwnedByUser
+                          OpenAway = Some OfflineChoice.ThisSession } } }
 
 /// The connect sheet adding a server, at `step`, with an address typed and its name suggested.
 let private mcpAdding (step: McpAddStep) : ClientModel =

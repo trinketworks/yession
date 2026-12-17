@@ -69,6 +69,9 @@ type McpAction =
     | Disconnect
     /// As `ClaudeAction.Offline`, for one server of the caller's own, by name.
     | Offline
+    /// As `Offline`, for every open server of the caller's own at once: an open server has
+    /// no credential of its own to carry a grant (`OpenServersAway`).
+    | OpenAway
 
 /// What a Claude panel write says, and the one place it is written.
 ///
@@ -130,7 +133,8 @@ module private ConnectionBody =
 /// what its tools are prefixed with, `Header` the request header a key rides in (absent:
 /// `Authorization`), `Key` the key, for a server that takes one. `Scope` is "mine" (every
 /// session of theirs) or "session" (this one), as the other panels' are. A probe reads only
-/// `Url`; a disconnect only `Name` and `Scope`; an offline write `Name` and `Offline`.
+/// `Url`; a disconnect only `Name` and `Scope`; an offline write `Name` and `Offline`; the
+/// open servers' write `Offline` alone.
 type McpRequest =
     { Scope : string
       Url : string option
@@ -417,6 +421,7 @@ module SessionRoute =
         | McpAction.SignIn -> "sign-in"
         | McpAction.Disconnect -> "disconnect"
         | McpAction.Offline -> "offline"
+        | McpAction.OpenAway -> "open-away"
 
     let private githubSegment (action: GitHubAction) =
         match action with
@@ -610,6 +615,7 @@ module SessionRoute =
         | "POST", [ "mcp"; "sign-in" ] -> Some (Mcp McpAction.SignIn)
         | "POST", [ "mcp"; "disconnect" ] -> Some (Mcp McpAction.Disconnect)
         | "POST", [ "mcp"; "offline" ] -> Some (Mcp McpAction.Offline)
+        | "POST", [ "mcp"; "open-away" ] -> Some (Mcp McpAction.OpenAway)
         | "GET", [ "github"; "repos" ] -> Some GitHubRepos
         | "GET", [ "github"; "repos"; owner; repo; "branches" ] when owner <> "" && repo <> "" ->
             Some (GitHubBranches (owner, repo))

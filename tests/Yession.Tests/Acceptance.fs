@@ -953,7 +953,7 @@ let private uiChecklistTests =
               Auth = McpAuth.Key
               Credential = Some { Kind = StaticConnection; SignInRequired = signIn; Offline = OfflineChoice.Off } }
         let withMcp (owner: SharedOwner) (rows: McpRow list) (model: ClientModel) : ClientModel =
-            { model with Mcp = { model.Mcp with Status = Some { Rows = rows; Owner = owner } } }
+            { model with Mcp = { model.Mcp with Status = Some { Rows = rows; Owner = owner; OpenAway = None } } }
         let going (scope: string) : McpExpectation = { Server = "tracker"; Scope = scope; Connected = false; Credential = false }
         let mcpWrites (effects: ClientEffect list) =
             effects |> List.choose (function ClientEffect.Mcp call -> Some call | _ -> None)
@@ -1013,6 +1013,36 @@ let private uiChecklistTests =
         testCase "an MCP server with no credential offers no offline choice" <| fun () ->
             let html = representativeModel |> withMcp OwnedByUser [ { mcpRow "mine" None with Auth = McpAuth.Open; Credential = None } ] |> Support.render
             Expect.isFalse (html.Contains Dom.Hooks.mcpOffline) "there is no credential to grant"
+
+        // --- one while-away choice for all of a person's open servers ----------------------
+
+        let openRow (scope: string) : McpRow = { mcpRow scope None with Auth = McpAuth.Open; Credential = None }
+        let withOpenAway (owner: SharedOwner) (rows: McpRow list) (model: ClientModel) : ClientModel =
+            { model with Mcp = { model.Mcp with Status = Some { Rows = rows; Owner = owner; OpenAway = Some OfflineChoice.Off } } }
+
+        testCase "a person's own open server is covered by one while-away choice" <| fun () ->
+            let html = representativeModel |> withOpenAway OwnedByUser [ openRow "mine" ] |> Support.render
+            Expect.stringContains html Dom.Hooks.mcpOpenAway "the choice is there to make"
+
+        testCase "open servers held for this session offer no while-away choice" <| fun () ->
+            let html = representativeModel |> withOpenAway OwnedByUser [ openRow "session" ] |> Support.render
+            Expect.isFalse (html.Contains Dom.Hooks.mcpOpenAway) "a session's own needs no grant"
+
+        testCase "a person with no open server of their own is offered no while-away choice for them" <| fun () ->
+            let html = representativeModel |> withOpenAway OwnedByUser [ mcpRow "mine" None ] |> Support.render
+            Expect.isFalse (html.Contains Dom.Hooks.mcpOpenAway) "nothing for it to be about"
+
+        testCase "the deployment's open servers offer no while-away choice" <| fun () ->
+            let html = representativeModel |> withOpenAway OwnedByDeployment [ openRow "mine" ] |> Support.render
+            Expect.isFalse (html.Contains Dom.Hooks.mcpOpenAway) "nobody's to grant"
+
+        testCase "choosing for open servers asks the session for all of them at once" <| fun () ->
+            let model = representativeModel |> withOpenAway OwnedByUser [ openRow "mine" ]
+            let _, effects = ClientModel.update (McpPressedMsg (McpPress.OpenAway OfflineChoice.AllMySessions)) model
+            Expect.equal
+                (mcpWrites effects |> List.map (fun call -> call.Action, call.Request.Name, call.Request.Offline))
+                [ McpAction.OpenAway, None, Some OfflineChoice.AllMySessions ]
+                "one write, naming no server"
 
         testCase "an MCP server that needs signing in again says so, why, and the way to" <| fun () ->
             let model = representativeModel |> withMcp OwnedByUser [ mcpRow "session" (Some "the token has expired") ]
@@ -1079,7 +1109,7 @@ let private uiChecklistTests =
             let call = match writes with [ ClientEffect.Mcp call ] -> call | _ -> failwith "no write"
             let accepted, _ = ClientModel.update (McpAnsweredMsg (call, Ok McpReply.Accepted, 1_000L)) next
             Expect.equal accepted.Mcp.Pending (Pending.Awaiting (going "session", 1_000L)) "accepted, the row waits for the panel"
-            let gone, _ = ClientModel.update (McpStatusMsg { Rows = []; Owner = OwnedByUser }) accepted
+            let gone, _ = ClientModel.update (McpStatusMsg { Rows = []; Owner = OwnedByUser; OpenAway = None }) accepted
             Expect.equal gone.Mcp.Pending Pending.Ready "and the panel without it ends the wait"
             let refused, _ = ClientModel.update (McpAnsweredMsg (call, Error "no such server", 1_000L)) next
             let said = Support.render refused
@@ -1158,7 +1188,7 @@ let private uiChecklistTests =
             let accepted, _ = ClientModel.update (McpAnsweredMsg (call, Ok McpReply.Accepted, 2_000L)) next
             Expect.equal accepted.Connect ConnectSheet.AddMcp "the sheet stays until the row is there"
             let row = { mcpRow "mine" None with Credential = None }
-            let shown, _ = ClientModel.update (McpStatusMsg { Rows = [ row ]; Owner = OwnedByUser }) accepted
+            let shown, _ = ClientModel.update (McpStatusMsg { Rows = [ row ]; Owner = OwnedByUser; OpenAway = None }) accepted
             Expect.equal shown.Connect ConnectSheet.Closed "and goes when it is"
             Expect.equal (shown.Mcp.Step, shown.Mcp.Url, shown.Mcp.Pending) (McpAddStep.Address, "", Pending.Ready) "with the form put back"
 
@@ -1182,9 +1212,9 @@ let private uiChecklistTests =
             Expect.equal sent.Mcp.Key "" "and the field no longer holds it"
             let call = mcpWrites effects |> List.head
             let accepted, _ = ClientModel.update (McpAnsweredMsg (call, Ok McpReply.Accepted, 2_000L)) sent
-            let declaredOnly, _ = ClientModel.update (McpStatusMsg { Rows = [ { mcpRow "mine" None with Credential = None } ]; Owner = OwnedByUser }) accepted
+            let declaredOnly, _ = ClientModel.update (McpStatusMsg { Rows = [ { mcpRow "mine" None with Credential = None } ]; Owner = OwnedByUser; OpenAway = None }) accepted
             Expect.equal declaredOnly.Connect ConnectSheet.AddMcp "the declaration alone is half of it"
-            let both, _ = ClientModel.update (McpStatusMsg { Rows = [ mcpRow "mine" None ]; Owner = OwnedByUser }) declaredOnly
+            let both, _ = ClientModel.update (McpStatusMsg { Rows = [ mcpRow "mine" None ]; Owner = OwnedByUser; OpenAway = None }) declaredOnly
             Expect.equal both.Connect ConnectSheet.Closed "the credential beside it is the rest"
 
         testCase "a server that signs in is approved in another tab, and its credential arriving ends it" <| fun () ->
@@ -1200,9 +1230,9 @@ let private uiChecklistTests =
             Expect.stringContains html Dom.Hooks.mcpAuthorize "the way to approve is on the sheet"
             let closedAnyway = { begun with Connect = ConnectSheet.Closed } |> Support.render
             Expect.stringContains closedAnyway Dom.Hooks.mcpAuthorize "and stays there while the approval is owed"
-            let declared, _ = ClientModel.update (McpStatusMsg { Rows = [ { mcpRow "mine" None with Credential = None } ]; Owner = OwnedByUser }) begun
+            let declared, _ = ClientModel.update (McpStatusMsg { Rows = [ { mcpRow "mine" None with Credential = None } ]; Owner = OwnedByUser; OpenAway = None }) begun
             Expect.equal declared.Connect ConnectSheet.AddMcp "its declaration is not the sign-in"
-            let signedIn, _ = ClientModel.update (McpStatusMsg { Rows = [ mcpRow "mine" None ]; Owner = OwnedByUser }) declared
+            let signedIn, _ = ClientModel.update (McpStatusMsg { Rows = [ mcpRow "mine" None ]; Owner = OwnedByUser; OpenAway = None }) declared
             Expect.equal (signedIn.Connect, signedIn.Mcp.Step) (ConnectSheet.Closed, McpAddStep.Address) "a working credential is"
 
         testCase "the key's line says the header it is sent in" <| fun () ->

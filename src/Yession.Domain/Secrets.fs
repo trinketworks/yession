@@ -100,14 +100,21 @@ module OfflineGrant =
         | UserScope user -> Some user
         | SessionScope _ | LocalScope -> None
 
-    /// Does this grant cover the session? `members` are the users who have signed in to it at
-    /// least once. A grant on a connection that is not a person's covers nothing.
+    /// Does `owner`'s grant cover the session? `members` are the users who have signed in to
+    /// it at least once. What a grant that is not on one connection is read by: the one a
+    /// person keeps for all their open MCP servers (`OpenServersAway`).
+    let coversOwner (sessionId: SessionId) (members: Set<UserId>) (owner: UserId) (grant: OfflineGrant option) : bool =
+        match grant with
+        | Some OfflineGrant.AllMySessions -> Set.contains owner members
+        | Some (OfflineGrant.Sessions sessions) -> Set.contains sessionId sessions
+        | None -> false
+
+    /// Does this grant cover the session? A grant on a connection that is not a person's
+    /// covers nothing.
     let covers (sessionId: SessionId) (members: Set<UserId>) (id: ConnectionId) (grant: OfflineGrant option) : bool =
-        match ownerOf id, grant with
-        | Some owner, Some OfflineGrant.AllMySessions -> Set.contains owner members
-        | Some _, Some (OfflineGrant.Sessions sessions) -> Set.contains sessionId sessions
-        | Some _, None
-        | None, _ -> false
+        match ownerOf id with
+        | Some owner -> coversOwner sessionId members owner grant
+        | None -> false
 
     /// The connections a launch of `sessionId` may resolve on an owner's standing grant rather
     /// than on their sign-in. Computed by the Manager from what it stores — the session's
@@ -123,12 +130,18 @@ module OfflineGrant =
         |> List.map fst
         |> Set.ofList
 
+    /// How `owner`'s grant reads from one session.
+    let hereFor (sessionId: SessionId) (members: Set<UserId>) (owner: UserId) (grant: OfflineGrant option) : OfflineChoice =
+        match grant with
+        | Some OfflineGrant.AllMySessions when coversOwner sessionId members owner grant -> OfflineChoice.AllMySessions
+        | Some (OfflineGrant.Sessions _) when coversOwner sessionId members owner grant -> OfflineChoice.ThisSession
+        | _ -> OfflineChoice.Off
+
     /// How the grant reads from one session.
     let here (sessionId: SessionId) (members: Set<UserId>) (id: ConnectionId) (grant: OfflineGrant option) : OfflineChoice =
-        match grant with
-        | Some OfflineGrant.AllMySessions when covers sessionId members id grant -> OfflineChoice.AllMySessions
-        | Some (OfflineGrant.Sessions _) when covers sessionId members id grant -> OfflineChoice.ThisSession
-        | _ -> OfflineChoice.Off
+        match ownerOf id with
+        | Some owner -> hereFor sessionId members owner grant
+        | None -> OfflineChoice.Off
 
     /// The grant after a person in `sessionId` chooses. "This session" ADDS the session to the
     /// ones named so far, and narrows "all my sessions" to it; "off" takes this session out and

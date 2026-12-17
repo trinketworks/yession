@@ -106,12 +106,21 @@ module McpRow =
         | Some credential -> credential.SignInRequired.IsSome
         | None -> row.Auth <> McpAuth.Open
 
+    /// Whether the row's server is open: added as one that answers with no credential, and
+    /// holding none. What the one grant for open servers covers (`McpPanel.OpenAway`).
+    let isOpen (row: McpRow) : bool =
+        row.Auth = McpAuth.Open && row.Credential.IsNone
+
 /// The MCP servers of the person reading, in the order the page lists them. Only theirs and
 /// this session's: another person's server is never named to anyone but them.
 type McpPanel =
     { Rows : McpRow list
       /// Who "mine" belongs to here, read as the other panels read it.
-      Owner : SharedOwner }
+      Owner : SharedOwner
+      /// Where the reader's open servers, all of them, may be used while they are away
+      /// (`OpenServersAway`), as it reads from this session. `None` where nobody can be away:
+      /// a reader whose "mine" is the deployment's, or a peer.
+      OpenAway : OfflineChoice option }
 
 /// What the picker knows about the models it can offer. Three states and no fourth,
 /// because a picker has exactly three honest things to say: I have not looked yet, here is

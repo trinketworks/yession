@@ -2031,6 +2031,7 @@ let private managed (scopes: SecretScope list) : Async<Managed> =
                   Reject = broker.Reject
                   SetOffline = fun _ _ -> async { return Error "not under test" }
                   PutMcpServer = store.McpServers.Put
+                  SetMcpOpenAway = fun _ _ -> async { return Error "not under test" }
                   Resolve = broker.Resolve }
               Declared = fun () -> scopes |> List.collect store.McpServers.List
               Stored = fun () -> scopes |> List.collect (fun scope -> store.Connections.List scope |> List.map (fun m -> m.Id)) }
@@ -2296,7 +2297,7 @@ let addTests =
             let declared =
                 [ { Scope = UserScope alice; Server = server "wiki"; Endpoint = endpoint "https://wiki.example/mcp"; Auth = McpAuth.SignIn } ]
             let panel =
-                McpConnect.panelFor here (fun () -> declared) (fun () -> []) { Subject = "alice"; DisplayName = None; Attribution = AttributedUser alice }
+                McpConnect.panelFor here (fun () -> declared) (fun () -> Map.empty) (fun () -> []) { Subject = "alice"; DisplayName = None; Attribution = AttributedUser alice }
             Expect.equal
                 (panel.Rows |> List.map (fun row -> McpServerName.value row.Server, row.Auth, McpRow.signedOut row))
                 [ "wiki", McpAuth.SignIn, true ]
@@ -2379,7 +2380,7 @@ let addTests =
                     row.Host,
                     row.Scope,
                     row.Credential |> Option.map (fun credential -> credential.SignInRequired, credential.Offline))
-            let panelOf identity = McpConnect.panelFor here (fun () -> declarations) (fun () -> statuses) identity
+            let panelOf identity = McpConnect.panelFor here (fun () -> declarations) (fun () -> Map.empty) (fun () -> statuses) identity
             let hers = panelOf { Subject = "alice"; DisplayName = None; Attribution = AttributedUser alice }
             Expect.equal
                 (rows hers)

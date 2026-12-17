@@ -377,6 +377,25 @@ let private envelopeTests =
                 [ McpAuth.Open ]
                 "an open server, which a credential stored for it would still say otherwise of"
 
+        testCase "a person's grant for their open servers round-trips beside the declarations" <| fun () ->
+            let file =
+                SecretsFile.empty "k"
+                |> SecretsFile.putMcpServer (mcpServer (UserScope alice) "https://mcp.example.dev/mcp")
+                |> SecretsFile.setOpenAway alice (Some (OfflineGrant.Sessions (Set.singleton sessionA)))
+            let round = SecretsCodec.toString file |> SecretsCodec.fromString |> expect
+            Expect.equal round file "identical after round-trip"
+
+        testCase "a file from before grants for open servers reads as none granted" <| fun () ->
+            let json = """{"version":2,"kekId":"k","entries":[],"connections":[]}"""
+            Expect.equal (SecretsCodec.fromString json |> expect).OpenAway [] "every person's open servers wait for them"
+
+        testCase "switching a person's open servers off removes their grant" <| fun () ->
+            let file =
+                SecretsFile.empty "k"
+                |> SecretsFile.setOpenAway alice (Some OfflineGrant.AllMySessions)
+                |> SecretsFile.setOpenAway alice None
+            Expect.equal file.OpenAway [] "off is no grant"
+
         testCase "a file from before declarations reads as none declared" <| fun () ->
             let json = """{"version":2,"kekId":"k","entries":[],"connections":[]}"""
             Expect.equal (SecretsCodec.fromString json |> expect).McpServers [] "none"

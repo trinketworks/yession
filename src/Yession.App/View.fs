@@ -1550,6 +1550,28 @@ module View =
                   {rows}
                 </section>"""
 
+    /// The one while-away choice for all the reader's open servers: an open server has no
+    /// credential, so no row of its own to carry the choice the other rows carry in their
+    /// manage disclosure. Under the list, and only while there is an open server of the
+    /// reader's own for it to be about.
+    let private openServersAway (dispatch: ClientMsg -> unit) (panel: McpPanel) : TemplateResult =
+        let ownOpen = panel.Rows |> List.exists (fun row -> row.Scope = "mine" && McpRow.isOpen row)
+        match panel.OpenAway with
+        | Some current when ownOpen && offersOffline "mine" (Some panel.Owner) ->
+            html $"""
+                <div class="{Style.connectionManage}" data-mcp-open-away>
+                  <label class="{Style.label}" for="mcp-open-away">open servers while you're away</label>
+                  <div class="{Style.fieldSelectWrap}">
+                    <select id="mcp-open-away" class="{Style.fieldSelect}" aria-label="open servers while you're away"
+                            @change={EvVal(fun v -> offlineOfValue v |> Option.iter (fun choice -> dispatch (McpPressedMsg (McpPress.OpenAway choice))))}>
+                      {offlineOptions current}
+                    </select>
+                    <span class="{Style.fieldSelectMark}">{Icon.caret}</span>
+                  </div>
+                  <span class="{Style.small}">Covers every server of yours that needs no sign-in or key.</span>
+                </div>"""
+        | _ -> Lit.nothing
+
     /// The Connections page: the person's own connections as one list, the sheet that
     /// connects another, and what the host provides.
     ///
@@ -1601,7 +1623,9 @@ module View =
                       {mcpChoice dispatch}
                     </div>"""
             | true, _ -> Lit.nothing
-            | false, _ -> html $"""{rows}"""
+            | false, _ ->
+                let away = model.Mcp.Status |> Option.map (openServersAway dispatch) |> Option.defaultValue Lit.nothing
+                html $"""{rows}{away}"""
         let errors =
             let line (hook: string) (pending: Pending<ConnectionExpectation>) =
                 match Pending.refusal pending, hook with
