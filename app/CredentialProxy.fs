@@ -261,7 +261,7 @@ module Egress =
             fun host ->
                 async {
                     try
-                        let! addresses = Resolver.addressesOf host |> Interop.awaitPromise
+                        let! addresses = Fable.NodeExtras.Dns.addressesOf host |> Interop.awaitPromise
                         return Ok (List.ofArray addresses)
                     with e -> return Error e.Message
                 }
