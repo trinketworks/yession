@@ -379,16 +379,12 @@ module WebSockets =
     let payload (event: MessageEvent) : Frame =
         if isText event then Frame.Text (frameText event) else Frame.Binary (frameBytes event)
 
-// --- The process environment ----------------------------------------------------------------
-
-/// `process.env`, one variable at a time. Bindings and nothing else: what a variable MEANS when
-/// it is unset or empty is a decision, and the decision belongs where the variable is read —
-/// which the environment rules (`EnvReaders`, `EnvWrites`) hold to one place per variable and
-/// one writing file per assembly. Those rules recognise an access by the macro on its callee,
-/// so these ARE the macros, and a wrapper that hands its parameter to one of them is a reader
-/// in its own right.
-/// Name resolution, as a dial does it: the system resolver, every address it answers.
-/// `Fable.Node` binds `node:dns` without its promise half.
+/// Name resolution, as a dial does it: `node:dns/promises`'s `lookup`, the resolver `connect`
+/// itself asks, for EVERY address a name answers, so the answer is the one a connection would
+/// use. The one lookup for every caller that judges a host by its addresses: an MCP dial
+/// (`McpDial.lookup`) and the credential proxy's egress (`CredentialProxy.Egress`). `Fable.Node`
+/// binds `node:dns` without its promise half, and types `lookup` with a callback and a single
+/// answer.
 [<RequireQualifiedAccess>]
 module Dns =
 
@@ -411,6 +407,14 @@ module Dns =
     let addressesOf (host: string) : JS.Promise<string array> =
         addresses (lookupAll host (jsOptions<LookupOptions> (fun o -> o.all <- true; o.verbatim <- true)))
 
+// --- The process environment ----------------------------------------------------------------
+
+/// `process.env`, one variable at a time. Bindings and nothing else: what a variable MEANS when
+/// it is unset or empty is a decision, and the decision belongs where the variable is read —
+/// which the environment rules (`EnvReaders`, `EnvWrites`) hold to one place per variable and
+/// one writing file per assembly. Those rules recognise an access by the macro on its callee,
+/// so these ARE the macros, and a wrapper that hands its parameter to one of them is a reader
+/// in its own right.
 [<RequireQualifiedAccess>]
 module ProcessEnv =
 
@@ -1130,29 +1134,6 @@ module NetworkInterfaces =
     /// own spelling (IPv6 link-local carries no zone here; `scopeid` is where Node keeps it).
     let addresses () : string list =
         flatten (byInterface ()) |> Array.map (fun assigned -> assigned.address) |> List.ofArray
-
-/// `node:dns/promises`'s `lookup`, asked for EVERY address a name has — the resolver
-/// `connect` itself would ask, so the answer is the one a connection would use. `Fable.Node`
-/// types `lookup` with a callback and a single answer.
-module Resolver =
-
-    type private Found =
-        abstract address : string
-
-    [<AllowNullLiteral>]
-    type private LookupOptions =
-        abstract all : bool with get, set
-
-    [<Import("lookup", "node:dns/promises")>]
-    let private lookupWith (host: string) (options: LookupOptions) : JS.Promise<Found[]> = jsNative
-
-    [<Emit("$0.then(found => found.map(f => f.address))")>]
-    let private addressesIn (found: JS.Promise<Found[]>) : JS.Promise<string[]> = jsNative
-
-    /// Every address `host` resolves to, in the resolver's order. An address literal answers
-    /// itself. A name that does not resolve rejects.
-    let addressesOf (host: string) : JS.Promise<string[]> =
-        addressesIn (lookupWith host (jsOptions<LookupOptions> (fun o -> o.all <- true)))
 
 [<AutoOpen>]
 module WebCrypto =
