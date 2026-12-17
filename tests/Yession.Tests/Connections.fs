@@ -377,13 +377,19 @@ let private wireTests =
                         Health = SignInRequired "the refresh token has expired"
                         UpdatedAt = DateTimeOffset.Parse "2026-07-28T11:00:00Z"
                         Offline = OfflineChoice.Off } ]
-                  McpServers = [ linearServer (UserScope alice) "https://mcp.example.dev/mcp" ] }
+                  McpServers = [ linearServer (UserScope alice) "https://mcp.example.dev/mcp" ]
+                  OpenAway = Map.ofList [ alice, OfflineChoice.AllMySessions ] }
             Expect.equal (ControlWire.toString ControlWire.connectionStatusList list |> ControlWire.fromString ControlWire.connectionStatusList |> expect) list "identical"
 
         // A Manager from before declarations sends no such field.
         testCase "a status frame without declared servers reads as none" <| fun () ->
             let json = """{"connections":[]}"""
             Expect.equal (ControlWire.fromString ControlWire.connectionStatusList json |> expect).McpServers [] "none"
+
+        // Nor one from before the grant for open servers: everyone's reads as off.
+        testCase "a status frame without open servers' choices reads as none" <| fun () ->
+            let json = """{"connections":[]}"""
+            Expect.equal (ControlWire.fromString ControlWire.connectionStatusList json |> expect).OpenAway Map.empty "none"
 
         testCase "a status says how its offline grant reads from the session, and round-trips" <| fun () ->
             let status : ConnectionStatus =
@@ -476,6 +482,50 @@ let private ownConnectionTests =
             Expect.isEmpty
                 (ownOf (Principal.Peer peer1) [ status (UserScope alice) "github" OfflineChoice.Off ])
                 "a peer is nobody's scope"
+    ]
+
+// --- Pure: the open servers a person's one grant brings to a launch ---------------------------
+
+let private openAwayTests =
+    let named (name: string) (auth: McpAuth) : McpConnection =
+        { Scope = UserScope alice
+          Server = McpServerName.create name |> expect
+          Endpoint = { Url = sprintf "https://%s.example.dev/mcp" name; Header = McpAuthHeader.authorization }
+          Auth = auth }
+    let docs = named "docs" McpAuth.Open
+    let declared = [ docs; named "tracker" McpAuth.Key; named "wiki" McpAuth.SignIn ]
+    let declaredIn scope = if scope = UserScope alice then declared else []
+    let nothingStored (_: ConnectionId) = false
+    let granted (grant: OfflineGrant) = [ { Owner = alice; Grant = grant } ]
+    // The relaunch of a session alice was a member of, with nobody signed in to it yet.
+    let here signedIn grants credentialed =
+        OpenServersAway.serversHere sessionA (Set.singleton alice) signedIn grants declaredIn credentialed
+
+    testList "open servers while their owner is away" [
+        testCase "a grant that covers the session brings its owner's open servers" <| fun () ->
+            Expect.equal (here Set.empty (granted OfflineGrant.AllMySessions) nothingStored) [ docs ] "docs, and only docs"
+
+        testCase "a grant for another session brings nothing here" <| fun () ->
+            Expect.isEmpty (here Set.empty (granted (OfflineGrant.Sessions (Set.singleton sessionB))) nothingStored) "not this session"
+
+        testCase "with no grant a person's open servers stay with them" <| fun () ->
+            Expect.isEmpty (here Set.empty [] nothingStored) "off"
+
+        // Already readable in their own scope; the grant adds nothing for a person who is here.
+        testCase "a signed-in owner's open servers do not come on the grant" <| fun () ->
+            Expect.isEmpty (here (Set.singleton alice) (granted OfflineGrant.AllMySessions) nothingStored) "their scope brings them"
+
+        // Declared open but holding a credential: that credential's own grant decides.
+        testCase "a server declared open that holds a credential does not come on the grant" <| fun () ->
+            Expect.isEmpty
+                (here Set.empty (granted OfflineGrant.AllMySessions) (fun id -> id = McpConnection.id docs))
+                "the credential's grant decides"
+
+        testCase "a signed-in person's choice reads as this session's grant" <| fun () ->
+            Expect.equal
+                (OpenServersAway.choices sessionA (Set.singleton alice) (Set.singleton alice) (granted (OfflineGrant.Sessions (Set.singleton sessionA))))
+                (Map.ofList [ alice, OfflineChoice.ThisSession ])
+                "this session"
     ]
 
 // --- Pure: who a status frame says has arrived ----------------------------------------------
@@ -1883,6 +1933,59 @@ let private offlineRouteTests =
             }
     ]
 
+let private openAwayRouteTests =
+    let docs : McpConnection =
+        { Scope = UserScope alice
+          Server = McpServerName.create "docs" |> expect
+          Endpoint = { Url = "https://docs.example.dev/mcp"; Header = McpAuthHeader.authorization }
+          Auth = McpAuth.Open }
+    // Alice declares her open server from the first launch and chooses `choice` for her open
+    // servers there; the relaunch has nobody signed in.
+    let declaredFromFirstLaunch (choice: OfflineChoice) =
+        async {
+            let! url = startConnectionsServer launchAndRelaunch
+            let first = ControlClient.connections (ControlEndpoint.Address url) "secret-a"
+            let! put = first.PutMcpServer docs
+            expect put
+            let! chosen = first.SetMcpOpenAway alice choice
+            expect chosen
+            return url
+        }
+
+    testList "open servers' grant on the control routes" [
+        testCaseAsync "a relaunch with nobody signed in is sent open servers granted for all their owner's sessions" <|
+            async {
+                let! url = declaredFromFirstLaunch OfflineChoice.AllMySessions
+                let _, expectFrame, cancel = watchingConnections url "secret-a2"
+                do! expectFrame "declaring alice's open server" (declares docs)
+                cancel.Stop ()
+            }
+
+        testCaseAsync "a relaunch is not sent open servers whose owner switched the grant off" <|
+            async {
+                let! url = declaredFromFirstLaunch OfflineChoice.Off
+                let _, expectFrame, cancel = watchingConnections url "secret-a2"
+                do! expectFrame "a frame without alice's open server" (declares docs >> not)
+                cancel.Stop ()
+            }
+
+        testCaseAsync "the owner's own launch is told how their open servers' grant reads there" <|
+            async {
+                let! url = declaredFromFirstLaunch OfflineChoice.ThisSession
+                let _, expectFrame, cancel = watchingConnections url "secret-a"
+                do! expectFrame "alice's choice" (fun frame -> Map.tryFind alice frame.OpenAway = Some OfflineChoice.ThisSession)
+                cancel.Stop ()
+            }
+
+        testCaseAsync "a person not signed in to the launch cannot choose for their open servers" <|
+            async {
+                let! url = startConnectionsServer launchAndRelaunch
+                let relaunch = ControlClient.connections (ControlEndpoint.Address url) "secret-a2"
+                let! refused = relaunch.SetMcpOpenAway alice OfflineChoice.AllMySessions
+                Expect.isError refused "only the signed-in owner decides"
+            }
+    ]
+
 let private routeTests =
     testList "connection control routes" [
         testCaseAsync "the typed client drives begin/put/resolve/disconnect; policy gates by binding" <|
@@ -2461,6 +2564,7 @@ let private recordingConnections () : RecordingConnections =
           Reject = fun target reason -> async { rejects.Add (target, reason); return Ok true }
           SetOffline = fun target choice -> async { offlines.Add (target, choice); return Ok () }
           PutMcpServer = fun _ -> async { return Error "not under test" }
+          SetMcpOpenAway = fun _ _ -> async { return Error "not under test" }
           Resolve = fun _ -> async { return Error "not under test" } }
       Puts = puts
       Grants = grants
@@ -5123,7 +5227,8 @@ let private panelWireTests =
                         Auth = McpAuth.SignIn
                         Credential = Some { Kind = OAuthConnection; SignInRequired = Some "expired"; Offline = OfflineChoice.ThisSession } }
                       { Server = server "docs"; Host = "docs.example.org"; Scope = "session"; Auth = McpAuth.Open; Credential = None } ]
-                  Owner = OwnedByUser }
+                  Owner = OwnedByUser
+                  OpenAway = Some OfflineChoice.AllMySessions }
             Expect.equal
                 (Codec.toString Reads.mcpPanel panel |> Codec.fromString Reads.mcpPanel |> expect)
                 panel
@@ -5682,6 +5787,7 @@ let tests =
         observationTests
         arrivalTests
         ownConnectionTests
+        openAwayTests
         claudeTests
         githubTests
         prPollTests
@@ -5692,6 +5798,7 @@ let tests =
         Tag.needs "Connection control routes" [ Tag.Ports ] (fun () -> routeTests)
         Tag.needs "Offline grant control route" [ Tag.Ports ] (fun () -> offlineRouteTests)
         Tag.needs "Declared mcp servers on the control routes" [ Tag.Ports ] (fun () -> mcpServerRouteTests)
+        Tag.needs "Open servers' grant on the control routes" [ Tag.Ports ] (fun () -> openAwayRouteTests)
         Tag.needs "GitHub sign-in routes" [ Tag.Ports ] (fun () -> githubRouteTests)
         Tag.needs "Pull request endpoints" [ Tag.Ports ] (fun () -> prFetchTests)
         Tag.needs "What a look spends" [ Tag.Ports ] (fun () -> prBudgetTests)

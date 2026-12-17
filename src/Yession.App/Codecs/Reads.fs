@@ -360,12 +360,16 @@ module Reads =
         { Encode =
             fun (panel: Access.McpPanel) ->
                 Encode.object
-                    [ "rows", Encode.list (List.map row.Encode panel.Rows)
-                      "owner", sharedOwner.Encode panel.Owner ]
+                    [ yield "rows", Encode.list (List.map row.Encode panel.Rows)
+                      yield "owner", sharedOwner.Encode panel.Owner
+                      match panel.OpenAway with
+                      | Some choice -> yield "openAway", offlineChoice.Encode choice
+                      | None -> () ]
           Decode =
             Decode.object (fun get ->
                 { Access.McpPanel.Rows = get.Required.Field "rows" (Decode.list row.Decode)
-                  Access.McpPanel.Owner = get.Required.Field "owner" sharedOwner.Decode }) }
+                  Access.McpPanel.Owner = get.Required.Field "owner" sharedOwner.Decode
+                  Access.McpPanel.OpenAway = get.Optional.Field "openAway" offlineChoice.Decode }) }
 
     /// One frame of the session's read stream. Tagged, for `queryFrame`'s reason: one
     /// connection carries every read model, and a client folds each frame by what it is.

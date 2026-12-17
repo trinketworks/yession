@@ -45,6 +45,8 @@ type ControlRoute =
     | SetConnectionOffline
     /// Declare one of a person's MCP servers (`McpConnection`), or change where it answers.
     | PutMcpServer
+    /// A person's one grant for all their open MCP servers, as chosen from this session.
+    | SetMcpOpenAway
     /// The one value-returning connections route.
     | ResolveConnection
     /// A record's value: what session code keeps for a person across sessions, opaque here.
@@ -80,6 +82,7 @@ module ControlRoute =
           ControlRoute.RejectConnection
           ControlRoute.SetConnectionOffline
           ControlRoute.PutMcpServer
+          ControlRoute.SetMcpOpenAway
           ControlRoute.ResolveConnection
           ControlRoute.ReadRecord
           ControlRoute.WriteRecord
@@ -110,6 +113,7 @@ module ControlRoute =
         | ControlRoute.RejectConnection
         | ControlRoute.SetConnectionOffline
         | ControlRoute.PutMcpServer
+        | ControlRoute.SetMcpOpenAway
         | ControlRoute.ResolveConnection
         | ControlRoute.ReadRecord
         | ControlRoute.WriteRecord -> "POST"
@@ -137,6 +141,7 @@ module ControlRoute =
         | ControlRoute.RejectConnection -> "/control/connections/reject"
         | ControlRoute.SetConnectionOffline -> "/control/connections/offline"
         | ControlRoute.PutMcpServer -> "/control/connections/mcp-server"
+        | ControlRoute.SetMcpOpenAway -> "/control/connections/mcp-open-away"
         | ControlRoute.ResolveConnection -> "/control/connections/resolve"
         | ControlRoute.ReadRecord -> "/control/records/read"
         | ControlRoute.WriteRecord -> "/control/records/write"

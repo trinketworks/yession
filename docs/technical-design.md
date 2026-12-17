@@ -440,6 +440,10 @@ turns its scope reaches
 ([a person may name an MCP url](decisions/2026-12-14-a-person-may-name-an-mcp-url.md)). The
 Manager keeps such a server's declaration (where it answers) unencrypted and apart from its
 credential, and sends it on the status leg; the credential is an ordinary connection.
+A person's open servers (no sign-in, no key) have no credential to carry an offline grant,
+so they share one per person (`OpenServersAway`), stored beside the declarations and read
+like any other grant
+([open MCP servers share one offline grant](decisions/2026-12-17-open-mcp-servers-share-one-offline-grant.md)).
 Signing in to one is the broker's standard flow with the server as the resource: the session
 finds the endpoints (`McpSignIn`) and hands them over as data, as for Claude and GitHub.
 A session admits a stream that a tool result offers only on the host the operator already

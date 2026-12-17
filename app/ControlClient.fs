@@ -273,6 +273,9 @@ type SessionConnections =
       /// the status leg (`ConnectionStatusList.McpServers`); a changed address drops the
       /// credential stored for the old one.
       PutMcpServer : McpConnection -> Async<Result<unit, string>>
+      /// Choose, from this session, where all of a signed-in person's open MCP servers may be
+      /// used while they are away. Refused unless they are signed in here.
+      SetMcpOpenAway : UserId -> OfflineChoice -> Async<Result<unit, string>>
       Resolve : ConnectionId -> Async<Result<ConnectionKind * string, string>> }
 
 let connections (endpoint: ControlEndpoint) (secret: string) : SessionConnections =
@@ -317,6 +320,11 @@ let connections (endpoint: ControlEndpoint) (secret: string) : SessionConnection
         fun server ->
             post ControlRoute.PutMcpServer
                 (ControlWire.toString ControlWire.mcpServerPutRequest { Server = server })
+                (fun _ -> Ok ())
+      SetMcpOpenAway =
+        fun owner choice ->
+            post ControlRoute.SetMcpOpenAway
+                (ControlWire.toString ControlWire.mcpOpenAwayRequest { Owner = owner; Choice = choice })
                 (fun _ -> Ok ())
       Resolve =
         fun target ->

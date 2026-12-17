@@ -734,6 +734,8 @@ type McpPress =
     | Disconnect of server: McpServerName * scope: string
     /// As `ClaudePress.Offline`, for one server.
     | Offline of server: McpServerName * OfflineChoice
+    /// As `Offline`, for all the person's open servers at once (`McpPanel.OpenAway`).
+    | OpenAway of OfflineChoice
     /// Ask the server at the typed address what it wants.
     | Probe
     /// Add the server the probe found: declared as it is, or signed in to.
@@ -3348,6 +3350,11 @@ module McpPress =
             Ok
                 { Action = McpAction.Offline
                   Request = { request "mine" server with Offline = Some choice }
+                  Expect = None }
+        | McpPress.OpenAway choice ->
+            Ok
+                { Action = McpAction.OpenAway
+                  Request = { Scope = "mine"; Url = None; Name = None; Header = None; Key = None; Offline = Some choice }
                   Expect = None }
         | McpPress.Probe ->
             match state.Url.Trim () with

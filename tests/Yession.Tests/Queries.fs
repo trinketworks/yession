@@ -548,7 +548,8 @@ let private mcpFor (who: string) : McpPanel =
             Scope = "mine"
             Auth = McpAuth.Key
             Credential = Some { Kind = StaticConnection; SignInRequired = None; Offline = OfflineChoice.Off } } ]
-      Owner = OwnedByUser }
+      Owner = OwnedByUser
+      OpenAway = None }
 
 /// The Claude and GitHub pair each push carried, in order.
 let private pairs (frames: ResizeArray<ReadFrame>) : (ClaudePanel * GitHubPanel) list =

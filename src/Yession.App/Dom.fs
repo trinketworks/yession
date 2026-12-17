@@ -294,6 +294,9 @@ module Dom =
         let mcpDisconnect = "data-mcp-disconnect"
         let mcpOffline = "data-mcp-offline"
         let mcpSignInRequired = "data-mcp-signin-required"
+        /// The one choice of where all a person's open servers may be used while they are
+        /// away, under the list: an open server has no credential to carry its own.
+        let mcpOpenAway = "data-mcp-open-away"
         /// Why the last write on an MCP row, or on the sheet adding one, was refused.
         let mcpError = "data-mcp-error"
         /// The host an MCP row's server answers at, valued by its name; and the way to sign

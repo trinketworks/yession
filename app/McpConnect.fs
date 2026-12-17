@@ -139,14 +139,18 @@ let private scopeChoiceOf (sessionId: SessionId) (owner: CredentialOwner) (scope
 /// under its id, if it has one. The host is shown and the rest of the address is not: a
 /// query can hold a key (`McpEndpoint.hasQuery`), and the host is what a person recognises.
 /// A peer has none.
+///
+/// With them, how the reader's one grant for their open servers reads from here
+/// (`ConnectionStatusList.OpenAway`): only a person's own reach has anybody to be away.
 let panelFor
     (sessionId: SessionId)
     (declared: unit -> McpConnection list)
+    (openAway: unit -> Map<UserId, OfflineChoice>)
     (statuses: unit -> ConnectionStatus list)
     (identity: CookieIdentity)
     : McpPanel =
     match ownerOf identity with
-    | None -> { Rows = []; Owner = OwnedByUser }
+    | None -> { Rows = []; Owner = OwnedByUser; OpenAway = None }
     | Some owner ->
         let held = statuses ()
         { Rows =
@@ -163,7 +167,11 @@ let panelFor
             // By name, then this session's before theirs: the order a turn's precedence
             // reads them in (`McpConnection.scopesFor`).
             |> List.sortBy (fun row -> McpServerName.value row.Server, (if row.Scope = "session" then 0 else 1))
-          Owner = SharedOwner.ofCredentialOwner owner }
+          Owner = SharedOwner.ofCredentialOwner owner
+          OpenAway =
+            match owner with
+            | UserOwner user -> Some (openAway () |> Map.tryFind user |> Option.defaultValue OfflineChoice.Off)
+            | LocalOwner -> None }
 
 /// What a server would join, for `McpResolution.admit`: the host's servers, and the servers
 /// declared in the other scopes the caller's turns here reach. The same name at the same
@@ -334,6 +342,16 @@ let offline (deps: Deps) (owner: CredentialOwner) (body: McpRequest) : Async<Res
             return! deps.Connections.SetOffline target choice
     }
 
+/// Where all of a person's open servers may be used while they are away. Only a person has
+/// anybody to be away: the deployment's servers work with nobody signed in already.
+let openAway (deps: Deps) (owner: CredentialOwner) (body: McpRequest) : Async<Result<unit, string>> =
+    async {
+        match owner, body.Offline with
+        | _, None -> return Error "missing offline choice"
+        | LocalOwner, Some _ -> return Error "only a person's own open servers can be used while they are away"
+        | UserOwner user, Some choice -> return! deps.Connections.SetMcpOpenAway user choice
+    }
+
 let private respondJson (res: ServerResponse) (status: int) (json: string) =
     res.writeHead (status, [ ResponseHeader.ContentType "application/json"; ResponseHeader.CacheControl "no-store" ])
     res.``end`` json
@@ -397,6 +415,9 @@ let routes
                                                       AuthorizeBegun.State = begun.State }))
                                     | McpAction.Offline ->
                                         let! outcome = offline deps owner body
+                                        answer (outcome |> Result.map (fun () -> Codec.toString WriteAccepted.codec WriteAccepted))
+                                    | McpAction.OpenAway ->
+                                        let! outcome = openAway deps owner body
                                         answer (outcome |> Result.map (fun () -> Codec.toString WriteAccepted.codec WriteAccepted))
                                     | McpAction.Disconnect ->
                                         let! outcome = disconnect deps owner body

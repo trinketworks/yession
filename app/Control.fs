@@ -133,6 +133,9 @@ type ConnectionsApi =
       /// Declare one of a person's MCP servers in a scope the caller may connect in, or change
       /// one. Configuration, not a value: it comes back on the status leg.
       PutMcpServer : ControlCaller -> ControlWire.McpServerPutRequest -> Async<Result<unit, SecretsError>>
+      /// Change where a signed-in person's open MCP servers, all of them, may be used while they
+      /// are away, as chosen from the caller's session (`OpenServersAway`).
+      SetMcpOpenAway : ControlCaller -> ControlWire.McpOpenAwayRequest -> Async<Result<unit, SecretsError>>
       Status : ControlCaller -> Async<ConnectionStatusList> }
 
 /// The Manager's records handlers, pre-composed with authorization (`RecordAction` × the
@@ -402,6 +405,14 @@ let tryHandle
                         Async.StartImmediate (
                             async {
                                 let! outcome = api.PutMcpServer caller request
+                                respondWith (fun () -> "\"ok\"") outcome
+                            })))
+            | Some ControlRoute.SetMcpOpenAway ->
+                withConnections (fun api ->
+                    decodeAnd (ControlWire.fromString ControlWire.mcpOpenAwayRequest) (fun request ->
+                        Async.StartImmediate (
+                            async {
+                                let! outcome = api.SetMcpOpenAway caller request
                                 respondWith (fun () -> "\"ok\"") outcome
                             })))
             | Some ControlRoute.ResolveConnection ->

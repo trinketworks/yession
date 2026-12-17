@@ -211,6 +211,7 @@ let private stubConnections : ControlClient.SessionConnections =
       Reject = fun _ _ -> refuse ()
       SetOffline = fun _ _ -> refuse ()
       PutMcpServer = refuse
+      SetMcpOpenAway = fun _ _ -> refuse ()
       Resolve = refuse }
 
 /// The Claude panel over a stub catalogue. `panelFor` is what the read stream pushes, and

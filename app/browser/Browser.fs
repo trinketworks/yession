@@ -1006,7 +1006,8 @@ let private mcpWrite (action: McpAction) (request: McpRequest) : Async<McpAnswer
                     |> Result.mapError (sprintf "the session's sign-in reply could not be read: %s")
             | McpAction.Connect
             | McpAction.Disconnect
-            | McpAction.Offline -> return Ok McpReply.Accepted
+            | McpAction.Offline
+            | McpAction.OpenAway -> return Ok McpReply.Accepted
     }
 
 // --- The launch surface's reads ---------------------------------------------------------------

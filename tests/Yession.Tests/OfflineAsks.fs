@@ -295,7 +295,7 @@ let private cardTests =
                 "the owner's own grant on that server, this session"
             let row (scope: string) (offline: OfflineChoice) : McpRow =
                 { Server = tracker; Host = "mcp.tracker.example"; Scope = scope; Auth = McpAuth.Key; Credential = Some { Kind = StaticConnection; SignInRequired = None; Offline = offline } }
-            let showing (rows: McpRow list) = { model with Mcp = { model.Mcp with Status = Some { Rows = rows; Owner = OwnedByUser } } }
+            let showing (rows: McpRow list) = { model with Mcp = { model.Mcp with Status = Some { Rows = rows; Owner = OwnedByUser; OpenAway = None } } }
             Expect.isNonEmpty
                 (ClientModel.offlineAsks (showing [ row "session" OfflineChoice.ThisSession; row "mine" OfflineChoice.Off ]))
                 "a grant on another reach, or none on hers, leaves the card"

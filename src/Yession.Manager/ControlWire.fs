@@ -420,6 +420,10 @@ module ControlWire =
     /// while they are away (`OfflineGrant.choose` with this session).
     type ConnectionOfflineRequest = { Target : ConnectionId; Choice : OfflineChoice }
 
+    /// A person changing, from inside a session, where all their open MCP servers may be used
+    /// while they are away (`OpenServersAway`, `OfflineGrant.choose` with this session).
+    type McpOpenAwayRequest = { Owner : UserId; Choice : OfflineChoice }
+
     /// A person declaring one of their MCP servers, or changing where it answers, from inside
     /// a session: the server is the request (`McpConnection`), permitted where connecting its
     /// credential is (`McpConnection.id`).
@@ -500,21 +504,38 @@ module ControlWire =
                     get.Optional.Field "offline" (Decode.oneOf [ offlineChoice.Decode; Decode.succeed OfflineChoice.Off ])
                     |> Option.defaultValue OfflineChoice.Off }) }
 
+    /// One signed-in person's choice for their open servers, `{"sub":...,"choice":...}`.
+    let private openAwayChoice : Codec<UserId * OfflineChoice> =
+        { Encode =
+            fun (user, choice) ->
+                Encode.object [ "sub", SecretsCodec.userSubject.Encode user; "choice", offlineChoice.Encode choice ]
+          Decode =
+            Decode.object (fun get ->
+                get.Required.Field "sub" SecretsCodec.userSubject.Decode,
+                get.Required.Field "choice" offlineChoice.Decode) }
+
     /// The `/control/connections` SSE frame: every connection the receiving launch may
     /// currently read, and the MCP servers declared in its scopes. Metadata only — the type
     /// cannot carry a value. `mcpServers` is optional on the way in (`SecretsCodec.mcpServers`):
-    /// a Manager from before declarations sends none.
+    /// a Manager from before declarations sends none. `openAway` likewise, and one entry this
+    /// build cannot read is passed over: absent, a person's open servers read as off.
     let connectionStatusList : Codec<ConnectionStatusList> =
         { Encode =
             fun (l: ConnectionStatusList) ->
                 Encode.object
                     [ "connections", l.Connections |> List.map connectionStatus.Encode |> Encode.list
-                      "mcpServers", l.McpServers |> List.map SecretsCodec.mcpServer.Encode |> Encode.list ]
+                      "mcpServers", l.McpServers |> List.map SecretsCodec.mcpServer.Encode |> Encode.list
+                      "openAway", l.OpenAway |> Map.toList |> List.map openAwayChoice.Encode |> Encode.list ]
           Decode =
             Decode.object (fun get ->
                 { ConnectionStatusList.Connections =
                     get.Required.Field "connections" (Decode.list connectionStatus.Decode)
-                  ConnectionStatusList.McpServers = SecretsCodec.mcpServers get }) }
+                  ConnectionStatusList.McpServers = SecretsCodec.mcpServers get
+                  ConnectionStatusList.OpenAway =
+                    get.Optional.Field "openAway" (Decode.list (Decode.oneOf [ openAwayChoice.Decode |> Decode.map Some; Decode.succeed None ]))
+                    |> Option.defaultValue []
+                    |> List.choose id
+                    |> Map.ofList }) }
 
     let connectionBeginRequest : Codec<ConnectionBeginRequest> =
         { Encode =
@@ -645,6 +666,15 @@ module ControlWire =
             Decode.object (fun get ->
                 { ConnectionOfflineRequest.Target = get.Required.Field "target" connectionId.Decode
                   ConnectionOfflineRequest.Choice = get.Required.Field "choice" offlineChoice.Decode }) }
+
+    let mcpOpenAwayRequest : Codec<McpOpenAwayRequest> =
+        { Encode =
+            fun (r: McpOpenAwayRequest) ->
+                Encode.object [ "owner", SecretsCodec.userSubject.Encode r.Owner; "choice", offlineChoice.Encode r.Choice ]
+          Decode =
+            Decode.object (fun get ->
+                { McpOpenAwayRequest.Owner = get.Required.Field "owner" SecretsCodec.userSubject.Decode
+                  McpOpenAwayRequest.Choice = get.Required.Field "choice" offlineChoice.Decode }) }
 
     let mcpServerPutRequest : Codec<McpServerPutRequest> =
         { Encode = fun (r: McpServerPutRequest) -> Encode.object [ "server", SecretsCodec.mcpServer.Encode r.Server ]

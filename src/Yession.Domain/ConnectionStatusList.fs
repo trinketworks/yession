@@ -9,9 +9,61 @@ open Yession.Domain
 /// the MCP servers declared in the scopes it reads (`McpConnection`). A server's credential,
 /// if it has one, is a row of `Connections` under `McpConnection.id`; the declaration is
 /// here whether or not there is one, so where a server answers is readable without a turn.
+///
+/// `OpenAway` is how each person signed in to the launch has chosen, from this session, to
+/// let their open MCP servers (`McpAuth.Open`, no credential) be used while they are away:
+/// one choice for all of them (`OpenServersAway`), because an open server has no credential
+/// for a per-server grant to be stored with.
 type ConnectionStatusList =
     { Connections : ConnectionStatus list
-      McpServers : McpConnection list }
+      McpServers : McpConnection list
+      OpenAway : Map<UserId, OfflineChoice> }
+
+/// A person's one grant for all their open MCP servers, apart from any credential: an open
+/// server has none to store a grant with. The same `OfflineGrant` a credential carries, read
+/// by its owner (`OfflineGrant.coversOwner`), so "this session" and "all my sessions" mean
+/// what they mean on every other connection.
+type OpenServersAway = { Owner : UserId; Grant : OfflineGrant }
+
+module OpenServersAway =
+
+    /// Whether a declaration is an open server: declared open, and with no credential stored
+    /// under its id. A server that asks for a key or a sign-in stays out without its own
+    /// credential's grant, whatever this one says.
+    let isOpen (credentialed: ConnectionId -> bool) (server: McpConnection) : bool =
+        server.Auth = McpAuth.Open && not (credentialed (McpConnection.id server))
+
+    /// The open servers a launch of `sessionId` gets from people NOT signed in to it, on their
+    /// grant for open servers. `signedIn` already have every declaration in their scope; a
+    /// person's grant brings only the servers declared in their own scope (`UserScope`),
+    /// because a session's own servers reach it with nobody signed in already.
+    let serversHere
+        (sessionId: SessionId)
+        (members: Set<UserId>)
+        (signedIn: Set<UserId>)
+        (grants: OpenServersAway list)
+        (declaredIn: SecretScope -> McpConnection list)
+        (credentialed: ConnectionId -> bool)
+        : McpConnection list =
+        grants
+        |> List.filter (fun away ->
+            not (Set.contains away.Owner signedIn)
+            && OfflineGrant.coversOwner sessionId members away.Owner (Some away.Grant))
+        |> List.collect (fun away -> declaredIn (UserScope away.Owner) |> List.filter (isOpen credentialed))
+
+    /// How each signed-in person's grant for open servers reads from this session.
+    let choices
+        (sessionId: SessionId)
+        (members: Set<UserId>)
+        (signedIn: Set<UserId>)
+        (grants: OpenServersAway list)
+        : Map<UserId, OfflineChoice> =
+        signedIn
+        |> Set.toList
+        |> List.map (fun user ->
+            let grant = grants |> List.tryFind (fun away -> away.Owner = user) |> Option.map (fun away -> away.Grant)
+            user, OfflineGrant.hereFor sessionId members user grant)
+        |> Map.ofList
 
 module ConnectionStatusList =
 

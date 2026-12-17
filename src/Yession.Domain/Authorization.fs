@@ -77,6 +77,9 @@ type Access =
     | SecretAccess of SecretAction * Resource
     | ConnectionAccess of ConnectionAction * ConnectionId
     | RecordAccess of RecordAction * RecordId
+    /// Change a person's one grant for all their open MCP servers (`OpenServersAway`). It is
+    /// no connection's, so it names its owner rather than a `ConnectionId`.
+    | OpenServersAwayAccess of UserId
 
 type Request =
     { Subject : Subject
@@ -150,6 +153,10 @@ module Policy =
             boundUser user
         | RecordAccess (_, { RecordId.Owner = LocalOwner }) ->
             localAccess ()
+        // A person's own choice, so permitted where changing their credentials is: their
+        // sign-in to the calling launch. Their grant never stands in for it.
+        | OpenServersAwayAccess user ->
+            boundUser user
         | SecretAccess ((SetSecret | DeleteSecret | InjectSecret), SecretResource { SecretId.Scope = SessionScope owner }) ->
             ownSession owner
         | SecretAccess (ListSecrets, SecretCollection (SessionScope owner)) ->

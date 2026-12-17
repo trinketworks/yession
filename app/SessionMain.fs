@@ -674,6 +674,9 @@ let mutable private connectionStatus : Map<ConnectionId, ConnectionStatus> = Map
 /// `connectionStatus` (`ConnectionStatusList.McpServers`). A server's credential, if it has
 /// one, is a row there under its id.
 let mutable private mcpDeclarations : McpConnection list = []
+/// How each person signed in here chose to let their open MCP servers be used while they are
+/// away (`ConnectionStatusList.OpenAway`): what the Connections page shows them.
+let mutable private mcpOpenAway : Map<UserId, OfflineChoice> = Map.empty
 
 let private connectionsClient =
     controlChannel |> Option.map (fun (url, secret) -> ControlClient.connections url secret)
@@ -1571,8 +1574,9 @@ Async.StartImmediate (
                 // Read at each turn's start (`mcpServersFor`), and listed on the Connections
                 // page: an open server is a declaration and no credential, so its arrival
                 // moves no status and tells the drawers itself.
-                let declarationsMoved = list.McpServers <> mcpDeclarations
+                let declarationsMoved = list.McpServers <> mcpDeclarations || list.OpenAway <> mcpOpenAway
                 mcpDeclarations <- list.McpServers
+                mcpOpenAway <- list.OpenAway
                 // A frame that MOVES the status moves what a turn would run on: a sign-in
                 // gives an actor a credential it had none for, a disconnect takes one away,
                 // and a fresh sign-in under the same target is a different account behind
@@ -1619,7 +1623,7 @@ Async.StartImmediate (
                         (fun () -> envCreds || connectedSomewhere ())
                         listModels)
                     (GitHubConnection.panelFor sessionId (fun target -> Map.tryFind target connectionStatus))
-                    (McpConnect.panelFor sessionId (fun () -> mcpDeclarations) (fun () -> connectionStatus |> Map.toList |> List.map snd))
+                    (McpConnect.panelFor sessionId (fun () -> mcpDeclarations) (fun () -> mcpOpenAway) (fun () -> connectionStatus |> Map.toList |> List.map snd))
             | None -> Queries.noPanels
         panelsChanged.Value <- panelFeed.Changed
         // The browser-facing Claude connection surface: only meaningful with both a
