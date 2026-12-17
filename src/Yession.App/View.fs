@@ -2577,8 +2577,8 @@ module View =
             let dragged (e: Browser.Types.Event) = if CarriedFiles.inDrag e then e.preventDefault ()
             let dropped (e: Browser.Types.Event) = if take (CarriedFiles.ofDrop e) then e.preventDefault ()
             // Each file on the draft: its name, then what it weighs — or, while this browser is
-            // sending it, how far it has got, beating in `ink-dim`; or the one red word, with
-            // what can be done about it. Remove is always there: a file on a message is
+            // sending it, how far it has got, beating in `ink-dim`; or why it did not go, in
+            // red, with what can be done about it. Remove is always there: a file on a message is
             // anybody's to take off, as the message's words are anybody's to edit.
             let file (id: string, name: string, bytes: int64, upload: Upload option) =
                 let token, status =
@@ -2586,8 +2586,8 @@ module View =
                     | Some (UploadState.Sending sent) ->
                         "sending",
                         html $"""<span class="{Style.statusWait}">{Icon.spinLead}{Dom.Text.uploadSending (ContentSize.render sent) (ContentSize.render bytes)}</span>"""
-                    | Some (UploadState.Failed reason) -> "failed", html $"""<span class="{Style.statusErr}">{reason}</span>"""
-                    | Some (UploadState.Refused reason) -> "refused", html $"""<span class="{Style.statusErr}">{reason}</span>"""
+                    | Some (UploadState.Failed reason) -> "failed", html $"""<span class="{Style.smallErr}">{reason}</span>"""
+                    | Some (UploadState.Refused reason) -> "refused", html $"""<span class="{Style.smallErr}">{reason}</span>"""
                     | None -> "attached", html $"""<span class="{Style.draftFileSize}">{ContentSize.render bytes}</span>"""
                 let retry =
                     match upload with
@@ -3066,7 +3066,7 @@ module View =
                       </div>
                     </div>"""
             | ListingUnavailable (reason, false) ->
-                note (html $"""<span class="{Style.statusErr}" role="status" data-repo-picker-failed>{reason}</span>""")
+                note (html $"""<span class="{Style.smallErr}" role="status" data-repo-picker-failed>{reason}</span>""")
             // Nobody asked yet, so nothing failed that is theirs: one quiet line saying what
             // still works, and the provider's reason under it as the detail (`ListingWithheld`).
             | ListingWithheld reason ->
@@ -3092,7 +3092,7 @@ module View =
                         html $"""
                             <div class="{Style.askFoot}" data-repo-picker-foot="failed" {HostRole.mark HostRole.ListingFoot Dom.Hooks.repoPickerFoot}>
                               <div class="{Style.askFootLine}">
-                                <span class="{Style.statusErr}" role="status">{reason}</span>
+                                <span class="{Style.smallErr}" role="status">{reason}</span>
                                 <button type="button" class="{Style.askLink}" data-repo-picker-again
                                         @click={Ev(fun _ -> dispatch (LaunchMsg LaunchMoreRetried))}>{Dom.Text.repoPickerAgain}</button>
                               </div>
@@ -3108,7 +3108,7 @@ module View =
                 html $"""<ul class="{Style.askRows}">{page.Candidates |> List.map row}</ul>{foot}"""
         let problem =
             match launch.Problem with
-            | Some reason -> note (html $"""<span class="{Style.statusErr}" role="alert" data-repo-picker-problem>{reason}</span>""")
+            | Some reason -> note (html $"""<span class="{Style.smallErr}" role="alert" data-repo-picker-problem>{reason}</span>""")
             | None -> Lit.nothing
         // The commit button, generalised from Create's box-stable hold
         // (`Style.btnPrimarySwap`/`whenReady`/`whenBusy`, `app/ManagerUi.fs`): "Start" and
@@ -3220,7 +3220,7 @@ module View =
                 let branchBody =
                     match launch.Branches |> Map.tryFind repo with
                     | Some (BranchesUnavailable reason) ->
-                        note (html $"""<span class="{Style.statusErr}" role="status">{reason}</span>""")
+                        note (html $"""<span class="{Style.smallErr}" role="status">{reason}</span>""")
                     | Some BranchesUnknown
                     | None ->
                         note (html $"""<span class="{Style.statusWait}" role="status">{Icon.spinLead}{Dom.Text.repoPickerLooking}</span>""")
@@ -3236,7 +3236,7 @@ module View =
                                 html $"""
                                     <div class="{Style.askFoot}" data-repo-branch-foot="failed" {HostRole.mark HostRole.ListingFoot Dom.Hooks.repoBranchFoot}>
                                       <div class="{Style.askFootLine}">
-                                        <span class="{Style.statusErr}" role="status">{reason}</span>
+                                        <span class="{Style.smallErr}" role="status">{reason}</span>
                                         <button type="button" class="{Style.askLink}" data-repo-branch-again
                                                 @click={Ev(fun _ -> dispatch (LaunchMsg LaunchBranchMoreRetried))}>{Dom.Text.repoPickerAgain}</button>
                                       </div>
@@ -4373,7 +4373,7 @@ module View =
                     Dom.Text.blockRunning,
                     runningDot
                 | Some ToolCallOk -> Dom.Text.blockOk, html $"""<span class="{Style.statusDone}">{Icon.checkSm}</span>"""
-                | Some (ToolCallFailed reason) -> Dom.Text.blockFailed, html $"""<span class="{Style.statusErr}">{reason}</span>"""
+                | Some (ToolCallFailed reason) -> Dom.Text.blockFailed, html $"""<span class="{Style.smallErr}">{reason}</span>"""
             // `None` is not "no arguments" — it is a foreign tool, whose schema we did not
             // write and therefore cannot trust to have marked its own secrets. Said so, in
             // the input's place, rather than shown as an empty input.
@@ -6202,8 +6202,8 @@ module View =
                 </div>"""
         // A file on its way in, in the row a shared one has, so it becomes that row in place
         // when the store records it. What it is doing is worn under the name: a wait in
-        // `ink-dim` with the bytes gone, beating; or the one red word, with what can be done
-        // about it as the row's verbs, worn at rest because there is nothing else to do here.
+        // `ink-dim` with the bytes gone, beating; or why it did not go, in red, with what can
+        // be done about it as the row's verbs, worn at rest because there is nothing else to do here.
         let uploadRow (upload: Upload) =
             let token, status, verbs =
                 match upload.State with
@@ -6212,9 +6212,9 @@ module View =
                     html $"""<span class="{Style.statusWait}">{Icon.spinLead}{Dom.Text.uploadSending (ContentSize.render sent) (ContentSize.render upload.Bytes)}</span>""",
                     [ "remove" ]
                 | UploadState.Failed reason ->
-                    "failed", html $"""<span class="{Style.statusErr}">{reason}</span>""", [ "retry"; "remove" ]
+                    "failed", html $"""<span class="{Style.smallErr}">{reason}</span>""", [ "retry"; "remove" ]
                 | UploadState.Refused reason ->
-                    "refused", html $"""<span class="{Style.statusErr}">{reason}</span>""", [ "remove" ]
+                    "refused", html $"""<span class="{Style.smallErr}">{reason}</span>""", [ "remove" ]
             let verb (which: string) =
                 match which with
                 | "retry" ->
