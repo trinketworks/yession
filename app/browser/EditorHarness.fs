@@ -1505,7 +1505,7 @@ let private surfaceModelIn (state: string) : ClientModel =
 /// conversation with `n` items, so that a picture (`frames --harness replies`) shows the prose
 /// of a working session; `/?mixed=<n>` the `Mixed` one, its tool calls and commands.
 /// `/?surface` shows `surfaceModel`. Every other address shows `shellModel`, which the cases
-/// use.
+/// use; `/?state=<name>` then swaps to that named state (`__state`) once the page is up.
 let private openingModel : ClientModel =
     let search = Browser.Dom.window.location.search
     let filled (asked: string) (filler: Filler) =
@@ -2582,11 +2582,16 @@ do
                       Link = SessionLink.Connecting (failing "the session did not answer (502 Bad Gateway)" 3) }) ]
     let named = states |> List.map fst
     PageGlobal.set HarnessPage.states (Array.ofList named)
-    PageGlobal.set HarnessPage.state (fun name ->
+    let swapTo (name: string) =
         match states |> List.tryFind (fun (known, _) -> known = name) with
         | Some (_, swap) -> swap ()
-        | None -> failwithf "__state: no state is named '%s'; the harness names %s" name (String.concat ", " named))
+        | None -> failwithf "__state: no state is named '%s'; the harness names %s" name (String.concat ", " named)
+    PageGlobal.set HarnessPage.state swapTo
     render ()
+    // `/?state=<name>` opens on that state: what `frames --harness state=<name>` loads, so a
+    // camera that only loads a page takes its picture of any state this list names.
+    let search = Browser.Dom.window.location.search
+    if search.StartsWith "?state=" then swapTo (search.Substring "?state=".Length)
     // The shell harness drives the real render, so it gets the real page listeners too — a
     // splitter, a pinned surface or a rail that only worked in the app is one no browser-tier
     // test could reach.

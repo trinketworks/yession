@@ -44,6 +44,7 @@ needs an API key. To photograph a conversation that has content, photograph the 
 dotnet fsi tasks.fsx frames --harness replies --still --desktop     # a person and the agent, 24 items
 dotnet fsi tasks.fsx frames --harness replies=60 --still            # the same with 60 items, phone
 dotnet fsi tasks.fsx frames --harness lines --still                 # the model the browser cases use
+dotnet fsi tasks.fsx frames --harness state=mcp-servers --still     # any named state of the harness
 ```
 
 The harness (`app/browser/EditorHarness.fs`) renders the real `View.view` on a seeded model. No
@@ -51,6 +52,11 @@ session and no agent are behind it. The model has chips, a burst of commands, ch
 command and terminals. The verb builds the harness, serves `tests/browser` with the browser
 suite's own server, and gives the camera that address. `--size` and `--measure` work as they do
 with `--boot`.
+
+`state=<name>` opens the page on one of the harness's named states (its `states` list, the
+`__state` switch): a sign-in sheet, a refusal, a connection fault, anything a `--boot` session
+cannot reach without a real server behind it. A name the list does not hold fails with the
+names it does.
 
 Use `--boot` when the question is about the real page load, the connection or the empty state.
 The harness does not show them.

@@ -3799,6 +3799,9 @@ let probe (args: string list) =
 ///   surface=<s>   the same question in another state: `waiting` (nothing chosen yet),
 ///                 `sending` (the answer on its way), `answered` (on the record, waiting on
 ///                 the agent) or `folded` (put away to its line above the composer).
+///   state=<name>  any state the harness names (`__state`, its `states` list), such as
+///                 `mcp-servers` or `mcp-again-sign-in`: a surface no `--boot` session can
+///                 reach without a real server on the far side.
 let frames (args: string list) =
     let out = Path.Combine (repoRoot, "tools", "Yession.Frames", "out")
     let harnessPage, cameraArgs =
@@ -3816,7 +3819,8 @@ let frames (args: string list) =
                 | Some "markdown=plain" -> "/?markdown=plain"
                 | Some "surface" -> "/?surface"
                 | Some page when page.StartsWith "surface=" -> "/?" + page
-                | _ -> failwith "frames --harness: give lines, replies, replies=<n>, markdown, markdown=plain, surface or surface=<state>"
+                | Some page when page.StartsWith "state=" -> "/?" + page
+                | _ -> failwith "frames --harness: give lines, replies, replies=<n>, markdown, markdown=plain, surface, surface=<state> or state=<name>"
             Some page, List.take at args @ List.skip (at + 2) args
     withBuildSlot "frames" (fun () ->
         make [ Target.Tools; Target.Packages ]
@@ -4112,7 +4116,7 @@ let rec private verbs () : Verb list =
             | [] -> failwith "example <name>   (see examples/)" }
       { Name = "probe"; Summary = "run the headless probe peer (tools/Yession.Probe). Args pass through"; Run = probe }
       { Name = "frames"
-        Summary = "photograph a page's frames (tools/Yession.Frames). [--boot] starts a scratch Manager. [--harness lines|replies[=<n>]] serves the harness"
+        Summary = "photograph a page's frames (tools/Yession.Frames). [--boot] starts a scratch Manager. [--harness lines|replies[=<n>]|state=<name>] serves the harness"
         Run = frames }
       { Name = "brand"; Summary = "regenerate src/Yession.App/Brand.fs from assets/logo"; Run = fun _ -> brand () }
       { Name = "crash-repro"
