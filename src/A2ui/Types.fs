@@ -170,6 +170,7 @@ type ComponentKind =
         label: Dynamic<string> option *
         variant: ChoiceVariant option *
         options: ChoiceOption list *
+        gallery: string option *
         value: Dynamic<string list> *
         displayStyle: ChoiceDisplay option *
         filterable: bool option *

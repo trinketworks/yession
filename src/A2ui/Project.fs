@@ -53,7 +53,7 @@ module Project =
         |> Map.toList
         |> List.tryPick (fun (_, c) ->
             match c.Kind with
-            | ComponentKind.ChoicePicker (_, _, options, (Bound path as value), _, _, _) when binds path ->
+            | ComponentKind.ChoicePicker (_, _, options, _, (Bound path as value), _, _, _) when binds path ->
                 Some (choices scope options value)
             | ComponentKind.TextField (title, Some (Bound path as value), _, _, _) when binds path ->
                 Some (field scope title value)

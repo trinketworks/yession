@@ -3492,7 +3492,7 @@ module View =
                                 { SurfaceView.Answered.By = Entity.actorName (ClientModel.people model) by
                                   SurfaceView.Answered.ByPortrait = Entity.portrait (ClientModel.people model) by
                                   SurfaceView.Answered.Component = awaited.Answer.Component })
-                        SurfaceView.view dispatch (model.Asked |> Map.toList |> List.map snd) answered surfaceId surface
+                        SurfaceView.view dispatch (model.Asked |> Map.toList |> List.map snd) answered model.Galleries surfaceId surface
                     | None -> Lit.nothing
             let behind = ClientModel.asks model |> List.filter (fun ask -> Ask.key ask <> Ask.key front)
             html $"""<div class="{Style.askStack}" data-ask-stack>{behind |> List.map (askLine dispatch model)}{card}</div>"""
