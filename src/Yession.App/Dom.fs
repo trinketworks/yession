@@ -1160,6 +1160,7 @@ module Dom =
         /// for a kind this build cannot draw.
         let download = "Download"
         let zoom = "Zoom"
+        let openPicture = "Open picture"
         let previousPicture = "Previous picture"
         let nextPicture = "Next picture"
         /// The action that shows a markdown file as its source instead of formatted.
