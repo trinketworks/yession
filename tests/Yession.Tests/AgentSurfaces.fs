@@ -173,6 +173,20 @@ let private viewTests =
             Expect.stringContains (tagWith "data-surface-component=\"submit\"" page) "aria-disabled=\"false\"" "one chosen"
 
         testCase "a component this app does not draw is said rather than dropped" <| fun () ->
+            let video = plain "root" (ComponentKind.Video (Literal "https://example.com/a.mp4"))
+            Expect.stringContains
+                (render (withSurface (surfaceOf [ video ] [])))
+                "data-surface-unsupported=\"Video\""
+                "the hole is named"
+
+        testCase "an image artifact is drawn as the conversation draws one" <| fun () ->
+            let image = plain "root" (ComponentKind.Image (Literal "file:///artifacts/a.png/0000-abc123", None, None, None))
+            let page = render (withSurface (surfaceOf [ image ] []))
+            Expect.stringContains page "<img" "a picture"
+            Expect.stringContains page "data-content=\"artifacts/a.png/0000-abc123\"" "that the pane opens"
+            Expect.isFalse (page.Contains "data-surface-unsupported") "and no hole"
+
+        testCase "an image from anywhere else is a named hole" <| fun () ->
             let image = plain "root" (ComponentKind.Image (Literal "https://example.com/a.png", None, None, None))
             Expect.stringContains
                 (render (withSurface (surfaceOf [ image ] [])))
@@ -256,7 +270,7 @@ let private viewTests =
 let private everyKind : ComponentKind list =
     let text = Literal "x"
     [ ComponentKind.Text (text, None)
-      ComponentKind.Image (text, None, None, None)
+      ComponentKind.Image (Literal "file:///artifacts/a.png/0000-abc123", None, None, None)
       ComponentKind.Icon (IconSource.Named "home")
       ComponentKind.Video text
       ComponentKind.AudioPlayer (text, None)

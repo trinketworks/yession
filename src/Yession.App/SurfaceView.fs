@@ -60,7 +60,10 @@ module SurfaceView =
         | ComponentKind.TextField _
         | ComponentKind.CheckBox _
         | ComponentKind.ChoicePicker _ -> true
-        | ComponentKind.Image _
+        // A picture this session does not serve is a hole, so a literal address is judged here.
+        // A bound one cannot be, and says so when it is drawn.
+        | ComponentKind.Image (Literal url, _, _, _) -> (RichText.imageOf url).IsSome
+        | ComponentKind.Image _ -> true
         | ComponentKind.Icon _
         | ComponentKind.Video _
         | ComponentKind.AudioPlayer _
@@ -340,17 +343,23 @@ module SurfaceView =
                   </div>
                   {problems (not (Set.isEmpty chosen)) (failing scope checks)}
                 </div>"""
-        | ComponentKind.Image _
+        | ComponentKind.Image (url, _, _, _) ->
+            // Only a picture this session serves: the chat's own rule (`RichText.imageOf`).
+            match Evaluate.textOf scope url |> Result.toOption |> Option.bind RichText.imageOf with
+            | Some ref -> html $"""<div style="{weight c}" data-surface-component="{c.Id}">{RichText.figure ref}</div>"""
+            | None -> unsupported c
         | ComponentKind.Icon _
         | ComponentKind.Video _
         | ComponentKind.AudioPlayer _
         | ComponentKind.Tabs _
         | ComponentKind.Modal _
         | ComponentKind.Slider _
-        | ComponentKind.DateTimeInput _ ->
-            let name = kindName c.Kind
-            html $"""
-                <p class="{Style.surfaceUnsupported}" data-surface-component="{c.Id}" data-surface-unsupported="{name}">{Dom.Text.surfaceUnsupported name}</p>"""
+        | ComponentKind.DateTimeInput _ -> unsupported c
+
+    and private unsupported (c: Component) : TemplateResult =
+        let name = kindName c.Kind
+        html $"""
+            <p class="{Style.surfaceUnsupported}" data-surface-component="{c.Id}" data-surface-unsupported="{name}">{Dom.Text.surfaceUnsupported name}</p>"""
 
     /// One surface, from its `root` component, with the app's × hung in the gutter on its
     /// first line: every surface can be put away to its line above the composer, whatever
