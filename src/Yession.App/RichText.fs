@@ -122,6 +122,17 @@ module RichText =
 
     let private picture (together: ContentRef list) (ref: ContentRef) : TemplateResult = pictureWith together None ref
 
+    /// The artifact image an address names, when it names one this session serves.
+    let imageOf (address: string) : ContentRef option =
+        contentLink address
+        |> Option.filter (fun ref ->
+            match ContentName.kind ref with
+            | ContentKind.Image _ -> true
+            | ContentKind.Markdown | ContentKind.Download -> false)
+
+    /// A lone picture, as the conversation draws one: a surface's Image is the same thing.
+    let figure (ref: ContentRef) : TemplateResult = picture [] ref
+
     /// One inline node — a text run under its marks, or a hard break.
     let private inlineNode (chip: ContentRef -> TemplateResult) (node: Node) : TemplateResult =
         if nodeIsText node then

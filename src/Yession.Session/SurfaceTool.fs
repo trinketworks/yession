@@ -21,7 +21,7 @@ module SurfaceTool =
     /// The components the App draws, by the catalog's names, as the description lists them. A
     /// test pins this against `SurfaceView.draws`, which is what the refusal goes by.
     let drawnNames =
-        [ "Text"; "Row"; "Column"; "List"; "Card"; "Divider"; "Button"; "TextField"; "CheckBox"; "ChoicePicker" ]
+        [ "Text"; "Row"; "Column"; "List"; "Card"; "Divider"; "Button"; "TextField"; "CheckBox"; "ChoicePicker"; "Image" ]
 
     /// A multiple-choice question, trimmed to what one needs: the surface, its components with a
     /// `root`, and the data model the choice binds to. In the description because an example is
@@ -38,7 +38,7 @@ module SurfaceTool =
 
     let description =
         sprintf
-            "Show the people here a small interface and keep it current: a question with choices, or a short form. Give A2UI v0.9.1 messages, in order. createSurface makes a surface. Its catalogId is \"%s\". updateComponents adds or replaces components by id. One component must have the id \"root\". updateDataModel sets the value at a JSON pointer. Without `value` it removes that value. deleteSurface takes the surface down. Do that when its question is settled. Everyone here sees the same surface, above the composer. An input binds to the data model with {\"path\": \"/name\"}. What one person picks or types, everyone sees. When a person presses a Button whose action is an event, and its checks pass, you get a new turn: the conversation says who responded, what they chose as they saw it, and the event name and its context. A person can also dismiss any surface without answering it. Then the surface is gone and you get a new turn that says so. This session draws only these components: %s. A message with any other component is refused. The call applies all of its messages or none of them. A refusal says which message failed and why. A multiple-choice question, with the choice required before the button is ready:\n%s"
+            "Show the people here a small interface and keep it current: a question with choices, or a short form. Give A2UI v0.9.1 messages, in order. createSurface makes a surface. Its catalogId is \"%s\". updateComponents adds or replaces components by id. One component must have the id \"root\". updateDataModel sets the value at a JSON pointer. Without `value` it removes that value. deleteSurface takes the surface down. Do that when its question is settled. Everyone here sees the same surface, above the composer. An input binds to the data model with {\"path\": \"/name\"}. What one person picks or types, everyone sees. When a person presses a Button whose action is an event, and its checks pass, you get a new turn: the conversation says who responded, what they chose as they saw it, and the event name and its context. A person can also dismiss any surface without answering it. Then the surface is gone and you get a new turn that says so. This session draws only these components: %s. An Image's url must be an image artifact address, as share_artifact gives. A message with any other component is refused. The call applies all of its messages or none of them. A refusal says which message failed and why. A multiple-choice question, with the choice required before the button is ready:\n%s"
             A2ui.Codec.BasicCatalogId
             (String.concat ", " drawnNames)
             example
