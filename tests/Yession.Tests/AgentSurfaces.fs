@@ -23,7 +23,7 @@ let private plain (id: string) (kind: ComponentKind) : Component =
 /// The use the surfaces are for: the agent asks which of some options people want, and a
 /// submit that waits until at least one is chosen.
 let private choiceComponents : Component list =
-    let option value = { Label = Literal value; Value = value }
+    let option value = { Label = Literal value; Value = value; Image = None }
     let chosen = Call { Function = Required (Bound "/choice"); ReturnType = None }
     [ plain "root" (ComponentKind.Column (Static [ "question"; "choice"; "submit" ], None, None))
       plain "question" (ComponentKind.Text (Literal "Which branches should I rebase?", None))
@@ -192,6 +192,23 @@ let private viewTests =
                 (render (withSurface (surfaceOf [ image ] [])))
                 "data-surface-unsupported=\"Image\""
                 "the hole is named"
+
+        testCase "an option with an image artifact is a picture tile that chooses" <| fun () ->
+            let option value image = { Label = Literal value; Value = value; Image = image }
+            let picker =
+                plain "root" (ComponentKind.ChoicePicker (
+                    None,
+                    None,
+                    [ option "a" (Some "file:///artifacts/a.png/0000-abc123"); option "b" None ],
+                    Bound "/choice",
+                    None,
+                    None,
+                    []))
+            let page = render (withSurface (surfaceOf [ picker ] [ "choice", branches [ "a" ] ]))
+            let tile = tagWith "data-surface-choice=\"a\"" page
+            Expect.stringContains tile "aria-checked=\"true\"" "the tile says it is chosen"
+            Expect.stringContains page "<img" "with its picture"
+            Expect.isFalse (page.Contains "data-content=") "and the picture does not also open"
 
         // The launch card's `Sent`, for a surface: the pressed button holds and says so in its
         // own box, and nothing else on the surface takes a press until the session answers.
@@ -396,7 +413,7 @@ let private formSurface (data: (string * Json) list) : Surface =
               (ComponentKind.ChoicePicker (
                   None,
                   Some ChoiceVariant.MultipleSelection,
-                  [ { Label = Literal "Guard regex"; Value = "regex" }; { Label = Literal "Draw chips"; Value = "chips" } ],
+                  [ { Label = Literal "Guard regex"; Value = "regex"; Image = None }; { Label = Literal "Draw chips"; Value = "chips"; Image = None } ],
                   Bound "/choice",
                   None,
                   None,

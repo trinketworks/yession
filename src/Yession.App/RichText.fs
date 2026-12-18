@@ -133,6 +133,12 @@ module RichText =
     /// A lone picture, as the conversation draws one: a surface's Image is the same thing.
     let figure (ref: ContentRef) : TemplateResult = picture [] ref
 
+    /// A picture with no link round it, for a tile that is itself the control (a surface's
+    /// option): the press chooses, so the picture must not also open.
+    let thumbnail (ref: ContentRef) : TemplateResult =
+        let url = RelativeUrl.inDocument DocumentBase.shell (SessionRoute.relative (SessionRoute.Content ref))
+        html $"""<img class="{Style.surfaceTileImage}" src="{url}" alt="{ContentName.ofRef ref}" loading="lazy">"""
+
     /// One inline node — a text run under its marks, or a hard break.
     let private inlineNode (chip: ContentRef -> TemplateResult) (node: Node) : TemplateResult =
         if nodeIsText node then

@@ -1434,7 +1434,7 @@ let private candidateRow (name: string) : Repos.RepoCandidate =
 /// (`frames --harness surface`); nothing in the product writes a surface yet.
 let private harnessSurface : A2ui.Surface =
     let plain id kind : A2ui.Component = { Id = id; Accessibility = None; Weight = None; Kind = kind }
-    let option value label : A2ui.ChoiceOption = { Label = A2ui.Literal label; Value = value }
+    let option value label : A2ui.ChoiceOption = { Label = A2ui.Literal label; Value = value; Image = None }
     let components =
         [ plain "root" (A2ui.ComponentKind.Column (A2ui.Static [ "question"; "detail"; "choice"; "note"; "actions" ], None, None))
           plain "question" (A2ui.ComponentKind.Text (A2ui.Literal "Which branches should I rebase onto master?", Some A2ui.TextVariant.H3))
