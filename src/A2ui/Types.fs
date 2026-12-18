@@ -130,7 +130,9 @@ type ChoiceDisplay = Checkbox | Chips
 
 type ChoiceOption =
     { Label : Dynamic<string>
-      Value : string }
+      Value : string
+      /// An artifact address. An option that has one is drawn as a picture tile.
+      Image : string option }
 
 type Tab =
     { Title : Dynamic<string>

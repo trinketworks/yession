@@ -330,15 +330,29 @@ module SurfaceView =
                         options |> List.map (fun o -> o.Value) |> List.filter (fun v -> Set.contains v flipped)
                 target |> Option.iter (fun path -> edit path (JArray (List.map JString next)))
             let role = if many then "checkbox" else "radio"
+            let still = frozen canvas
             let option (o: ChoiceOption) =
-                choiceRow canvas role (Set.contains o.Value chosen) (Some o.Value) (textIn scope o.Label) (toggle o.Value)
+                let on = Set.contains o.Value chosen
+                match o.Image |> Option.bind RichText.imageOf with
+                | Some ref ->
+                    let face = if on then Style.surfaceTileChosen else Style.surfaceTile
+                    let press = Ev(fun _ -> if not still then toggle o.Value ())
+                    html $"""
+                        <button type="button" role="{role}" aria-checked="{flag on}" aria-disabled="{flag still}"
+                                class="{face}" data-surface-choice="{o.Value}" @click={press}>
+                          {RichText.thumbnail ref}
+                          <span class="{Style.surfaceChoiceLabel}">{textIn scope o.Label}</span>
+                        </button>"""
+                | None -> choiceRow canvas role on (Some o.Value) (textIn scope o.Label) (toggle o.Value)
+            let pictured = options |> List.exists (fun o -> o.Image |> Option.bind RichText.imageOf |> Option.isSome)
+            let listClass = if pictured then Style.surfaceTiles else Style.surfaceChoices
             let caption =
                 if heading = "" then Lit.nothing
                 else html $"""<p class="{Style.surfaceFieldLabel}">{heading}</p>"""
             html $"""
                 <div class="{Style.surfaceColumn}" style="{weight c}" data-surface-component="{c.Id}">
                   {caption}
-                  <div class="{Style.surfaceChoices}" role="{if many then "group" else "radiogroup"}" aria-label="{heading}">
+                  <div class="{listClass}" role="{if many then "group" else "radiogroup"}" aria-label="{heading}">
                     {options |> List.map option}
                   </div>
                   {problems (not (Set.isEmpty chosen)) (failing scope checks)}

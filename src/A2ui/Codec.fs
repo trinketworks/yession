@@ -385,8 +385,11 @@ module Codec =
             Decode.object (fun get -> { Title = get.Required.Field "title" dString; Child = get.Required.Field "child" Decode.string }))
 
     let private choiceOption : Decoder<ChoiceOption> =
-        only [ "label"; "value" ] (
-            Decode.object (fun get -> { Label = get.Required.Field "label" dString; Value = get.Required.Field "value" Decode.string }))
+        only [ "label"; "value"; "image" ] (
+            Decode.object (fun get ->
+                { Label = get.Required.Field "label" dString
+                  Value = get.Required.Field "value" Decode.string
+                  Image = get.Optional.Field "image" Decode.string }))
 
     let private kind (name: string) : (string list * Decoder<ComponentKind>) option =
         let checks (get: Decode.IGetters) = get.Optional.Field "checks" (Decode.list checkRule) |> Option.defaultValue []
@@ -575,7 +578,7 @@ module Codec =
                 "ChoicePicker",
                 opt "label" str label
                 @ enum choiceVariants "variant" variant
-                @ [ "options", options |> List.map (fun o -> Encode.object [ "label", str o.Label; "value", Encode.string o.Value ]) |> Encode.list
+                @ [ "options", options |> List.map (fun o -> Encode.object ([ "label", str o.Label; "value", Encode.string o.Value ] @ opt "image" Encode.string o.Image)) |> Encode.list
                     "value", encodeDynamic (List.map Encode.string >> Encode.list) value ]
                 @ enum choiceDisplays "displayStyle" display
                 @ opt "filterable" Encode.bool filterable

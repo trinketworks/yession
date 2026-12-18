@@ -4187,6 +4187,12 @@ module Style =
     /// its tick by the line that starts it.
     let surfaceChoiceMark = "-ml-rail w-5 h-[1lh] translate-x-1.5 phone:translate-x-0 text-body shrink-0 grid place-items-center text-blue"
     let surfaceChoiceLabel = cls [ "font-ui"; body; "min-w-0" ]
+    /// Options that carry a picture: a grid of tiles, two columns on a phone and three above it.
+    let surfaceTiles = "grid grid-cols-2 md:grid-cols-3 gap-2 min-w-0"
+    let private surfaceTileBase = "flex flex-col text-left min-w-0 overflow-hidden border-2 bg-surface-2 cursor-pointer"
+    let surfaceTile = cls [ surfaceTileBase; "border-transparent" ]
+    let surfaceTileChosen = cls [ surfaceTileBase; "border-blue" ]
+    let surfaceTileImage = "block w-full h-32 object-cover"
 
     /// A component this renderer does not draw yet, said rather than silently dropped.
     let surfaceUnsupported = surfaceCaption
