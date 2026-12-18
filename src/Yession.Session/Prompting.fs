@@ -543,6 +543,7 @@ module Prompting =
 - Check the main path, the edge cases, and the features near the change.
 - Tests and type checks show that the code is correct. They do not show that the screen is correct.
 - The people here do not see a screenshot that you read. To show one to them, use {ToolName.ShareArtifact}. Put each image address alone on its own line. They show as pictures, and consecutive lines as a gallery.
+- To offer design options, share each as an image artifact, then give each choice in a show_surface ChoicePicker its image address.
 - If you cannot look at the screen, say so. Do not say that the change works.""" }
 
     // --- strategies ---------------------------------------------------------------------
