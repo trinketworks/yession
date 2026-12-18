@@ -1447,6 +1447,7 @@ let private harnessSurface : A2ui.Surface =
                   [ option "feat/a2ui-surfaces" "feat/a2ui-surfaces"
                     option "fix/layout-reads-head" "fix/layout-reads-head"
                     option "agent/sheet-upload-row" "agent/sheet-upload-row" ],
+                  None,
                   A2ui.Bound "/choice",
                   None,
                   None,

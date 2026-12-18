@@ -468,12 +468,13 @@ module Codec =
                     ComponentKind.CheckBox (get.Required.Field "label" dString, get.Required.Field "value" dBool, checks get)))
         | "ChoicePicker" ->
             Some (
-                [ "label"; "variant"; "options"; "value"; "displayStyle"; "filterable"; "checks" ],
+                [ "label"; "variant"; "options"; "gallery"; "value"; "displayStyle"; "filterable"; "checks" ],
                 Decode.object (fun get ->
                     ComponentKind.ChoicePicker (
                         get.Optional.Field "label" dString,
                         get.Optional.Field "variant" (enumOf choiceVariants),
                         get.Required.Field "options" (Decode.list choiceOption),
+                        get.Optional.Field "gallery" Decode.string,
                         get.Required.Field "value" dStringList,
                         get.Optional.Field "displayStyle" (enumOf choiceDisplays),
                         get.Optional.Field "filterable" Decode.bool,
@@ -574,12 +575,13 @@ module Codec =
                 @ checks rules
             | ComponentKind.CheckBox (label, value, rules) ->
                 "CheckBox", [ "label", str label; "value", encodeDynamic Encode.bool value ] @ checks rules
-            | ComponentKind.ChoicePicker (label, variant, options, value, display, filterable, rules) ->
+            | ComponentKind.ChoicePicker (label, variant, options, gallery, value, display, filterable, rules) ->
                 "ChoicePicker",
                 opt "label" str label
                 @ enum choiceVariants "variant" variant
-                @ [ "options", options |> List.map (fun o -> Encode.object ([ "label", str o.Label; "value", Encode.string o.Value ] @ opt "image" Encode.string o.Image)) |> Encode.list
-                    "value", encodeDynamic (List.map Encode.string >> Encode.list) value ]
+                @ [ "options", options |> List.map (fun o -> Encode.object ([ "label", str o.Label; "value", Encode.string o.Value ] @ opt "image" Encode.string o.Image)) |> Encode.list ]
+                @ opt "gallery" Encode.string gallery
+                @ [ "value", encodeDynamic (List.map Encode.string >> Encode.list) value ]
                 @ enum choiceDisplays "displayStyle" display
                 @ opt "filterable" Encode.bool filterable
                 @ checks rules

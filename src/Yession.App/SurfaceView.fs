@@ -2,6 +2,8 @@ namespace Yession.App
 
 open A2ui
 open Lit
+open Yession.Domain.Artifacts
+open Yession.Domain.Content
 
 /// An agent's A2UI surface, drawn from the synced state (`SyncedSessionState.Surfaces`).
 ///
@@ -108,6 +110,8 @@ module SurfaceView =
           /// Whether the surface has an answer the agent is still to act on. It stands still
           /// for the same reason: a second answer now would land on a question already answered.
           Answered : Answered option
+          /// The named galleries the log has built, which a picker may take its options from.
+          Galleries : Galleries
           Dispatch : ClientMsg -> unit }
 
     let private frozen (canvas: Canvas) = canvas.Sending <> Sending.Nothing || canvas.Answered.IsSome
@@ -315,7 +319,18 @@ module SurfaceView =
                 <div class="{Style.surfaceChoices}" style="{weight c}" data-surface-component="{c.Id}">
                   {choiceRow canvas "checkbox" on None (textIn scope label) toggle}
                 </div>{problems on (failing scope checks)}"""
-        | ComponentKind.ChoicePicker (label, variant, options, value, _, _, checks) ->
+        | ComponentKind.ChoicePicker (label, variant, listed, gallery, value, _, _, checks) ->
+            // A gallery's pictures, as the log has it now, are the options: the address is the
+            // value and the file's name the label. The gallery's own order is kept.
+            let options =
+                match gallery |> Option.bind (GalleryName.create >> Result.toOption) with
+                | Some name ->
+                    Galleries.items name canvas.Galleries
+                    |> List.map (fun ref ->
+                        { Label = Literal (ContentName.ofRef ref)
+                          Value = ContentRef.value ref
+                          Image = Some ("file:///" + ContentRef.value ref) })
+                | None -> listed
             // The spec's default is one answer (`mutuallyExclusive`).
             let many = variant = Some ChoiceVariant.MultipleSelection
             let chosen = Evaluate.selectionOf scope value |> Result.defaultValue [] |> Set.ofList
@@ -392,6 +407,7 @@ module SurfaceView =
         (dispatch: ClientMsg -> unit)
         (asked: Yession.Domain.Link.SessionCommand list)
         (answered: Answered option)
+        (galleries: Galleries)
         (surfaceId: string)
         (surface: Surface)
         : TemplateResult =
@@ -399,7 +415,7 @@ module SurfaceView =
         | None -> Lit.nothing
         | Some root ->
             let state = sending asked surfaceId
-            let canvas = { SurfaceId = surfaceId; Components = surface.Components; Sending = state; Answered = answered; Dispatch = dispatch }
+            let canvas = { SurfaceId = surfaceId; Components = surface.Components; Sending = state; Answered = answered; Galleries = galleries; Dispatch = dispatch }
             let still = frozen canvas
             let scope = Evaluate.root surface.DataModel
             // A card at the root is the band itself, so its child is drawn in its place.

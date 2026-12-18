@@ -16,6 +16,7 @@ open Yession.App
 open Yession.App.Collab
 open Yession.Tests.Support
 open Yession.Peer
+open Yession.Domain.Content
 
 let private plain (id: string) (kind: ComponentKind) : Component =
     { Id = id; Accessibility = None; Weight = None; Kind = kind }
@@ -33,6 +34,7 @@ let private choiceComponents : Component list =
               None,
               Some ChoiceVariant.MultipleSelection,
               [ option "main"; option "dev" ],
+              None,
               Bound "/choice",
               None,
               None,
@@ -200,6 +202,7 @@ let private viewTests =
                     None,
                     None,
                     [ option "a" (Some "file:///artifacts/a.png/0000-abc123"); option "b" None ],
+                    None,
                     Bound "/choice",
                     None,
                     None,
@@ -210,6 +213,23 @@ let private viewTests =
             Expect.stringContains page "<img" "with its picture"
             Expect.isFalse (tile.Contains "data-content=") "the choosing button does not also open"
             Expect.stringContains page "data-content=\"artifacts/a.png/0000-abc123\"" "a sibling control opens it in the pane"
+
+        testCase "a picker that names a gallery draws its pictures as tiles" <| fun () ->
+            let chart = ContentRef.create "artifacts/chart.png/0000-ab12cd" |> Result.defaultWith failwith
+            let name = Yession.Domain.Artifacts.GalleryName.create "options" |> Result.defaultWith failwith
+            let galleries =
+                Yession.Domain.Artifacts.Galleries.apply
+                    { Yession.Domain.Artifacts.GalleryEdited.Name = name
+                      Yession.Domain.Artifacts.GalleryEdited.Added = [ chart ]
+                      Yession.Domain.Artifacts.GalleryEdited.Removed = [] }
+                    Yession.Domain.Artifacts.Galleries.empty
+            let picker =
+                plain "root" (ComponentKind.ChoicePicker (None, None, [], Some "options", Bound "/choice", None, None, []))
+            let page = render { withSurface (surfaceOf [ picker ] []) with Galleries = galleries }
+            let tile = tagWith "data-surface-choice=\"artifacts/chart.png/0000-ab12cd\"" page
+            Expect.stringContains page "chart.png" "labelled by the file's name"
+            Expect.stringContains tile "role=\"radio\"" "a tile that chooses"
+            Expect.stringContains page "<img" "with its picture"
 
         // The launch card's `Sent`, for a surface: the pressed button holds and says so in its
         // own box, and nothing else on the surface takes a press until the session answers.
@@ -302,7 +322,7 @@ let private everyKind : ComponentKind list =
       ComponentKind.Button ("c", None, Action.Event ("e", []), [])
       ComponentKind.TextField (text, None, None, None, [])
       ComponentKind.CheckBox (text, Literal false, [])
-      ComponentKind.ChoicePicker (None, None, [], Literal [], None, None, [])
+      ComponentKind.ChoicePicker (None, None, [], None, Literal [], None, None, [])
       ComponentKind.Slider (None, None, 1.0, Literal 0.0, [])
       ComponentKind.DateTimeInput (text, None, None, None, None, None, []) ]
 
@@ -415,6 +435,7 @@ let private formSurface (data: (string * Json) list) : Surface =
                   None,
                   Some ChoiceVariant.MultipleSelection,
                   [ { Label = Literal "Guard regex"; Value = "regex"; Image = None }; { Label = Literal "Draw chips"; Value = "chips"; Image = None } ],
+                  None,
                   Bound "/choice",
                   None,
                   None,
