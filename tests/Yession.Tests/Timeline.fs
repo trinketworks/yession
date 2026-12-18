@@ -16,6 +16,7 @@ open Yession.Domain.Chat
 open Yession.Domain.Sandboxes
 open Yession.Domain.Files
 open Yession.Domain.Content
+open Yession.Domain.Artifacts
 open Yession.Domain.Access
 open Yession.App
 open Yession.App.Codecs
@@ -3878,6 +3879,15 @@ let private tabTests =
                     [ at 1L 0.0 (opened terminalA "build")
                       at 2L 1.0 (SessionEvent.TabOpened { TabOpened.Ref = ViewingFile chart; TabOpened.Focus = false }) ]
             Expect.equal model.FileTabs [] "history is not news"
+
+        testCase "a gallery edited in history is a gallery now" <| fun () ->
+            let chart = Content.ContentRef.create "artifacts/chart.png/0000-ab12cd" |> expect
+            let name = GalleryName.create "options" |> expect
+            let model =
+                clientOf
+                    [ at 1L 0.0 (opened terminalA "build")
+                      at 2L 1.0 (SessionEvent.GalleryEdited { GalleryEdited.Name = name; GalleryEdited.Added = [ chart ]; GalleryEdited.Removed = [] }) ]
+            Expect.equal (Galleries.items name model.Galleries) [ chart ] "the log's gallery, replayed"
 
         testCase "a file opened from the chat opens in its own tab" <| fun () ->
             let chart = Content.ContentRef.create "artifacts/chart.png/0000-ab12cd" |> expect

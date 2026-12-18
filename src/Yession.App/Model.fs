@@ -2134,6 +2134,10 @@ type ClientModel =
       /// What takes one out is the reader putting it away (`DismissFileTabMsg`), or
       /// `close_tab`. Local, never synced, and kept across a reload (`PaneMemory.Files`).
       FileTabs      : ContentRef list
+      /// The named galleries the log has built (`edit_gallery`), folded from every page,
+      /// history included: unlike a tab, a gallery is what the log says it is, not a thing
+      /// that happened once to a screen.
+      Galleries     : Galleries
       /// How many terminals this client has ASKED for and not yet been shown.
       ///
       /// Pressing "new terminal" is a REQUEST, and the only record of it. `OpenTerminal`
@@ -3553,6 +3557,7 @@ module ClientModel =
           TerminalViewports = Map.empty
           Tabs = []
           FileTabs = []
+          Galleries = Galleries.empty
           Opening = 0
           KillPending = None
           Pane = None
@@ -6044,6 +6049,14 @@ module ClientModel =
                 Stolen = stolen
                 Tabs = tabs
                 FileTabs = fileTabs
+                Galleries =
+                    freshEvents
+                    |> List.fold
+                        (fun galleries e ->
+                            match e.Event with
+                            | SessionEvent.GalleryEdited edit -> Galleries.apply edit galleries
+                            | _ -> galleries)
+                        model.Galleries
                 Pane = pane
                 Opening = opening
                 // Spent by the close that answers it, in the page that carries it.
