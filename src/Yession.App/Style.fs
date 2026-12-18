@@ -4193,6 +4193,8 @@ module Style =
     let surfaceTile = cls [ surfaceTileBase; "border-transparent" ]
     let surfaceTileChosen = cls [ surfaceTileBase; "border-blue" ]
     let surfaceTileImage = "block w-full h-32 object-cover"
+    let surfaceTileCell = "relative min-w-0 grid"
+    let surfaceTileOpen = "absolute top-1 right-1 w-8 h-8 grid place-items-center bg-surface-2 text-body border border-transparent"
 
     /// A component this renderer does not draw yet, said rather than silently dropped.
     let surfaceUnsupported = surfaceCaption

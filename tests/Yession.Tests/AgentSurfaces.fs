@@ -208,7 +208,8 @@ let private viewTests =
             let tile = tagWith "data-surface-choice=\"a\"" page
             Expect.stringContains tile "aria-checked=\"true\"" "the tile says it is chosen"
             Expect.stringContains page "<img" "with its picture"
-            Expect.isFalse (page.Contains "data-content=") "and the picture does not also open"
+            Expect.isFalse (tile.Contains "data-content=") "the choosing button does not also open"
+            Expect.stringContains page "data-content=\"artifacts/a.png/0000-abc123\"" "a sibling control opens it in the pane"
 
         // The launch card's `Sent`, for a surface: the pressed button holds and says so in its
         // own box, and nothing else on the surface takes a press until the session answers.

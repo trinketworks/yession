@@ -139,6 +139,14 @@ module RichText =
         let url = RelativeUrl.inDocument DocumentBase.shell (SessionRoute.relative (SessionRoute.Content ref))
         html $"""<img class="{Style.surfaceTileImage}" src="{url}" alt="{ContentName.ofRef ref}" loading="lazy">"""
 
+    /// The control beside a tile that opens its picture in the pane, stepping through the
+    /// whole set (`View.contentOpen` reads the hooks). A sibling of the tile's own button, since
+    /// the tile's press chooses.
+    let opener (together: ContentRef list) (ref: ContentRef) : TemplateResult =
+        let url = RelativeUrl.inDocument DocumentBase.shell (SessionRoute.relative (SessionRoute.Content ref))
+        let set = together |> List.map ContentRef.value |> String.concat " "
+        html $"""<a class="{Style.surfaceTileOpen}" href="{url}" download="{ContentName.ofRef ref}" aria-label="{Dom.Text.openPicture}" data-content="{ContentRef.value ref}" data-gallery="{set}">⤢</a>"""
+
     /// One inline node — a text run under its marks, or a hard break.
     let private inlineNode (chip: ContentRef -> TemplateResult) (node: Node) : TemplateResult =
         if nodeIsText node then

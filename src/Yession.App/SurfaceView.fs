@@ -331,6 +331,7 @@ module SurfaceView =
                 target |> Option.iter (fun path -> edit path (JArray (List.map JString next)))
             let role = if many then "checkbox" else "radio"
             let still = frozen canvas
+            let pictures = options |> List.choose (fun o -> o.Image |> Option.bind RichText.imageOf)
             let option (o: ChoiceOption) =
                 let on = Set.contains o.Value chosen
                 match o.Image |> Option.bind RichText.imageOf with
@@ -338,11 +339,14 @@ module SurfaceView =
                     let face = if on then Style.surfaceTileChosen else Style.surfaceTile
                     let press = Ev(fun _ -> if not still then toggle o.Value ())
                     html $"""
-                        <button type="button" role="{role}" aria-checked="{flag on}" aria-disabled="{flag still}"
-                                class="{face}" data-surface-choice="{o.Value}" @click={press}>
-                          {RichText.thumbnail ref}
-                          <span class="{Style.surfaceChoiceLabel}">{textIn scope o.Label}</span>
-                        </button>"""
+                        <div class="{Style.surfaceTileCell}">
+                          <button type="button" role="{role}" aria-checked="{flag on}" aria-disabled="{flag still}"
+                                  class="{face}" data-surface-choice="{o.Value}" @click={press}>
+                            {RichText.thumbnail ref}
+                            <span class="{Style.surfaceChoiceLabel}">{textIn scope o.Label}</span>
+                          </button>
+                          {RichText.opener pictures ref}
+                        </div>"""
                 | None -> choiceRow canvas role on (Some o.Value) (textIn scope o.Label) (toggle o.Value)
             let pictured = options |> List.exists (fun o -> o.Image |> Option.bind RichText.imageOf |> Option.isSome)
             let listClass = if pictured then Style.surfaceTiles else Style.surfaceChoices
