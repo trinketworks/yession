@@ -163,7 +163,7 @@ module RichText =
     let opener (together: ContentRef list) (ref: ContentRef) : TemplateResult =
         let url = RelativeUrl.inDocument DocumentBase.shell (SessionRoute.relative (SessionRoute.Content ref))
         let set = together |> List.map ContentRef.value |> String.concat " "
-        html $"""<a class="{Style.surfaceTileOpen}" href="{url}" download="{ContentName.ofRef ref}" aria-label="{Dom.Text.openPicture}" data-content="{ContentRef.value ref}" data-gallery="{set}">⤢</a>"""
+        html $"""<a class="{Style.surfaceTileOpen}" href="{url}" download="{ContentName.ofRef ref}" aria-label="{Dom.Text.openPicture}" data-content="{ContentRef.value ref}" data-gallery="{set}">{Icon.expand}</a>"""
 
     /// One inline node — a text run under its marks, or a hard break.
     let private inlineNode (chip: ContentRef -> TemplateResult) (node: Node) : TemplateResult =

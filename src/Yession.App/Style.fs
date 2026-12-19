@@ -4097,13 +4097,21 @@ module Style =
     /// stand in, and the words must start on the rail whatever the agent put first. Its box is
     /// one line of the HEADING step (`text-heading` sets the `1lh` the face measures by), the
     /// step a surface's question is at.
-    let surfaceWay = cls [ askWay; "absolute top-0 left-8 max-md:left-4 wide:left-0 text-heading" ]
+    ///
+    /// Not `askWay`: its phone margins pull a 44px box up round an in-flow line, and on an
+    /// absolutely placed box they only moved the glyph above the question's middle. Here the
+    /// 44px box is centred on the line by `top`, so the glyph shares the question's middle.
+    let surfaceWay =
+        cls [ "absolute top-0 left-8 max-md:left-4 wide:left-0 text-heading w-5 h-[1lh] shrink-0 translate-x-1.5 grid place-items-center bg-transparent border-0 cursor-pointer transition-colors"
+              "phone:w-11 phone:h-11 phone:-ml-3 phone:top-[calc((1lh-2.75rem)/2)] phone:translate-x-0"
+              "text-ink-faint hover:text-ink"; focusRing ]
     /// The surface's actions, pinned under what scrolls (`SurfaceView.view`), as the card's
     /// are (`askActions`). On the reading rail rather than the card's edge, because a surface's
     /// buttons are the agent's words set as buttons and start where its question starts. The
     /// scroll's own foot is the gap above them.
     let surfaceActions = cls [ askInset; "shrink-0 pb-6 phone:pb-4" ]
-    let surfaceActionsLine = "min-w-0"
+    /// A lone button fills the line, so one verb is one full-width target.
+    let surfaceActionsLine = "min-w-0 [&>button]:w-full"
     /// Who answered, while the answer waits on the agent: the status voice the card's own
     /// waits speak in (`statusWait`), under the button that gave it. Two halves — who answered,
     /// and the agent waited on — each with its author's mark, a dot between them on one line.
@@ -4201,7 +4209,7 @@ module Style =
     let surfaceTileChosen = cls [ surfaceTileBase; "border-blue" ]
     let surfaceTileImage = "block w-full h-32 object-cover touch-pan-x touch-pan-y"
     let surfaceTileCell = "relative min-w-0 grid"
-    let surfaceTileOpen = "absolute top-1 right-1 w-8 h-8 grid place-items-center bg-surface-2 text-body border border-transparent"
+    let surfaceTileOpen = "absolute top-2 right-2 w-8 h-8 grid place-items-center bg-surface-2/80 text-ink border border-transparent"
 
     /// A component this renderer does not draw yet, said rather than silently dropped.
     let surfaceUnsupported = surfaceCaption
