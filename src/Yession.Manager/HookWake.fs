@@ -67,6 +67,19 @@ module HookWake =
             && Set.contains wake.As candidate.GrantedOffline
             && DeliveryFilter.matches wake.Filter lookup)
 
+    /// The doorbells this delivery matches but cannot ring, each with why: its person is not a
+    /// member of the session, or has no offline grant that covers it. The watch behind such a
+    /// doorbell is dead while its person is away, and nothing else says so.
+    let lapsed (lookup: FieldPath -> string option) (candidate: WakeCandidate) : (HookWake * string) list =
+        candidate.Wakes
+        |> List.filter (fun wake -> DeliveryFilter.matches wake.Filter lookup)
+        |> List.choose (fun wake ->
+            if not (Set.contains wake.As candidate.Members) then
+                Some (wake, "is not a member of the session")
+            elif not (Set.contains wake.As candidate.GrantedOffline) then
+                Some (wake, "has no offline grant that covers the session")
+            else None)
+
     /// The stopped sessions one delivery starts, in the order given, at most
     /// `launchesPerDelivery` of them.
     let ringing (lookup: FieldPath -> string option) (candidates: WakeCandidate list) : SessionId list =

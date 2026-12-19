@@ -1093,26 +1093,36 @@ let createWithUi
         match secretStore with
         | None -> ()
         | Some store ->
-            state.Sessions
-            |> List.filter (fun record ->
-                let key = SessionId.value record.SessionId
-                record.ArchivedAt.IsNone
-                && not (List.isEmpty record.Wakes)
-                && not (Map.containsKey key children)
-                && not (Map.containsKey key launching))
-            |> List.map (fun record ->
-                { Session = record.SessionId
-                  Wakes = record.Wakes
-                  Members = record.Members
-                  GrantedOffline =
-                    offlineGrantedTo store.Offline record.SessionId record.Members
-                    |> Set.toList
-                    |> List.choose (fun connection ->
-                        match connection.Scope with
-                        | UserScope owner -> Some owner
-                        | SessionScope _ | LocalScope -> None)
-                    |> Set.ofList })
-            |> HookWake.ringing lookup
+            let candidates =
+                state.Sessions
+                |> List.filter (fun record ->
+                    let key = SessionId.value record.SessionId
+                    record.ArchivedAt.IsNone
+                    && not (List.isEmpty record.Wakes)
+                    && not (Map.containsKey key children)
+                    && not (Map.containsKey key launching))
+                |> List.map (fun record ->
+                    { Session = record.SessionId
+                      Wakes = record.Wakes
+                      Members = record.Members
+                      GrantedOffline =
+                        offlineGrantedTo store.Offline record.SessionId record.Members
+                        |> Set.toList
+                        |> List.choose (fun connection ->
+                            match connection.Scope with
+                            | UserScope owner -> Some owner
+                            | SessionScope _ | LocalScope -> None)
+                        |> Set.ofList })
+            // A doorbell that can no longer ring fails where nobody looks, so say it here.
+            for candidate in candidates do
+                for wake, why in HookWake.lapsed lookup candidate do
+                    eprintfn
+                        "[doorbell] warning: a delivery matched doorbell %s of stopped session %s, but did not start it: %s %s"
+                        wake.Id
+                        (SessionId.value candidate.Session)
+                        (UserId.value wake.As)
+                        why
+            HookWake.ringing lookup candidates
             |> List.iter (fun sessionId -> wakeSession.Value sessionId)
 
     // The hook relay: the Manager's own hook endpoints, and the filters sessions declared
