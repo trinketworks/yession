@@ -56,6 +56,8 @@ their Claude, which is what working while they are away needs.
 ## Consequences
 
 - A session the reaper stopped stays stopped until somebody opens it. A grant helps a session
-  that is running, or one that restarts while work is under way.
+  that is running, or one that restarts while work is under way. Superseded where hooks are
+  declared: a delivery can start it
+  ([2026-12-19](2026-12-19-a-hook-delivery-can-start-a-stopped-session.md)).
 - An older v2 build reads the file and drops the grant on its next save, which reads as off.
 - What a session does for an absent person is attributed to them, as before.
