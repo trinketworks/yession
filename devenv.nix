@@ -63,8 +63,8 @@ in
   # an agent stopping a scratch Manager there fell back to walking /proc by hand (session
   # NR5KB8B5). macOS has its own, which the store's would shadow for no gain.
   #
-  # apm-cli deploys the skills apm.yml declares into .claude/ and checks them for drift (the
-  # `agents` verb). It is nixpkgs' own build, so `apm.lock.yaml` records that version, and a
+  # apm-cli generates the agent files (skills, rules, AGENTS.md) from .apm/ and apm.yml, and
+  # checks them for drift (the `agents` verb). It is nixpkgs' own build, so `apm.lock.yaml` records that version, and a
   # nixpkgs bump that moves it is followed by `agents --install`.
   #
   # jq parses the payload of the PreToolUse hook (.claude/direct-tool-hook.sh). The harness runs
@@ -297,7 +297,7 @@ ${lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
   scripts.lint.exec = ''exec dotnet fsi tasks.fsx lint'';
   # npm's advisories against the production tree, less audit-exceptions.json: a pr.yaml step.
   scripts.audit.exec = ''exec dotnet fsi tasks.fsx audit'';
-  # The agent files apm deployed, against apm.lock.yaml: a pr.yaml step.
+  # The agent files apm generates, against their sources in .apm/: a pr.yaml step.
   scripts.agents.exec = ''exec dotnet fsi tasks.fsx agents "$@"'';
   # lint and check at once, each line marked with its side: pr.yaml's `test` job.
   scripts."pr-gate".exec = ''exec dotnet fsi tasks.fsx pr-gate "$@"'';

@@ -132,12 +132,12 @@ jobs:
       # request on a commit that did not change, which is the point, and lint stays offline.
       - name: Audit the production npm tree
         run: devenv shell -- audit
-      # The skills apm deployed into `.claude/` against the hashes `apm.lock.yaml` records
-      # (tasks.fsx's `agents` says why). A deployed copy someone edited by hand, or a source edited
+      # The agent files apm generates from `.apm/` (skills, rules, each AGENTS.md) against their
+      # sources (tasks.fsx's `agents` says why). A copy someone edited by hand, or a source edited
       # without `agents --install`, fails here. Its own step and not part of `lint`, because the
       # replay fetches each remote dependency again. The token lifts GitHub's anonymous rate limit
       # on those fetches.
-      - name: The agent files match apm.lock.yaml
+      - name: The agent files match their sources in .apm
         run: devenv shell -- agents
         env:
           GITHUB_TOKEN: ${{ github.token }}

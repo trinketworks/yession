@@ -3545,27 +3545,61 @@ let audit () =
         exit 1
     printfn "audit: no advisory outside audit-exceptions.json"
 
-// --- agents: the skills apm deploys, against the lock it wrote ---------------------------------
+// --- agents: the agent files apm generates, against their sources --------------------------------
 //
-// `apm.yml` declares the skills this repository's coding agents load, and apm deploys each into
-// `.claude/skills/` and records a hash of every file it wrote in `apm.lock.yaml`. A deployed copy
-// is generated: an edit to it, or to a source in `.apm/skills/` without a redeploy, leaves the
-// tree and the lock apart, and the agent in this checkout reads a skill no review saw. `apm audit
-// --ci` replays the lock into a scratch folder and fails on any file that differs from it, so the
-// PR gate runs this, and `--install` is the redeploy that clears it.
+// `.apm/` holds the sources of this repository's agent files, and `apm.yml` names the packages
+// beside them. `apm install` deploys the skills into `.claude/skills/` and `.agents/skills/` and
+// the instructions into `.claude/rules/`, and records a hash of every file it wrote in
+// `apm.lock.yaml`. `apm compile --target agents` writes the instructions into each `AGENTS.md`,
+// which a Yession session reads from a checkout. Every one of them is generated: an edit to a
+// copy, or to a source without a redeploy, leaves the two apart, and the agent in this checkout
+// reads text no review saw. So the PR gate runs this, and `--install` is what clears it.
+//
+// Two checks, because apm has one for each half. `apm audit --ci` replays the lock and fails on
+// a deployed file that differs from it. It does not look at `AGENTS.md`, which compile writes and
+// the lock does not record, so this compiles them again and compares the result with the tree,
+// then puts the tree back: a check that rewrote files would hide the drift it found.
 //
 // apm is nixpkgs' (devenv.nix). Not part of `lint`: the replay fetches each remote dependency
 // again, and lint judges the source alone.
 let agents (args: string list) =
     let apm (arguments: string list) = exec "apm" arguments
+    let compile () = apm [ "compile"; "--target"; "agents" ]
+    // Every AGENTS.md git would commit, with its text, or None for one that is not there.
+    let agentsMds () =
+        run "git" [ "ls-files"; "--cached"; "--others"; "--exclude-standard"; "--"; ":(glob)**/AGENTS.md" ]
+        |> fun listed -> listed.Split ('\n', StringSplitOptions.RemoveEmptyEntries)
+        |> Array.map (fun path ->
+            let full = Path.Combine (repoRoot, path)
+            path, (if File.Exists full then Some (File.ReadAllText full) else None))
+        |> Map.ofArray
+    let refuse (what: string) =
+        // An exit, not a `failwith`: apm's report above is the finding, and a stack trace would bury it.
+        eprintfn
+            "agents: %s. Edit the source in `.apm/` (or the package `apm.yml` names), never a generated copy, then run `agents --install` and commit what it changes."
+            what
+        exit 1
     match args with
     | [] ->
-        try apm [ "audit"; "--ci" ] with ChildFailed _ ->
-            // An exit, not a `failwith`: apm's table above is the finding, and a stack trace would bury it.
-            eprintfn
-                "agents: the agent files differ from apm.lock.yaml. Edit a skill at its source (`.apm/skills/`, or the package `apm.yml` names), never its copy in `.claude/`, then run `agents --install` and commit what it changes."
-            exit 1
-    | [ "--install" ] -> apm [ "install" ]
+        try apm [ "audit"; "--ci" ] with ChildFailed _ -> refuse "the deployed agent files differ from apm.lock.yaml"
+        let before = agentsMds ()
+        compile ()
+        let after = agentsMds ()
+        let stale =
+            Set.union (before |> Map.keys |> Set.ofSeq) (after |> Map.keys |> Set.ofSeq)
+            |> Set.filter (fun path -> Map.tryFind path before |> Option.flatten <> (Map.tryFind path after |> Option.flatten))
+        for path, text in Map.toSeq before do
+            let full = Path.Combine (repoRoot, path)
+            match text with
+            | Some text -> File.WriteAllText (full, text)
+            | None -> ()
+        for path in after |> Map.keys do
+            if not (before.ContainsKey path) then File.Delete (Path.Combine (repoRoot, path))
+        if not stale.IsEmpty then
+            refuse (sprintf "%s differ%s from what .apm/instructions compiles to" (String.concat ", " stale) (if stale.Count = 1 then "s" else ""))
+    | [ "--install" ] ->
+        apm [ "install" ]
+        compile ()
     | _ -> failwith "agents [--install]"
 
 // --- pr-gate: lint and check at once ----------------------------------------------------------
@@ -4101,7 +4135,7 @@ let rec private verbs () : Verb list =
       { Name = "lint"; Summary = "actionlint, then the F# analyzers"; Run = fun _ -> withBuildSlot "lint" lint }
       { Name = "audit"; Summary = "fail on an npm advisory against the production tree not in audit-exceptions.json"; Run = fun _ -> audit () }
       { Name = "agents"
-        Summary = "fail when the agent files apm deployed differ from apm.lock.yaml. [--install] redeploys them"
+        Summary = "fail when an agent file apm generates differs from its source in .apm/. [--install] regenerates them"
         Run = agents }
       { Name = "pr-gate"
         Summary = "run lint and check at once, each line marked with its side. Takes check's args"
