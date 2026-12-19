@@ -440,6 +440,11 @@ module SurfaceView =
                         let inside = Set.add bodyId ancestors
                         let above = { column with Kind = ComponentKind.Column (ChildList.Static (List.truncate (List.length ids - 1) ids), justify, align) }
                         drawComponent canvas inside above scope, Some (drawComponent canvas (Set.add last inside) row scope)
+                    // A lone primary button last in the column is the submit: pinned too.
+                    | Some ({ Kind = ComponentKind.Button (_, Some ButtonVariant.Primary, _, _) } as button) ->
+                        let inside = Set.add bodyId ancestors
+                        let above = { column with Kind = ComponentKind.Column (ChildList.Static (List.truncate (List.length ids - 1) ids), justify, align) }
+                        drawComponent canvas inside above scope, Some (drawComponent canvas (Set.add last inside) button scope)
                     | _ -> draw canvas ancestors bodyId scope, None
                 | _ -> draw canvas ancestors bodyId scope, None
             // The blue lead says "waiting on you". An answered surface waits on the agent, so
@@ -485,7 +490,7 @@ module SurfaceView =
                     <div class="{Style.surfaceFrame}">
                       <button type="button" class="{Style.surfaceWay}" data-surface-fold
                               aria-label="{Dom.Text.surfaceFoldLabel}" title="{Dom.Text.surfaceFoldLabel}"
-                              @click={Ev(fun _ -> dispatch (FoldSurfaceMsg surfaceId))}>{Icon.close}</button>
+                              @click={Ev(fun _ -> dispatch (FoldSurfaceMsg surfaceId))}>{Icon.caret}</button>
                       {content}
                     </div>
                   </div>
