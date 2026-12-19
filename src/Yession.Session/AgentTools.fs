@@ -1105,7 +1105,7 @@ module AgentTools =
 
           tool
               "edit_gallery"
-              "Put artifacts into a named gallery, or take some out. The people here page through a gallery in their side pane. A gallery with nothing left in it is gone. Give each item as an artifact address, as open_tab takes one. Adding what is already in, or removing what is not, is not an error."
+              "Put artifacts into a named gallery, or take some out. The people here page through a gallery in their side pane. A gallery with nothing left in it is gone. A line in a message that holds only `gallery:` and its name shows the gallery as pictures. Give each item as an artifact address, as open_tab takes one. Adding what is already in, or removing what is not, is not an error."
               (toolArgs {
                   let! name = ToolArgs.text "name" "what the gallery is called, e.g. \"before and after\". The same name reaches the same gallery"
                   and! add = ToolArgs.textList "add" "artifact addresses to put in, in order. Omit it to only remove"
