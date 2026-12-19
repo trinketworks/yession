@@ -294,8 +294,19 @@ let private viewTests =
             Expect.isTrue (pinned > page.IndexOf "Ready?") "the actions follow the question"
             Expect.isTrue (pinned < page.IndexOf "data-surface-component=\"go\"") "and hold the button"
 
-        testCase "a column ending in anything but buttons pins nothing" <| fun () ->
-            Expect.isFalse ((render (withSurface (choiceSurface []))).Contains "data-surface-actions") "a lone button is content"
+        testCase "a column ending in a lone primary button pins it" <| fun () ->
+            let page = render (withSurface (choiceSurface []))
+            let pinned = page.IndexOf "data-surface-actions"
+            Expect.isTrue (pinned > page.IndexOf "data-surface-component=\"choice\"") "the actions follow the choice"
+            Expect.isTrue (pinned < page.IndexOf "data-surface-component=\"submit\"") "and hold the submit"
+
+        testCase "a column ending in a lone button that is not primary pins nothing" <| fun () ->
+            let components =
+                [ plain "root" (ComponentKind.Column (Static [ "question"; "go" ], None, None))
+                  plain "question" (ComponentKind.Text (Literal "Ready?", None))
+                  plain "go" (ComponentKind.Button ("goLabel", None, Action.Event ("go", []), []))
+                  plain "goLabel" (ComponentKind.Text (Literal "Go", None)) ]
+            Expect.isFalse ((render (withSurface (surfaceOf components []))).Contains "data-surface-actions") "a lone plain button is content"
 
         testCase "a surface whose root has not arrived is not drawn" <| fun () ->
             let rootless = choiceComponents |> List.filter (fun c -> c.Id <> "root")
