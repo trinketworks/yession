@@ -4192,7 +4192,7 @@ module Style =
     let private surfaceTileBase = "flex flex-col text-left min-w-0 overflow-hidden border-2 bg-surface-2 cursor-pointer"
     let surfaceTile = cls [ surfaceTileBase; "border-transparent" ]
     let surfaceTileChosen = cls [ surfaceTileBase; "border-blue" ]
-    let surfaceTileImage = "block w-full h-32 object-cover"
+    let surfaceTileImage = "block w-full h-32 object-cover touch-pan-x touch-pan-y"
     let surfaceTileCell = "relative min-w-0 grid"
     let surfaceTileOpen = "absolute top-1 right-1 w-8 h-8 grid place-items-center bg-surface-2 text-body border border-transparent"
 

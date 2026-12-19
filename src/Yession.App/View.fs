@@ -3470,6 +3470,40 @@ module View =
               </span>
             </button>"""
 
+    /// A press on a content link or picture shows the file in the pane instead of leaving the
+    /// page. Delegated, because the link is a pure template: the timeline binds it, and so
+    /// does the ask slot, where an agent's surface draws its pictures.
+    ///
+    /// What it does NOT intercept is as deliberate: a modified or middle click is the
+    /// reader asking the browser for the file in their own way, and a chip for something
+    /// the pane cannot draw is a download — the chip's mark already promised which, so
+    /// letting the `<a>` do its job keeps the two answers the same one.
+    let private contentOpened (dispatch: ClientMsg -> unit) (mouse: Browser.Types.MouseEvent) =
+        let plain = not (mouse.ctrlKey || mouse.metaKey || mouse.shiftKey || mouse.altKey) && mouse.button = 0.0
+        let hooked =
+            EventTargets.asElement mouse.target
+            |> Option.bind (fun target -> target.closest ("[" + Dom.Hooks.content + "]"))
+        match hooked |> Option.filter (fun _ -> plain) with
+        | None -> ()
+        | Some el ->
+            match ContentRef.create (el.getAttribute Dom.Hooks.content) with
+            | Error _ -> ()
+            | Ok ref ->
+                match ContentName.kind ref with
+                | ContentKind.Download -> ()
+                | ContentKind.Image _
+                | ContentKind.Markdown ->
+                    mouse.preventDefault ()
+                    let together =
+                        match el.getAttribute Dom.Hooks.gallery |> Option.ofObj with
+                        | None -> []
+                        | Some paths ->
+                            paths.Split ([| ' ' |], System.StringSplitOptions.RemoveEmptyEntries)
+                            |> Array.choose (fun path -> ContentRef.create path |> Result.toOption)
+                            |> List.ofArray
+                    dispatch (PaneGalleryMsg together)
+                    dispatch (OpenPreviewMsg (Preview.ofSubject (PreviewSubject.Content ref)))
+
     /// The ask slot above the composer: every question waiting on this reader (`ClientModel.asks`),
     /// oldest first. The front one stands as its card and the rest as a line each above it, so
     /// each is one press from the front and no two cards ever stand with two buttons that commit.
@@ -3495,7 +3529,7 @@ module View =
                         SurfaceView.view dispatch (model.Asked |> Map.toList |> List.map snd) answered model.Galleries surfaceId surface
                     | None -> Lit.nothing
             let behind = ClientModel.asks model |> List.filter (fun ask -> Ask.key ask <> Ask.key front)
-            html $"""<div class="{Style.askStack}" data-ask-stack>{behind |> List.map (askLine dispatch model)}{card}</div>"""
+            html $"""<div class="{Style.askStack}" data-ask-stack @click={Ev(Events.mouse (contentOpened dispatch))} @touchstart={Ev(Events.touch PinchZoom.started)} @touchmove={Ev(Events.touch PinchZoom.moved)} @touchend={Ev(Events.touch PinchZoom.ended)} @touchcancel={Ev(Events.touch PinchZoom.ended)}>{behind |> List.map (askLine dispatch model)}{card}</div>"""
 
     /// Who did something, as the transcript heads what they said: their square and their name
     /// in the caps voice, the agent's in blue. One face wherever an author heads what follows —
@@ -4962,31 +4996,7 @@ module View =
         // reader asking the browser for the file in their own way, and a chip for something
         // the pane cannot draw is a download — the chip's mark already promised which, so
         // letting the `<a>` do its job keeps the two answers the same one.
-        let contentOpen (mouse: Browser.Types.MouseEvent) =
-            let plain = not (mouse.ctrlKey || mouse.metaKey || mouse.shiftKey || mouse.altKey) && mouse.button = 0.0
-            let hooked =
-                EventTargets.asElement mouse.target
-                |> Option.bind (fun target -> target.closest ("[" + Dom.Hooks.content + "]"))
-            match hooked |> Option.filter (fun _ -> plain) with
-            | None -> ()
-            | Some el ->
-                match ContentRef.create (el.getAttribute Dom.Hooks.content) with
-                | Error _ -> ()
-                | Ok ref ->
-                    match ContentName.kind ref with
-                    | ContentKind.Download -> ()
-                    | ContentKind.Image _
-                    | ContentKind.Markdown ->
-                        mouse.preventDefault ()
-                        let together =
-                            match el.getAttribute Dom.Hooks.gallery |> Option.ofObj with
-                            | None -> []
-                            | Some paths ->
-                                paths.Split ([| ' ' |], System.StringSplitOptions.RemoveEmptyEntries)
-                                |> Array.choose (fun path -> ContentRef.create path |> Result.toOption)
-                                |> List.ofArray
-                        dispatch (PaneGalleryMsg together)
-                        dispatch (OpenPreviewMsg (Preview.ofSubject (PreviewSubject.Content ref)))
+        let contentOpen = contentOpened dispatch
         // `tabindex="-1"`: never a Tab stop, but somewhere for focus to land when the jump
         // control that brought the reader here goes away under their hand (`composerTray`).
         let tail = TailSurface.key TailSurface.Conversation
