@@ -4090,7 +4090,9 @@ module Style =
     /// drew is arbitrary nesting, so no block of it can be trusted to spend it itself. The
     /// first letter of the question lands where the card's question and every message body
     /// start. `relative`, because the way out hangs in the gutter this opens (`surfaceWay`).
-    let surfaceFrame = cls [ "relative min-w-0"; askInset ]
+    let surfaceFrame =
+        cls [ "relative min-w-0"; askInset
+              "has-[>button+*>[role=heading]:first-child]:[&>button]:text-heading" ]
     /// The way out, in the GUTTER on the question's line, as the card's × is (`askWay`): grey,
     /// because blue is spent on what the surface asks of you and leaving is not it. Hung there
     /// rather than laid out, because the column it stands in is the column the choices' ticks
@@ -4102,7 +4104,7 @@ module Style =
     /// absolutely placed box they only moved the glyph above the question's middle. Here the
     /// 44px box is centred on the line by `top`, so the glyph shares the question's middle.
     let surfaceWay =
-        cls [ "absolute top-0 left-8 max-md:left-4 wide:left-0 text-heading w-5 h-[1lh] shrink-0 translate-x-1.5 grid place-items-center bg-transparent border-0 cursor-pointer transition-colors"
+        cls [ "absolute top-0 left-8 max-md:left-4 wide:left-0 text-body w-5 h-[1lh] shrink-0 translate-x-1.5 grid place-items-center bg-transparent border-0 cursor-pointer transition-colors"
               "phone:w-11 phone:h-11 phone:-ml-3 phone:top-[calc((1lh-2.75rem)/2)] phone:translate-x-0"
               "text-ink-faint hover:text-ink"; focusRing ]
     /// The surface's actions, pinned under what scrolls (`SurfaceView.view`), as the card's
