@@ -631,6 +631,16 @@ The last section holds trust boundaries as sharp as the first section's.
   - **Endpoints need a durable secret store**, because the signing secret derives from its KEK.
     The boot refuses them on an ephemeral store, instead of a secret that silently stops working
     inbound at the next restart.
+- **A delivery starts a stopped session only where hooks reach the Manager**
+  ([ADR](decisions/2026-12-19-a-hook-delivery-can-start-a-stopped-session.md)). Accepted:
+  - **A polling-only deployment does not start one.** Without a declared endpoint that the
+    provider posts to, a reaped session with a watch under way sleeps until somebody opens it.
+    A Manager timer that starts sessions to look would cover it, at a launch per look.
+  - **The agent's turn needs Claude offline too.** A start runs the looks on the watcher's
+    offline grant for GitHub. Without the same person's Claude grant, the change reaches the
+    timeline and the roster, and the turn waits for somebody to open the session.
+  - **Checks ring through `check_suite` only.** A commit status (the legacy API) rings nothing,
+    as it announces nothing (below, "Check runs only").
 - **The Manager is practically a singleton.** Data directories are per-instance and session ports
   are OS-assigned. But two Managers over the SAME data directory are not supported: there is no
   lock until the SQLite move. The UI's fixed default port means a second instance must

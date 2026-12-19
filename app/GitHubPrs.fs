@@ -8,8 +8,8 @@ module Yession.Host.GitHubPrs
 // (`openOver`: the list that keeps a repeated ask a question, then the create), the query
 // and three mutations that merge one (`mergeOver`), the two that take it back
 // (`unmergeOver`), the one that undrafts it (`readyOver`), the one that drafts it again
-// (`draftOver`) and the query that lists a repo's (`listOver`) — and the one field path a
-// delivery names its repo at. The cadence, the ETag bookkeeping, the verbs and
+// (`draftOver`) and the query that lists a repo's (`listOver`) — and the field paths a
+// delivery names its repo, pull request and head commit at. The cadence, the ETag bookkeeping, the verbs and
 // the query are provider-neutral and live in `PrWatches.fs`; a second forge is a second copy
 // of this file, not a second poller.
 
@@ -1011,9 +1011,10 @@ let readyOver (apiBase: string) (spending: Spending) : ReadyPr =
 
 /// Where a delivery carries the repository it concerns.
 ///
-/// THE one provider-shaped string this feature puts in front of the Manager — and it goes
-/// there as DATA, inside a filter the Manager stores and compares without ever knowing what
-/// it means. That is the whole trade: the Manager relays, this file knows.
+/// One of the three provider-shaped strings this feature puts in front of the Manager, with
+/// the two the doorbells add below — and they go there as DATA, inside a filter the Manager
+/// stores and compares without ever knowing what it means. That is the whole trade: the
+/// Manager relays, this file knows.
 let repoPath : FieldPath =
     match FieldPath.create "body.repository.full_name" with
     | Ok path -> path
@@ -1045,53 +1046,139 @@ module PrHooks =
         { Apply = fun _ -> ()
           RepoOf = fun _ -> None }
 
-/// Build the reconciler over the Manager's hook control leg.
+/// The subscriptions held for a set of keys, reconciled against the set wanted now: what
+/// `hooks` and `wakes` both are, over different keys. `Apply` subscribes each key that is
+/// new and drops each that went; the answer to `KeyOf` is read from what this holds.
 ///
-/// Every failure here is logged and dropped, deliberately: a subscription that could not be
-/// made costs latency and nothing else, because the poll still runs. Failing the watch over
-/// it would make an optional accelerator a required dependency.
-let hooks
-    (subscribe: DeliveryFilter -> Async<Result<string, string>>)
+/// Every failure is logged and dropped, deliberately: a subscription that could not be made
+/// costs latency and nothing else, because the poll still runs. Failing the watch over it
+/// would make an optional accelerator a required dependency.
+type private Held<'Key> =
+    { Apply : 'Key list -> unit
+      KeyOf : string -> 'Key option }
+
+let private held
+    (describe: 'Key -> string)
+    (subscribe: 'Key -> Async<Result<string, string>>)
     (unsubscribe: string -> Async<Result<bool, string>>)
-    : PrHooks =
+    : Held<'Key> =
 
     // `None` is claimed-but-not-yet-acknowledged: the slot is taken synchronously so a
     // second reconcile arriving before the Manager answers cannot subscribe twice.
-    let mutable held : (RepoRef * string option) list = []
+    let mutable held : ('Key * string option) list = []
 
     { Apply =
-        fun repos ->
-            let wanted = List.distinct repos
-            for repo in wanted do
-                if held |> List.exists (fun (r, _) -> r = repo) |> not then
-                    held <- held @ [ repo, None ]
+        fun keys ->
+            let wanted = List.distinct keys
+            for key in wanted do
+                if held |> List.exists (fun (k, _) -> k = key) |> not then
+                    held <- held @ [ key, None ]
                     Async.StartImmediate (
                         async {
-                            match! subscribe (filterFor repo) with
+                            match! subscribe key with
                             | Ok id ->
-                                held <- held |> List.map (fun (r, current) -> if r = repo then r, Some id else r, current)
+                                held <- held |> List.map (fun (k, current) -> if k = key then k, Some id else k, current)
                             | Error e ->
-                                eprintfn "hook subscription for %s failed. The session polls the repo instead. Reason: %s" (RepoRef.value repo) e
-                                held <- held |> List.filter (fun (r, _) -> r <> repo)
+                                eprintfn "hook subscription for %s failed. The session polls instead. Reason: %s" (describe key) e
+                                held <- held |> List.filter (fun (k, _) -> k <> key)
                         })
-            for repo, id in held |> List.filter (fun (r, _) -> not (List.contains r wanted)) do
-                held <- held |> List.filter (fun (r, _) -> r <> repo)
+            for key, id in held |> List.filter (fun (k, _) -> not (List.contains k wanted)) do
+                held <- held |> List.filter (fun (k, _) -> k <> key)
                 match id with
                 | Some subscriptionId ->
                     Async.StartImmediate (
                         async {
                             match! unsubscribe subscriptionId with
                             | Ok _ -> ()
-                            | Error e -> eprintfn "dropping hook subscription for %s failed: %s" (RepoRef.value repo) e
+                            | Error e -> eprintfn "dropping hook subscription for %s failed: %s" (describe key) e
                         })
-                // Unwatched before the Manager answered: the id to drop does not exist yet,
-                // so the subscription outlives the watch until the launch ends and the
-                // Manager drops everything under its secret. Rare, and bounded by that.
+                // Dropped before the Manager answered: the id to drop does not exist yet,
+                // so the subscription outlives what wanted it. A launch's ordinary
+                // subscription goes when the launch ends. A doorbell goes when the next
+                // launch is up, which replaces them all. Rare, and bounded by that.
                 | None -> ()
-      RepoOf =
+      KeyOf =
         fun id ->
             held
-            |> List.tryPick (fun (repo, current) -> if current = Some id then Some repo else None) }
+            |> List.tryPick (fun (key, current) -> if current = Some id then Some key else None) }
+
+/// Build the reconciler over the Manager's hook control leg.
+let hooks
+    (subscribe: DeliveryFilter -> Async<Result<string, string>>)
+    (unsubscribe: string -> Async<Result<bool, string>>)
+    : PrHooks =
+    let repos = held RepoRef.value (filterFor >> subscribe) unsubscribe
+    { Apply = repos.Apply
+      RepoOf = repos.KeyOf }
+
+// --- the doorbells -----------------------------------------------------------------------------
+// What starts this session while it is stopped, where the deployment takes hooks: a doorbell
+// the Manager keeps after this launch ends (`HookWake`). A ring carries nothing, and the
+// session's first look after it starts is the catch-up, so a doorbell only has to be narrow
+// enough that it rings for this session's own pull requests, and wide enough that it rings
+// for every change a watch announces.
+
+let private pathOf (raw: string) : FieldPath =
+    match FieldPath.create raw with
+    | Ok path -> path
+    | Error e -> failwithf "github path %s: %s" raw e
+
+/// Where a `pull_request`, `pull_request_review` or `pull_request_review_comment` delivery
+/// carries the number. These carry every change but the checks: a merge, a close, a reopen,
+/// a push, auto merge armed or disarmed, the queue taking or ejecting it, a draft flipped,
+/// and a review.
+let prNumberPath : FieldPath = pathOf "body.pull_request.number"
+
+/// Where a `check_suite` delivery names the commit it ran on. It names the pull request only
+/// in an array, which a path cannot index, so the head commit is what a doorbell matches.
+let checkSuiteHeadPath : FieldPath = pathOf "body.check_suite.head_sha"
+
+/// The doorbells one watched pull request asks for: its number, and while it is open and
+/// has been looked at, the head commit its checks run on. A push moves the head, rings the
+/// number's doorbell, and the next look declares the new head.
+let wakeFiltersFor (row: PrWatchRow) : DeliveryFilter list =
+    let repo = repoPath, RepoRef.value row.Pr.Repo
+    [ yield { Where = [ repo; prNumberPath, string row.Pr.Number ] }
+      match row.Snapshot with
+      | Some snapshot when snapshot.State = PrOpen -> yield { Where = [ repo; checkSuiteHeadPath, snapshot.HeadSha ] }
+      | Some _
+      | None -> () ]
+
+/// The doorbells this session holds, one for each filter and person.
+type PrWakes =
+    { /// Reconcile against the watches as the poller has them now: at boot, after every
+      /// watch or unwatch, and after every look, which is when a head commit moves.
+      Apply : PrWatchRow list -> unit }
+
+module PrWakes =
+
+    /// A session that leaves no doorbell: one with no control channel.
+    let none : PrWakes = { Apply = ignore }
+
+/// Build the doorbells over the Manager's hook control leg. A doorbell runs for the person
+/// whose watch it is, and a watch by a peer who is nobody's account leaves none: no grant of
+/// theirs could cover the session.
+let wakes
+    (subscribe: DeliveryFilter -> UserId -> Async<Result<string, string>>)
+    (unsubscribe: string -> Async<Result<bool, string>>)
+    : PrWakes =
+    let bells =
+        held
+            (fun (filter: DeliveryFilter, person) ->
+                sprintf
+                    "%s, for %s"
+                    (filter.Where |> List.map (fun (path, value) -> sprintf "%s=%s" (FieldPath.render path) value) |> String.concat " ")
+                    (UserId.value person))
+            (fun (filter, person) -> subscribe filter person)
+            unsubscribe
+    { Apply =
+        fun rows ->
+            rows
+            |> List.collect (fun row ->
+                match row.Watcher with
+                | Principal.User person -> wakeFiltersFor row |> List.map (fun filter -> filter, person)
+                | Principal.Peer _ -> [])
+            |> bells.Apply }
 
 // --- the agent tools: list_prs, create_pr, ready_pr, draft_pr, merge_pr, unmerge_pr, watch_pr,
 // unwatch_pr

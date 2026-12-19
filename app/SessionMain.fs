@@ -731,6 +731,16 @@ let private prHooks : GitHubPrs.PrHooks =
             (fun id -> ControlClient.unsubscribeHook url secret id)
     | None -> GitHubPrs.PrHooks.none
 
+/// The doorbells this session leaves with the Manager: what starts it while it is stopped,
+/// one for each watched pull request's number and head commit, for whoever's watch it is.
+let private prWakes : GitHubPrs.PrWakes =
+    match controlChannel with
+    | Some (url, secret) ->
+        GitHubPrs.wakes
+            (fun filter person -> ControlClient.subscribeHook url secret { Filter = filter; Wake = Some person })
+            (fun id -> ControlClient.unsubscribeHook url secret id)
+    | None -> GitHubPrs.PrWakes.none
+
 /// Reconcile BOTH halves from the same fold. The poller and the subscriptions answer to one
 /// source — the log's watches — so they cannot drift into a session that polls a repo it
 /// never subscribed to, or holds a subscription for a watch it stopped.
@@ -775,6 +785,7 @@ let private agentReport : Host.AgentReport option =
 let private reconcileWatches (watches: PrWatch list) =
     prWatchers.Apply watches
     prHooks.Apply (watches |> List.map (fun watch -> watch.Pr.Repo) |> List.distinct)
+    prWakes.Apply (prWatchers.Rows ())
     publishStatus ()
 
 // The session's named WorkSandboxes (Plan 15, stage 2). Built by the Host (it owns the
@@ -2074,6 +2085,9 @@ Async.StartImmediate (
         // timer so a PUSHED transition and a polled one are indistinguishable downstream by
         // construction rather than by two callers remembering to agree.
         let settle (moved: bool) =
+            // Every look, moved or not: a head commit can move without anything the query
+            // announces moving, and the doorbell for its checks has to follow it.
+            prWakes.Apply (prWatchers.Rows ())
             if moved then
                 queryRegistry.Invalidate PrWatches.queryName
                 publishStatus ()

@@ -3627,6 +3627,84 @@ let private prHookTests =
             Expect.equal (GitHubPrs.PrHooks.none.RepoOf "sub-1") None "polling is the whole mechanism there"
     ]
 
+let private prWakeTests =
+    let alice = UserId.create "alice" |> expect
+    let known : PrKnown = { State = PrOpen; Checks = ChecksPending; WayIn = PrWayIn.Idle; Mergeable = None; Draft = false }
+    let row (watcher: Principal) (snapshot: PrSnapshot option) : PrWatches.PrWatchRow =
+        { Pr = prOne
+          Watcher = watcher
+          Snapshot = snapshot
+          Known = known
+          Since = DateTimeOffset (2026, 8, 27, 12, 0, 0, TimeSpan.Zero)
+          Pushed = false
+          Health = None }
+    let byAlice = row (Principal.User alice)
+    let repo = GitHubPrs.repoPath, "octo/hello"
+    let numberBell : DeliveryFilter = { Where = [ repo; GitHubPrs.prNumberPath, "12" ] }
+    let headBell (sha: string) : DeliveryFilter = { Where = [ repo; GitHubPrs.checkSuiteHeadPath, sha ] }
+    /// The doorbells over a recorded control leg, minting ids in order.
+    let wakesOver () =
+        let subscribed = ResizeArray<DeliveryFilter * UserId> ()
+        let dropped = ResizeArray<string> ()
+        let wakes =
+            GitHubPrs.wakes
+                (fun filter person ->
+                    subscribed.Add (filter, person)
+                    async { return Ok (sprintf "wake-%d" subscribed.Count) })
+                (fun id ->
+                    dropped.Add id
+                    async { return Ok true })
+        wakes, subscribed, dropped
+
+    testList "pull request doorbells" [
+        testCase "an open pull request that was looked at rings on its number and on its head commit" <| fun () ->
+            Expect.equal
+                (GitHubPrs.wakeFiltersFor (byAlice (Some (snapshotOf PrOpen ChecksPending))))
+                [ numberBell; headBell "abc123" ]
+                "every change but the checks names the number, and a check suite names the commit"
+
+        testCase "a pull request not looked at yet rings on its number alone" <| fun () ->
+            Expect.equal (GitHubPrs.wakeFiltersFor (byAlice None)) [ numberBell ] "no head commit is known yet"
+
+        testCase "a merged pull request rings on its number alone" <| fun () ->
+            Expect.equal
+                (GitHubPrs.wakeFiltersFor (byAlice (Some (snapshotOf PrMerged ChecksGreen))))
+                [ numberBell ]
+                "its checks have nothing more to say"
+
+        testCase "each doorbell runs for the person whose watch it is" <| fun () ->
+            let wakes, subscribed, _ = wakesOver ()
+            wakes.Apply [ byAlice (Some (snapshotOf PrOpen ChecksPending)) ]
+            Expect.equal
+                (List.ofSeq subscribed)
+                [ numberBell, alice; headBell "abc123", alice ]
+                "both, as alice"
+
+        testCase "a watch by a peer who is nobody's account leaves no doorbell" <| fun () ->
+            let wakes, subscribed, _ = wakesOver ()
+            wakes.Apply [ row (Principal.Peer (PeerId.create "ada" |> expect)) (Some (snapshotOf PrOpen ChecksPending)) ]
+            Expect.isEmpty subscribed "no grant of theirs could cover the session"
+
+        testCase "a look that finds the same head subscribes nothing further" <| fun () ->
+            let wakes, subscribed, _ = wakesOver ()
+            let open' = byAlice (Some (snapshotOf PrOpen ChecksPending))
+            wakes.Apply [ open' ]
+            wakes.Apply [ open' ]
+            Expect.equal subscribed.Count 2 "a look runs every tick; it must be free"
+
+        testCase "a new head commit drops the old head's doorbell" <| fun () ->
+            let wakes, _, dropped = wakesOver ()
+            wakes.Apply [ byAlice (Some (snapshotOf PrOpen ChecksPending)) ]
+            wakes.Apply [ byAlice (Some { snapshotOf PrOpen ChecksPending with HeadSha = "def456" }) ]
+            Expect.equal (List.ofSeq dropped) [ "wake-2" ] "the old head's, and the number's stays"
+
+        testCase "an unwatched pull request drops its doorbells" <| fun () ->
+            let wakes, _, dropped = wakesOver ()
+            wakes.Apply [ byAlice (Some (snapshotOf PrOpen ChecksPending)) ]
+            wakes.Apply []
+            Expect.equal (Set.ofSeq dropped) (Set.ofList [ "wake-1"; "wake-2" ]) "both"
+    ]
+
 /// A stub of GitHub's REST API: one pull request and one set of check runs, each with a
 /// version that moves when a test changes it, served with an ETag and honouring
 /// `if-none-match` — because the 304 path is the one the real endpoints are held to.
@@ -5792,6 +5870,7 @@ let tests =
         githubTests
         prPollTests
         prHookTests
+        prWakeTests
         prAgentToolTests
         prListingTests
         Tag.needs "Broker service" [ Tag.Ports ] (fun () -> brokerTests)

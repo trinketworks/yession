@@ -609,6 +609,11 @@ channel (a connected peer, a running turn, a command, a non-empty queue, an open
   signs in again: invisible under `localhost`, a repeat redirect under `trusted-headers`.
 - A session that wedges after readiness is stopped as `NeverReported`, not diagnosed.
 
+A reap is not the end of a watched pull request where hooks are declared
+([§Webhooks](#webhooks)). The session leaves a doorbell for each watch, and a delivery about the
+pull request starts the session again while it is stopped, if its watcher's offline grant covers
+it. An operator's stop or archive takes the doorbells away.
+
 Reaping also gives rolling upgrades. Point `--spawn-bin` at a path that floats with your builds,
 and sessions upgrade as they idle out, without the Manager restart that evicts everybody. A
 [MAJOR](../AGENTS.md#versioning) version difference refuses the launch, since the control
@@ -962,8 +967,10 @@ Register an App (not an OAuth App), and:
   before each turn. With expiration off, the token is permanent, and nothing tells you which
   setting you registered.
 - **Point its webhook at `<YESSION_MANAGER_URL>/hooks/github`** if you declared a hook
-  endpoint ([§Webhooks](#webhooks)), with the secret the manager page shows. Without the hook,
-  polling still works. A hook only advances its clock.
+  endpoint ([§Webhooks](#webhooks)), with the secret the manager page shows, and subscribe it
+  to the **Pull request**, **Pull request review**, **Pull request review comment** and
+  **Check suite** events (Checks: read). Without the hook, polling still works. A hook
+  advances its clock, and starts a reaped session whose pull request moved.
 
 Then name the client id:
 
@@ -983,7 +990,10 @@ token, since it expires in hours and cannot rotate.
 
 The Manager takes signed deliveries and hands them to the sessions that asked, without reading
 them. A session declares a filter over paths, and the Manager matches it
-([ADR](decisions/2026-08-29-the-manager-relays-hooks-it-cannot-read.md)).
+([ADR](decisions/2026-08-29-the-manager-relays-hooks-it-cannot-read.md)). A session can also
+leave a doorbell: a filter the Manager keeps after the session stops. A delivery that matches
+one starts the session, at most four from one delivery
+([ADR](decisions/2026-12-19-a-hook-delivery-can-start-a-stopped-session.md)).
 
 ```sh
 yession-manager --webhook github --webhook 'linear=linear-signature:hex'
