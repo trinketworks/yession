@@ -268,9 +268,14 @@ module Relay =
 ///
 /// `notify` is the reverse leg keyed by control secret (`NotificationHub.NotifySecret`), so
 /// forwarding a delivery is the same push every other Manager→Session signal rides.
+///
+/// `ring` is handed every verified, readable delivery, as the lookup a filter reads, for the
+/// doorbells of stopped sessions (`HookWake`). Those are the Manager's durable state, not a
+/// launch's, so the relay holds none of them.
 let create
     (endpoints: HookEndpoint list)
     (notify: string -> SessionNotification -> unit)
+    (ring: (FieldPath -> string option) -> unit)
     (mintId: unit -> string)
     : Relay =
 
@@ -303,6 +308,7 @@ let create
                             notify
                                 subscription.Secret
                                 (WebhookDelivered (subscription.Id, endpoint.Name, headers, body))
+                    ring (Delivery.resolve delivery)
                     204
 
     { Endpoints = endpoints
@@ -374,6 +380,7 @@ let compose
     (specs: EndpointSpec list)
     (kek: unit -> Async<Result<string option, string>>)
     (notify: string -> SessionNotification -> unit)
+    (ring: (FieldPath -> string option) -> unit)
     (mintId: unit -> string)
     : Async<Result<Relay, string>> =
     async {
@@ -394,5 +401,5 @@ let compose
                          After a restart, the key would be different. So would every secret that \
                          an operator pasted into a provider. Run with a usable OS credential \
                          manager, or declare no endpoints."
-            | Ok (Some payload) -> return Ok (create (endpointsFor payload specs) notify mintId)
+            | Ok (Some payload) -> return Ok (create (endpointsFor payload specs) notify ring mintId)
     }

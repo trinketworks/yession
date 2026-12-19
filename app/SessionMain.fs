@@ -727,7 +727,7 @@ let private prHooks : GitHubPrs.PrHooks =
     match controlChannel with
     | Some (url, secret) ->
         GitHubPrs.hooks
-            (fun filter -> ControlClient.subscribeHook url secret filter)
+            (fun filter -> ControlClient.subscribeHook url secret { Filter = filter; Wake = None })
             (fun id -> ControlClient.unsubscribeHook url secret id)
     | None -> GitHubPrs.PrHooks.none
 

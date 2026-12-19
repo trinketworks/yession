@@ -39,7 +39,8 @@ let private record (id: string) (name: string) : SessionRecord =
       CreatedAt = DateTimeOffset (2026, 7, 15, 12, 0, 0, TimeSpan.Zero)
       DataDir = sprintf "sessions/%s" id
       ArchivedAt = None
-      Members = Set.empty }
+      Members = Set.empty
+      Wakes = [] }
 
 /// The moment an operator archived something, where a test needs one to be a value rather
 /// than a fact about now.
@@ -516,13 +517,14 @@ let private startControlServerOver
         // just made; nothing in the relay depends on them being unguessable.
         let mutable minted = 0
         let relay =
-            WebhookRelay.create endpoints hub.NotifySecret (fun () ->
+            WebhookRelay.create endpoints hub.NotifySecret ignore (fun () ->
                 minted <- minted + 1
                 sprintf "sub-%d" minted)
+        let subscribe secret (request: ControlWire.SubscribeHookRequest) = Ok (relay.Subscribe secret request.Filter)
         let handler (req: IncomingMessage) (res: ServerResponse) =
             if not (
                 WebhookRelay.tryHandle relay req res
-                || Control.tryHandle (fun secret -> Map.tryFind secret table) (fun _ _ -> async { return Ok () }) (fun _ _ -> async { return Ok () }) (fun _ _ -> async { return Ok () }) (fun _ _ -> async { return Ok () }) hub.Register registerClient None None None (fun _ _ -> Subscription.none) relay.Subscribe relay.Unsubscribe ignore req res) then
+                || Control.tryHandle (fun secret -> Map.tryFind secret table) (fun _ _ -> async { return Ok () }) (fun _ _ -> async { return Ok () }) (fun _ _ -> async { return Ok () }) (fun _ _ -> async { return Ok () }) hub.Register registerClient None None None (fun _ _ -> Subscription.none) subscribe relay.Unsubscribe ignore req res) then
                 res.writeHead (404, [ ResponseHeader.ContentType "text/plain" ])
                 res.``end`` "not found"
         let server = createServer handler
@@ -650,7 +652,8 @@ let private uiRecord : SessionRecord =
       CreatedAt = DateTimeOffset (2026, 7, 15, 12, 0, 0, TimeSpan.Zero)
       DataDir = "sessions/ui-render"
       ArchivedAt = None
-      Members = Set.empty }
+      Members = Set.empty
+      Wakes = [] }
 
 /// One active session and one archived, for the filter cases: a table with one of each is
 /// what lets a chip's count and a chip's link be told apart from a chip that has nothing.
@@ -3434,14 +3437,18 @@ let private hookRelayTests =
     let kek = "test-kek:AAAA"
     let spec name rotation : WebhookRelay.EndpointSpec =
         { Name = name; Rotation = rotation; Signature = WebhookRelay.SignatureSpec.webSub }
-    /// A relay over one endpoint, plus what it pushed and to whom.
-    let relayOver (endpoints: WebhookRelay.HookEndpoint list) =
+    /// A relay over one endpoint, plus what it pushed and to whom, and what it rang.
+    let relayRinging (endpoints: WebhookRelay.HookEndpoint list) =
         let pushed = ResizeArray<string * SessionNotification> ()
+        let rang = ResizeArray<FieldPath -> string option> ()
         let mutable minted = 0
         let relay =
-            WebhookRelay.create endpoints (fun secret n -> pushed.Add (secret, n)) (fun () ->
+            WebhookRelay.create endpoints (fun secret n -> pushed.Add (secret, n)) rang.Add (fun () ->
                 minted <- minted + 1
                 sprintf "sub-%d" minted)
+        relay, pushed, rang
+    let relayOver (endpoints: WebhookRelay.HookEndpoint list) =
+        let relay, pushed, _ = relayRinging endpoints
         relay, pushed
     let signedWith (secret: string) (body: string) =
         [ "x-hub-signature-256", "sha256=" + Interop.hmacSha256 secret body BinaryToTextEncoding.Hex ]
@@ -3623,6 +3630,125 @@ let private hookRelayTests =
 
         testCase "a Manager declaring no endpoints serves none" <| fun () ->
             Expect.equal (WebhookRelay.Relay.none.Deliver "github" [] aBody) 404 "there is nowhere to deliver to"
+
+        testCase "a verified delivery rings the doorbells, as a lookup over the delivery" <| fun () ->
+            let endpoints = WebhookRelay.endpointsFor kek [ spec "github" 0 ]
+            let relay, _, rang = relayRinging endpoints
+            let secret = (List.head endpoints).Secrets |> List.head
+            relay.Deliver "github" (signedWith secret aBody) aBody |> ignore
+            Expect.equal
+                (rang |> Seq.map (fun lookup -> lookup (path "body.repository.full_name")) |> List.ofSeq)
+                [ Some "trinketworks/yession" ]
+                "rung once, reading the delivery that arrived"
+
+        testCase "an unsigned delivery rings nothing" <| fun () ->
+            let relay, _, rang = relayRinging (WebhookRelay.endpointsFor kek [ spec "github" 0 ])
+            relay.Deliver "github" [] aBody |> ignore
+            Expect.isEmpty rang "only a delivery the relay verified can start a session"
+    ]
+
+// -----------------------------------------------------------------------------
+// Doorbells (`HookWake`): what starts a stopped session when a delivery matches. The rules
+// are pure and over the registry, so they live in Yession.Manager and run here.
+// -----------------------------------------------------------------------------
+
+let private hookWakeTests =
+    let path raw = FieldPath.create raw |> expect
+    let alice = UserId.create "alice" |> expect
+    let bob = UserId.create "bob" |> expect
+    let repoFilter : DeliveryFilter = { Where = [ path "body.repository.full_name", "trinketworks/yession" ] }
+    let delivery (repo: string) (p: FieldPath) =
+        if FieldPath.render p = "body.repository.full_name" then Some repo else None
+    let wake (id: string) (person: UserId) : HookWake = { Id = id; Filter = repoFilter; As = person }
+    let candidate (id: string) (person: UserId) : WakeCandidate =
+        { Session = SessionId.create id |> expect
+          Wakes = [ wake "w1" person ]
+          Members = Set.singleton alice
+          GrantedOffline = Set.singleton alice }
+    let rung (candidates: WakeCandidate list) =
+        HookWake.ringing (delivery "trinketworks/yession") candidates |> List.map SessionId.value
+
+    testList "Doorbells (HookWake)" [
+        testCase "a matching delivery starts a stopped session for a member with an offline grant" <| fun () ->
+            Expect.equal (rung [ candidate "alpha" alice ]) [ "alpha" ] "the bell rings"
+
+        testCase "a wake for somebody who is not a member rings nothing" <| fun () ->
+            Expect.isEmpty
+                (rung [ { candidate "alpha" bob with GrantedOffline = Set.ofList [ alice; bob ] } ])
+                "a session cannot name a stranger to run for"
+
+        testCase "a wake for a member without an offline grant here rings nothing" <| fun () ->
+            Expect.isEmpty
+                (rung [ { candidate "alpha" alice with GrantedOffline = Set.empty } ])
+                "a grant withdrawn stops the bell at once"
+
+        testCase "a delivery the wake filter does not match rings nothing" <| fun () ->
+            Expect.isEmpty
+                (HookWake.ringing (delivery "someone/else") [ candidate "alpha" alice ])
+                "another repo"
+
+        testCase "one delivery starts at most launchesPerDelivery sessions" <| fun () ->
+            let many = [ for i in 1 .. HookWake.launchesPerDelivery + 3 -> candidate (sprintf "s%d" i) alice ]
+            Expect.equal (List.length (rung many)) HookWake.launchesPerDelivery "the rest wait for a later ring"
+
+        testCase "an empty wake filter is refused" <| fun () ->
+            Expect.isError (HookWake.admits DeliveryFilter.everything) "it would start the session on every delivery"
+
+        testCase "a wake filter that names a field is admitted" <| fun () ->
+            Expect.isOk (HookWake.admits repoFilter) "a filter with a constraint"
+
+        testCase "a launch that is up keeps only the wakes it declared" <| fun () ->
+            let withTwo =
+                twoSessions
+                |> ManagerState.addWake sessionA (wake "old" alice) |> Option.get
+                |> ManagerState.addWake sessionA (wake "new" alice) |> Option.get
+            let kept = ManagerState.keepWakes sessionA (Set.singleton "new") withTwo |> Option.get
+            Expect.equal
+                (ManagerState.tryFind sessionA kept |> Option.map (fun r -> r.Wakes |> List.map (fun w -> w.Id)))
+                (Some [ "new" ])
+                "the predecessor's wake is gone"
+
+        testCase "clearing a session's wakes leaves the others' alone" <| fun () ->
+            let both =
+                twoSessions
+                |> ManagerState.addWake sessionA (wake "a" alice) |> Option.get
+                |> ManagerState.addWake sessionB (wake "b" alice) |> Option.get
+            let cleared = ManagerState.clearWakes sessionA both |> Option.get
+            Expect.equal
+                (cleared.Sessions |> List.map (fun r -> r.Wakes |> List.map (fun w -> w.Id)))
+                [ []; [ "b" ] ]
+                "only alpha's went"
+
+        testCase "dropping a wake that is not there changes nothing" <| fun () ->
+            Expect.isNone (ManagerState.dropWake sessionA "ghost" twoSessions) "no write"
+
+        testCase "a session's wakes round-trip through the state codec" <| fun () ->
+            let woken = ManagerState.addWake sessionA (wake "w1" alice) twoSessions |> Option.get
+            let decoded = ManagerCodec.toString woken |> ManagerCodec.fromString |> expect
+            Expect.equal decoded woken "decode∘encode is the identity, wakes and all"
+
+        testCase "a state file written before doorbells loads every session with none" <| fun () ->
+            let old =
+                """{"version":1,"sessions":[{"sessionId":"alpha","displayName":"Alpha work","createdAt":"2026-07-15T12:00:00.0000000+00:00","dataDir":"sessions/alpha"}]}"""
+            let decoded = ManagerCodec.fromString old |> expect
+            Expect.equal (decoded.Sessions |> List.map (fun r -> r.Wakes)) [ [] ] "no wakes"
+
+        testCase "a subscribe request with a wake round-trips on the control wire" <| fun () ->
+            let request : ControlWire.SubscribeHookRequest = { Filter = repoFilter; Wake = Some alice }
+            Expect.equal
+                (ControlWire.toString ControlWire.subscribeHookRequest request
+                 |> ControlWire.fromString ControlWire.subscribeHookRequest)
+                (Ok request)
+                "the person comes through"
+
+        testCase "a subscribe request from a session before doorbells reads as no wake" <| fun () ->
+            Expect.equal
+                (ControlWire.fromString
+                    ControlWire.subscribeHookRequest
+                    """{"filter":[{"path":"body.repository.full_name","equals":"trinketworks/yession"}]}"""
+                 |> Result.map (fun r -> r.Wake))
+                (Ok None)
+                "an ordinary subscription"
     ]
 
 let private notificationStreamTests =
@@ -3687,7 +3813,7 @@ let private hookDeliveryStreamTests =
 
                 let filter =
                     { Where = [ FieldPath.create "body.repository.full_name" |> expect, "trinketworks/yession" ] }
-                let! subscription = ControlClient.subscribeHook (ControlEndpoint.Address url) "secret-a" filter
+                let! subscription = ControlClient.subscribeHook (ControlEndpoint.Address url) "secret-a" { Filter = filter; Wake = None }
                 let subscriptionId = expect subscription
 
                 let body = """{"repository":{"full_name":"trinketworks/yession"}}"""
@@ -3732,6 +3858,59 @@ let private hookDeliveryStreamTests =
 
                 cancel.Stop ()
                 server.close ignore
+            }
+
+        // The doorbell end to end, through the real Manager: what a stopped session left on
+        // its record, a delivery signed as a provider signs it, and a real session process
+        // that comes up for it.
+        testCaseAsync "a signed delivery that matches a stopped session's doorbell starts the session" <|
+            async {
+                let dataDir =
+                    sprintf "tests/Yession.Tests/out/.data/wake-%d" (int (DateTimeOffset.UtcNow.ToUnixTimeMilliseconds ()) % 1000000)
+                Fs.ensureDir dataDir
+                let keyStore = KeyStore.random ()
+                let alice = UserId.create "alice" |> expect
+                let woken = SessionId.create "woken" |> expect
+                // Alice's connection with her grant for all her sessions, sealed before the
+                // Manager opens the same store.
+                let github : ConnectionId = { Scope = UserScope alice; Name = SecretName.create "github" |> expect }
+                match! SecretStore.openStore (Some (SecretStore.StoreFiles.inDirectory dataDir)) keyStore with
+                | Error e -> failwith (SecretStore.OpenError.describe e)
+                | Ok store ->
+                    let! stored = store.Connections.Set github "ghu_token"
+                    stored |> expect |> ignore
+                    let! granted = store.Offline.Set github (Some OfflineGrant.AllMySessions)
+                    Expect.isTrue (expect granted) "the grant is on the connection"
+                let filter : DeliveryFilter =
+                    { Where = [ FieldPath.create "body.repository.full_name" |> expect, "trinketworks/yession" ] }
+                ManagerStore.save
+                    (dataDir + "/manager.json")
+                    { ManagerState.empty with
+                        Sessions =
+                            [ { record "woken" "Woken" with
+                                  Members = Set.singleton alice
+                                  Wakes = [ { Id = "w1"; Filter = filter; As = alice } ] } ] }
+                let! pm =
+                    ProcessManager.create
+                        { ProcessManager.Options.defaults dataDir nodePath [ "app/SessionMain.js" ] with
+                            Strategy = Some Strategy.localhost
+                            Secrets = Some (ProcessManager.DurableSecrets keyStore)
+                            Webhooks = [ { Name = "github"; Rotation = 0; Signature = WebhookRelay.SignatureSpec.webSub } ] }
+                let secret = (List.head pm.HookEndpoints).Secrets |> List.head
+                let body = """{"repository":{"full_name":"trinketworks/yession"}}"""
+                let! accepted =
+                    postDelivery
+                        (sprintf "http://127.0.0.1:%d/hooks/github" pm.EndpointPort.Value)
+                        [ "x-hub-signature-256", "sha256=" + Interop.hmacSha256 secret body BinaryToTextEncoding.Hex ]
+                        body
+                Expect.equal accepted.Status 204 "the relay accepted the signed delivery"
+                let! up =
+                    settledWithin 20_000 (fun () ->
+                        match (pm.TryFind woken).Value.Status with
+                        | ProcessManager.Running _ -> true
+                        | _ -> false)
+                do! pm.StopAll ()
+                Expect.isTrue up "the delivery started the stopped session"
             }
     ]
 
@@ -4235,6 +4414,7 @@ let tests =
         sseTests
         notificationTests
         hookRelayTests
+        hookWakeTests
         mcpTests
         registryTests
         Tag.needs "Session as an OS process (Step 23)" [ Tag.Ports; Tag.Native ] (fun () -> processTests)

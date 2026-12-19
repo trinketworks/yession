@@ -9521,7 +9521,8 @@ let private seedHostile () =
           CreatedAt = DateTimeOffset.UtcNow
           DataDir = sprintf "sessions/%s" HOSTILE_ID
           ArchivedAt = None
-          Members = Set.empty }
+          Members = Set.empty
+          Wakes = [] }
     let state =
         Yession.Manager.ManagerState.addSession record Yession.Manager.ManagerState.empty
         |> Result.defaultWith failwith

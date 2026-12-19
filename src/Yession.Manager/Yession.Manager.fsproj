@@ -12,6 +12,8 @@
 
   <ItemGroup>
     <Compile Include="Reaper.fs" />
+    <!-- A doorbell: what starts a stopped session when a hook delivery matches. -->
+    <Compile Include="HookWake.fs" />
     <Compile Include="State.fs" />
     <Compile Include="SecretsState.fs" />
     <Compile Include="RecordsState.fs" />

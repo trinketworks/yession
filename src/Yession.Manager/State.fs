@@ -34,7 +34,11 @@ type SessionRecord =
       /// shrinks: it records who has been here, not who is here now (that is the launch's
       /// bindings, which die with it). What an owner's "all my sessions" offline grant reads
       /// (`OfflineGrant.AllMySessions`), so it has to outlive a relaunch.
-      Members : Set<UserId> }
+      Members : Set<UserId>
+      /// The doorbells the session's last launch left (`HookWake`): what starts it while it
+      /// is stopped. Replaced by each launch's own, and cleared when an operator stops or
+      /// archives it.
+      Wakes : HookWake list }
 
 module SessionRecord =
 
@@ -120,6 +124,40 @@ module ManagerState =
                         |> List.map (fun s ->
                             if s.SessionId = sessionId then { s with Members = Set.add user s.Members } else s) }
         | _ -> None
+
+    /// The state with one session's wakes changed by `change`. `None` when that changes
+    /// nothing, or the session is not registered, so a caller writes only on a real change.
+    let private changeWakes
+        (sessionId: SessionId)
+        (change: HookWake list -> HookWake list)
+        (state: ManagerState)
+        : ManagerState option =
+        match tryFind sessionId state with
+        | Some record when change record.Wakes <> record.Wakes ->
+            Some
+                { state with
+                    Sessions =
+                        state.Sessions
+                        |> List.map (fun s -> if s.SessionId = sessionId then { s with Wakes = change s.Wakes } else s) }
+        | _ -> None
+
+    /// Leave a wake on the session.
+    let addWake (sessionId: SessionId) (wake: HookWake) (state: ManagerState) : ManagerState option =
+        changeWakes sessionId (fun wakes -> wakes @ [ wake ]) state
+
+    /// Take one wake off the session.
+    let dropWake (sessionId: SessionId) (id: string) (state: ManagerState) : ManagerState option =
+        changeWakes sessionId (List.filter (fun wake -> wake.Id <> id)) state
+
+    /// Keep only the wakes a launch declared itself: a launch that is up replaces the set its
+    /// predecessors left, so a watch that ended in an earlier launch rings nothing.
+    let keepWakes (sessionId: SessionId) (ids: Set<string>) (state: ManagerState) : ManagerState option =
+        changeWakes sessionId (List.filter (fun wake -> Set.contains wake.Id ids)) state
+
+    /// Take every wake off the session: an operator stopped or archived it, and a stop that
+    /// a delivery undid at once would not be a stop.
+    let clearWakes (sessionId: SessionId) (state: ManagerState) : ManagerState option =
+        changeWakes sessionId (fun _ -> []) state
 
     /// Rename a session's display name (the session's self-assigned title, reported over the
     /// control channel). A no-op if the session is not registered; the registry key
@@ -299,7 +337,10 @@ module ManagerCodec =
                         | None -> [])
                      // Written only when someone has signed in, like `archivedAt`.
                      @ (if Set.isEmpty s.Members then []
-                        else [ "members", s.Members |> Set.toList |> List.map Codec.userId.Encode |> Encode.list ]))
+                        else [ "members", s.Members |> Set.toList |> List.map Codec.userId.Encode |> Encode.list ])
+                     // Written only when there is one, like `members`.
+                     @ (if List.isEmpty s.Wakes then []
+                        else [ "wakes", s.Wakes |> List.map HookCodec.hookWake.Encode |> Encode.list ]))
           Decode =
             Decode.object (fun get ->
                 { SessionRecord.SessionId = get.Required.Field "sessionId" Codec.sessionId.Decode
@@ -318,7 +359,12 @@ module ManagerCodec =
                   SessionRecord.Members =
                     get.Optional.Field "members" (Decode.list Codec.userId.Decode)
                     |> Option.map Set.ofList
-                    |> Option.defaultValue Set.empty }) }
+                    |> Option.defaultValue Set.empty
+                  // OPTIONAL for the same reason: a file written before doorbells has none,
+                  // and none of its sessions had asked to be started by a delivery.
+                  SessionRecord.Wakes =
+                    get.Optional.Field "wakes" (Decode.list HookCodec.hookWake.Decode)
+                    |> Option.defaultValue [] }) }
 
     /// The one schema this build knows how to read. A version's decoder produces the
     /// CURRENT `ManagerState`, so when a break eventually happens the old version's decoder

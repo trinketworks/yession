@@ -196,7 +196,12 @@ module ControlWire =
     // never reading a delivery itself. The filter is data all the way down — see
     // `Yession.Domain.Hooks` for why it is not code.
 
-    type SubscribeHookRequest = { Filter : DeliveryFilter }
+    /// `Wake` names the person the session would run for, and makes the subscription a
+    /// doorbell (`HookWake`): a delivery it matches starts the session while it is stopped,
+    /// and is not forwarded. Without it, the subscription forwards deliveries to this launch
+    /// and dies with it. A Manager from before doorbells ignores the field, and forwards
+    /// what matches to the launch, which holds no subscription by that id and drops it.
+    type SubscribeHookRequest = { Filter : DeliveryFilter; Wake : UserId option }
 
     // Both of these carry a lone `Id`, so a bare `{ Id = … }` would build whichever was
     // declared last. Qualified, and YES004 is what says so.
@@ -208,33 +213,19 @@ module ControlWire =
 
     type UnsubscribeHookResponse = { Dropped : bool }
 
-    let private fieldPath : Codec<FieldPath> =
-        { Encode = FieldPath.render >> Encode.string
-          Decode =
-            Decode.string
-            |> Decode.andThen (fun raw ->
-                match FieldPath.create raw with
-                | Ok path -> Decode.succeed path
-                | Error e -> Decode.fail e) }
-
-    let private deliveryFilter : Codec<DeliveryFilter> =
-        { Encode =
-            fun filter ->
-                filter.Where
-                |> List.map (fun (path, expected) ->
-                    Encode.object [ "path", fieldPath.Encode path; "equals", Encode.string expected ])
-                |> Encode.list
-          Decode =
-            Decode.list (
-                Decode.map2
-                    (fun path expected -> path, expected)
-                    (Decode.field "path" fieldPath.Decode)
-                    (Decode.field "equals" Decode.string))
-            |> Decode.map (fun where -> { Where = where }) }
-
+    /// `{"filter":[...]}`, and `"wake":{"as":"<user>"}` beside it for a doorbell.
     let subscribeHookRequest : Codec<SubscribeHookRequest> =
-        { Encode = fun r -> Encode.object [ "filter", deliveryFilter.Encode r.Filter ]
-          Decode = Decode.field "filter" deliveryFilter.Decode |> Decode.map (fun f -> { Filter = f }) }
+        { Encode =
+            fun r ->
+                Encode.object
+                    ([ "filter", HookCodec.deliveryFilter.Encode r.Filter ]
+                     @ (match r.Wake with
+                        | Some user -> [ "wake", Encode.object [ "as", Codec.userId.Encode user ] ]
+                        | None -> []))
+          Decode =
+            Decode.object (fun get ->
+                { Filter = get.Required.Field "filter" HookCodec.deliveryFilter.Decode
+                  Wake = get.Optional.At [ "wake"; "as" ] Codec.userId.Decode }) }
 
     let subscribeHookResponse : Codec<SubscribeHookResponse> =
         { Encode = fun (r: SubscribeHookResponse) -> Encode.object [ "id", Encode.string r.Id ]
