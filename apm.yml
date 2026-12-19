@@ -4,14 +4,17 @@
 # files on disk against that lock, and the PR gate runs it, so a hand edit to a deployed copy,
 # or a source edited without `agents --install`, fails there.
 #
-# This repository's own skills stay in `.agents/skills/`, where a Yession session reads a
-# checkout's skills. `.claude/skills/` is a deployed copy: edit the source, then run
+# This repository's own skills live in `.apm/skills/`, and `includes: auto` deploys them beside
+# the dependencies. `.claude/skills/` is a deployed copy: edit the source, then run
 # `agents --install` and commit both.
 name: yession
 version: 1.0.0
 targets:
   - claude
+includes: auto
 dependencies:
   apm:
-    - path: ./.agents
-      skills: ['*']
+    # Design skills: critique, audit, polish and the rest (impeccable.style). A tag, so the
+    # lock moves only when this line does.
+    - git: https://github.com/pbakaus/impeccable.git
+      ref: skill-v4.13.19

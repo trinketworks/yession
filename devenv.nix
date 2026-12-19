@@ -63,6 +63,10 @@ in
   # an agent stopping a scratch Manager there fell back to walking /proc by hand (session
   # NR5KB8B5). macOS has its own, which the store's would shadow for no gain.
   #
+  # apm-cli deploys the skills apm.yml declares into .claude/ and checks them for drift (the
+  # `agents` verb). It is nixpkgs' own build, so `apm.lock.yaml` records that version, and a
+  # nixpkgs bump that moves it is followed by `agents --install`.
+  #
   # jq parses the payload of the PreToolUse hook (.claude/direct-tool-hook.sh). The harness runs
   # that hook outside this shell, so it reads jq from this shell's profile, which devenv links
   # at $DEVENV_DOTFILE/profile on every entry, and never from PATH. Declared here and not assumed
@@ -82,7 +86,7 @@ in
   # a dependency of its own, and does not put `sshd` on PATH. Nothing starts the daemon:
   # `serve` runs `sshd -i` for one connection at a time.
   packages =
-    [ pkgs.git pkgs.gh pkgs.actionlint pkgs.uv pkgs.python312 pkgs.caddy pkgs.zsh pkgs.jq
+    [ pkgs.git pkgs.gh pkgs.actionlint pkgs.apm-cli pkgs.uv pkgs.python312 pkgs.caddy pkgs.zsh pkgs.jq
       pkgs.bashInteractive ]
     ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux
          [ pkgs.dbus pkgs.gnome-keyring pkgs.bubblewrap pkgs.socat pkgs.ripgrep pkgs.eudev pkgs.procps

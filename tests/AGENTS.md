@@ -142,7 +142,7 @@ composes.
 
 A screenshot answers *is this any good*: crowding, hierarchy, where the eye lands. No answer to it
 stays true, so do not assert it. Look
-([ui-exploration](../.agents/skills/ui-exploration/SKILL.md)), decide, and write nothing.
+([ui-exploration](../.apm/skills/ui-exploration/SKILL.md)), decide, and write nothing.
 
 A test answers *is this still true*. Needing a browser to SEE the answer does not decide whether it
 is worth pinning. Visibility, focus, stacking, overflow and contrast are promises that only a

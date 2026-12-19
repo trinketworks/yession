@@ -13,7 +13,7 @@ module Yession.Frames
 //   dotnet fsi tasks.fsx frames --manager … --still --page … --measure "<js>" # and a measurement
 //
 // `--boot` is the verb's, not this module's: it builds the tree, starts a scratch Manager on it
-// and passes `--manager` here (`tasks.fsx`). A still is what `.agents/skills/ui-exploration`
+// and passes `--manager` here (`tasks.fsx`). A still is what `.apm/skills/ui-exploration`
 // once did with a script of its own — a true device viewport, the hover and focus a desktop
 // has, the `{vw, docW, overflowX}` ground truth printed beside the picture — moved here so
 // there is one camera. The browser under it is `Fable.NodeExtras.Chromium`'s, so there is one

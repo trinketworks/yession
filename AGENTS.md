@@ -25,7 +25,7 @@ chip), say what it shows.
 
 ## Contributing changes
 
-Read `.agents/skills/contributing-changes/SKILL.md` **before the first edit** of any request to
+Read `.apm/skills/contributing-changes/SKILL.md` **before the first edit** of any request to
 build, fix, refactor or change something. It decides how the work is split, and you cannot decide
 that afterwards. It owns the process from split to green master. A deviation from the request stops
 the loop. Report it to the user.
@@ -43,7 +43,7 @@ type safety, narrowing a type across call sites, and fixing a bug at both ends.
 ## Skills
 
 `apm.yml` declares the skills agents here load. apm deploys them into `.claude/skills/`, a
-generated copy. Edit a skill in `.agents/skills/`, never in `.claude/`, then run
+generated copy. Edit a skill in `.apm/skills/`, never in `.claude/`, then run
 `agents --install` and commit both. The PR gate runs `agents`, which fails on drift.
 
 ## Bootstrap
@@ -79,7 +79,7 @@ analyzers that `lint` runs.
   `Chromium` and `Native`.
 - `check --only "<text>"` runs only the cases whose full name contains `<text>`.
 - To screenshot a UI change, use `frames --boot --still` (`--desktop` for 1280x800), never
-  `chrome --headless --screenshot`. [ui-exploration](.agents/skills/ui-exploration/SKILL.md)
+  `chrome --headless --screenshot`. [ui-exploration](.apm/skills/ui-exploration/SKILL.md)
   owns the camera.
 - As root, Chromium needs `--no-sandbox`. `frames` adds it (PR #1281).
 - To script Playwright by hand, import `$PLAYWRIGHT_CORE/index.mjs` (the dev shell sets it to

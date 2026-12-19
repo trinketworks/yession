@@ -3549,23 +3549,21 @@ let audit () =
 //
 // `apm.yml` declares the skills this repository's coding agents load, and apm deploys each into
 // `.claude/skills/` and records a hash of every file it wrote in `apm.lock.yaml`. A deployed copy
-// is generated: an edit to it, or to a source in `.agents/skills/` without a redeploy, leaves the
+// is generated: an edit to it, or to a source in `.apm/skills/` without a redeploy, leaves the
 // tree and the lock apart, and the agent in this checkout reads a skill no review saw. `apm audit
 // --ci` replays the lock into a scratch folder and fails on any file that differs from it, so the
 // PR gate runs this, and `--install` is the redeploy that clears it.
 //
-// apm runs from the uv project in `tools/apm`, whose lock pins it by hash (its pyproject says why
-// not nixpkgs). Not part of `lint`: the replay fetches each remote dependency again, and lint
-// judges the source alone.
+// apm is nixpkgs' (devenv.nix). Not part of `lint`: the replay fetches each remote dependency
+// again, and lint judges the source alone.
 let agents (args: string list) =
-    let apm (arguments: string list) =
-        exec "uv" ([ "run"; "--project"; "tools/apm"; "--frozen"; "apm" ] @ arguments)
+    let apm (arguments: string list) = exec "apm" arguments
     match args with
     | [] ->
         try apm [ "audit"; "--ci" ] with ChildFailed _ ->
             // An exit, not a `failwith`: apm's table above is the finding, and a stack trace would bury it.
             eprintfn
-                "agents: the agent files differ from apm.lock.yaml. Edit a skill at its source (`.agents/skills/`, or the package `apm.yml` names), never its copy in `.claude/`, then run `agents --install` and commit what it changes."
+                "agents: the agent files differ from apm.lock.yaml. Edit a skill at its source (`.apm/skills/`, or the package `apm.yml` names), never its copy in `.claude/`, then run `agents --install` and commit what it changes."
             exit 1
     | [ "--install" ] -> apm [ "install" ]
     | _ -> failwith "agents [--install]"
