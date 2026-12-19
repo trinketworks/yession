@@ -3971,6 +3971,10 @@ module Style =
 
     let queue = "shrink-0 flex flex-col gap-0.5 pt-4"
 
+    /// The band holding only folded surfaces: no queued message to set apart from what is
+    /// above, so no `pt-4` of ground between the folded row and the strip over it.
+    let queueFolded = "shrink-0 flex flex-col gap-0.5"
+
     /// The same band holding nothing. Padding is what a band spends on the rows inside it, and
     /// with no rows the `pt-4` was 16px of ground between whatever sits above it and the
     /// composer — a gap that said something was there. Nothing is there, so it takes no room:
