@@ -1,0 +1,21 @@
+# The agent files of this repository, for apm (github.com/microsoft/apm). Their sources are in
+# `.apm/`: instructions in `.apm/instructions/`, skills in `.apm/skills/` (`includes: auto`), and
+# the packages below. `agents --install` deploys the skills into `.claude/skills/` and
+# `.agents/skills/` and the instructions into `.claude/rules/`, records a hash of every file in
+# `apm.lock.yaml`, then compiles the instructions into each `AGENTS.md`. `agents` checks every
+# copy against its source, and the PR gate runs it.
+#
+# `.agents/skills/` is where a Yession session reads a checkout's skills, and `AGENTS.md` its
+# instructions. Claude Code reads `.claude/`, so no `CLAUDE.md` is generated or kept.
+name: yession
+version: 1.0.0
+targets:
+  - claude
+  - agent-skills
+includes: auto
+dependencies:
+  apm:
+    # Design skills: critique, audit, polish and the rest (impeccable.style). A tag, so the
+    # lock moves only when this line does.
+    - git: https://github.com/pbakaus/impeccable.git
+      ref: skill-v4.13.19

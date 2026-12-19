@@ -49,9 +49,9 @@ type private Checkout =
 /// fraction of that today; this is room for it to grow.
 let private roomForTheListing = 32 * 1024 * 1024
 
-/// A file git lists that is not one on disk -- deleted and not yet staged, a directory a
-/// symlink points at (`.claude/skills`), a nested repository -- has no text to read, and is
-/// nothing a rule about scripts or lockfiles is about.
+/// A file git lists that is not one on disk -- deleted and not yet staged, a symlink to a
+/// directory, a nested repository -- has no text to read, and is nothing a rule about scripts
+/// or lockfiles is about.
 let private isFile (path: string) : bool =
     try (Node.Api.fs.statSync (U2.Case1 path)).isFile () with _ -> false
 
@@ -103,10 +103,12 @@ let private allowedScripts : (string * string) list =
 /// A script: named for a shell, or starting with a shebang. The shebang is what catches the
 /// extensionless ones. `examples/` is not looked at: an example is built the way somebody
 /// OUTSIDE this repository would build it, and `examples/nix-store/pin` is a script because
-/// that is what its subject is.
+/// that is what its subject is. Nor are `.claude/skills/` and `.agents/skills/`: apm deploys them
+/// from `apm.yml`, and a script there is a skill package's own (impeccable's CLI), pinned by
+/// `apm.lock.yaml` and checked by `agents`, not a second build interface of this repository's.
 let private helperScripts (checkout: Checkout) : string list =
     checkout.Files
-    |> List.filter (fun path -> not (path.StartsWith "examples/"))
+    |> List.filter (fun path -> not (path.StartsWith "examples/" || path.StartsWith ".claude/skills/" || path.StartsWith ".agents/skills/"))
     // Two bytes, not the file: the population includes untracked files, so it is whatever
     // somebody left in the checkout. A 3 GB core dump read whole OOM-killed the suite.
     |> List.filter (fun path -> path.EndsWith ".sh" || TestFiles.readHead (checkout.Root + "/" + path) 2 = "#!")
@@ -178,7 +180,7 @@ let tests =
             Expect.isEmpty
                 extra
                 (sprintf
-                    "%s: a script beside the build. New build, dev or repo functionality is a verb in tasks.fsx (`dotnet fsi tasks.fsx <verb>`): the devenv scripts, the workflows and the Nix outputs wrap it, and `make` builds each Target once, after what it stands on. A script of its own is a second build interface that nothing orders. Add a Target and a verb; to run it from devenv, wrap the verb. The exceptions run where dotnet cannot, and `allowedScripts` in RepoLayout.fs names each with its reason: %s. Scripts under examples/ are exempt: an example is built the way somebody outside this repository would build it"
+                    "%s: a script beside the build. New build, dev or repo functionality is a verb in tasks.fsx (`dotnet fsi tasks.fsx <verb>`): the devenv scripts, the workflows and the Nix outputs wrap it, and `make` builds each Target once, after what it stands on. A script of its own is a second build interface that nothing orders. Add a Target and a verb; to run it from devenv, wrap the verb. The exceptions run where dotnet cannot, and `allowedScripts` in RepoLayout.fs names each with its reason: %s. Scripts under examples/ are exempt: an example is built the way somebody outside this repository would build it. So are the skills apm deploys into .claude/skills/ and .agents/skills/"
                     (String.concat ", " extra)
                     (allowedScripts |> List.map (fun (path, reason) -> sprintf "%s (%s)" path reason) |> String.concat "; "))
 
