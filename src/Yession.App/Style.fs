@@ -3373,6 +3373,9 @@ module Style =
     /// than the act above it. `itemGround` gives it the act's rhythm and the phone's full
     /// bleed; the gutter is where `fold` puts the arrow.
     let chatToolRun = cls [ itemGround; readingColumn; foldRow; "max-md:pl-4" ]
+    /// The run's line: the summary and the failed count, side by side in the content column.
+    /// Two grid children would put the count on a row of its own.
+    let chatToolRunLine = cls [ foldContent; "flex items-baseline gap-2 min-w-0" ]
     /// "used n tools" — the chip voice, on its line; also the "used" before a lone call's
     /// name. On its OWN step's line box, not the row's: Noto Sans's tall ascender on the
     /// row's 20px box sat its x-height 2px below the arrow's centre, while the task card's

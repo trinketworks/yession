@@ -4477,8 +4477,7 @@ module View =
             let header =
                 foldClickRow key alwaysToggle
                     [ arrow
-                      html $"""<span class="{Style.cls [ Style.foldContent; Style.chatToolRunText; Style.foldClickable ]}">{WorkRun.summary isCommandCall items}</span>"""
-                      failed ]
+                      html $"""<span class="{Style.chatToolRunLine}"><span class="{Style.cls [ Style.chatToolRunText; Style.foldClickable ]}">{WorkRun.summary isCommandCall items}</span>{failed}</span>""" ]
             html $"""
                 <div class="{Style.chatToolRun}" data-chat-tool-run="{AgentTurnId.value turn}">
                   {header}
