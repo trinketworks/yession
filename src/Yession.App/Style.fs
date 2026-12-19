@@ -4070,11 +4070,15 @@ module Style =
     /// half its height. Not `var(--visual-h)`: the shell holds that as a property that does
     /// not inherit, for the reason `app` gives, so nothing under it can read it.
     ///
+    /// On a phone held upright the cap is 70%, so a picker's tiles and its pinned verb fit
+    /// with a strip of the conversation left above. On its side the 50% stays: 70% of 390px
+    /// would leave the conversation about 100px.
+    ///
     /// It rises in as the card does, growing its cap from nothing (`animate-surface-rise`), so
     /// the conversation gives way over a beat rather than jumping by the surface's height.
     let agentSurface =
         cls [ "relative shrink-0 flex flex-col bg-surface overflow-hidden"; askColumn
-              "max-h-[50cqh]"
+              "max-h-[50cqh] portrait:phone:max-h-[70cqh]"
               "animate-surface-rise motion-reduce:animate-none"; Stroke.dividerTop ]
     /// The card's lead, for the card's reason: it spans the band rather than the scrollport,
     /// so it stays put while a long surface scrolls.
