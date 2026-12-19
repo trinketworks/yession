@@ -49,9 +49,9 @@ type private Checkout =
 /// fraction of that today; this is room for it to grow.
 let private roomForTheListing = 32 * 1024 * 1024
 
-/// A file git lists that is not one on disk -- deleted and not yet staged, a directory a
-/// symlink points at (`.claude/skills`), a nested repository -- has no text to read, and is
-/// nothing a rule about scripts or lockfiles is about.
+/// A file git lists that is not one on disk -- deleted and not yet staged, a symlink to a
+/// directory, a nested repository -- has no text to read, and is nothing a rule about scripts
+/// or lockfiles is about.
 let private isFile (path: string) : bool =
     try (Node.Api.fs.statSync (U2.Case1 path)).isFile () with _ -> false
 

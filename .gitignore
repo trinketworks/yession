@@ -91,3 +91,7 @@ tools/Yession.Frames/out/
 # construction and never part of a change: an agent's branch reaches master through its own
 # pull request, not through a directory committed inside somebody else's.
 .claude/worktrees/
+
+# apm's clone of each dependency `apm.yml` declares. `.claude/skills/` holds what it deploys
+# from them, and `apm.lock.yaml` pins them.
+apm_modules/

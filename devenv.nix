@@ -293,6 +293,8 @@ ${lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
   scripts.lint.exec = ''exec dotnet fsi tasks.fsx lint'';
   # npm's advisories against the production tree, less audit-exceptions.json: a pr.yaml step.
   scripts.audit.exec = ''exec dotnet fsi tasks.fsx audit'';
+  # The agent files apm deployed, against apm.lock.yaml: a pr.yaml step.
+  scripts.agents.exec = ''exec dotnet fsi tasks.fsx agents "$@"'';
   # lint and check at once, each line marked with its side: pr.yaml's `test` job.
   scripts."pr-gate".exec = ''exec dotnet fsi tasks.fsx pr-gate "$@"'';
   # Measuring, judging and recording, deliberately three: the release records without judging,

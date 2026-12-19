@@ -1,0 +1,17 @@
+# The skills the coding agents in this repository load, for apm (github.com/microsoft/apm).
+# `agents --install` deploys each into `.claude/skills/`, in Claude Code's own format, and
+# records the commit and a hash of every file it wrote in `apm.lock.yaml`. `agents` checks the
+# files on disk against that lock, and the PR gate runs it, so a hand edit to a deployed copy,
+# or a source edited without `agents --install`, fails there.
+#
+# This repository's own skills stay in `.agents/skills/`, where a Yession session reads a
+# checkout's skills. `.claude/skills/` is a deployed copy: edit the source, then run
+# `agents --install` and commit both.
+name: yession
+version: 1.0.0
+targets:
+  - claude
+dependencies:
+  apm:
+    - path: ./.agents
+      skills: ['*']

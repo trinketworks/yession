@@ -1,0 +1,59 @@
+lockfile_version: '4'
+apm_version: 1.0.0
+manifest_targets:
+- claude
+dependencies:
+- repo_url: _local/.agents
+  name: .agents
+  version: 0.0.0
+  package_type: skill_bundle
+  deployed_files:
+  - .claude/skills/contributing-changes
+  - .claude/skills/contributing-changes/SKILL.md
+  - .claude/skills/ui-exploration
+  - .claude/skills/ui-exploration/SKILL.md
+  deployed_file_hashes:
+    .claude/skills/contributing-changes/SKILL.md: sha256:03d52afd954bf330e8aa0e031b0dbdbb73591924a11ca9e59ee185caee74cbb1
+    .claude/skills/ui-exploration/SKILL.md: sha256:526b36312fcb86da5bbb5af45141e22e9a334647f70659a643070fe05d6e2fcd
+  source: local
+  local_path: ./.agents
+  content_hash: sha256:bf132b423a0e58bb853260e3ee0e29bccc9d2b87c257a7f73eb8165103522258
+  skill_subset:
+  - '*'
+deployments:
+- kind: project-relative
+  target: claude
+  value: .claude/skills/contributing-changes
+  runtime: null
+  scope: project
+  owners:
+  - ./.agents
+  active_owner: ./.agents
+  content_hash: null
+- kind: project-relative
+  target: claude
+  value: .claude/skills/contributing-changes/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - ./.agents
+  active_owner: ./.agents
+  content_hash: sha256:03d52afd954bf330e8aa0e031b0dbdbb73591924a11ca9e59ee185caee74cbb1
+- kind: project-relative
+  target: claude
+  value: .claude/skills/ui-exploration
+  runtime: null
+  scope: project
+  owners:
+  - ./.agents
+  active_owner: ./.agents
+  content_hash: null
+- kind: project-relative
+  target: claude
+  value: .claude/skills/ui-exploration/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - ./.agents
+  active_owner: ./.agents
+  content_hash: sha256:526b36312fcb86da5bbb5af45141e22e9a334647f70659a643070fe05d6e2fcd

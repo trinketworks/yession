@@ -40,6 +40,12 @@ invariants that follow from them. Read both before a change that adds a componen
 dependency, an option, a test or a rule. §1 owns colocation, one mechanism per requirement,
 type safety, narrowing a type across call sites, and fixing a bug at both ends.
 
+## Skills
+
+`apm.yml` declares the skills agents here load. apm deploys them into `.claude/skills/`, a
+generated copy. Edit a skill in `.agents/skills/`, never in `.claude/`, then run
+`agents --install` and commit both. The PR gate runs `agents`, which fails on drift.
+
 ## Bootstrap
 
 `devenv.nix` declares the dev environment (Node 24 and .NET SDK 10), the tasks and the build

@@ -3545,6 +3545,31 @@ let audit () =
         exit 1
     printfn "audit: no advisory outside audit-exceptions.json"
 
+// --- agents: the skills apm deploys, against the lock it wrote ---------------------------------
+//
+// `apm.yml` declares the skills this repository's coding agents load, and apm deploys each into
+// `.claude/skills/` and records a hash of every file it wrote in `apm.lock.yaml`. A deployed copy
+// is generated: an edit to it, or to a source in `.agents/skills/` without a redeploy, leaves the
+// tree and the lock apart, and the agent in this checkout reads a skill no review saw. `apm audit
+// --ci` replays the lock into a scratch folder and fails on any file that differs from it, so the
+// PR gate runs this, and `--install` is the redeploy that clears it.
+//
+// apm runs from the uv project in `tools/apm`, whose lock pins it by hash (its pyproject says why
+// not nixpkgs). Not part of `lint`: the replay fetches each remote dependency again, and lint
+// judges the source alone.
+let agents (args: string list) =
+    let apm (arguments: string list) =
+        exec "uv" ([ "run"; "--project"; "tools/apm"; "--frozen"; "apm" ] @ arguments)
+    match args with
+    | [] ->
+        try apm [ "audit"; "--ci" ] with ChildFailed _ ->
+            // An exit, not a `failwith`: apm's table above is the finding, and a stack trace would bury it.
+            eprintfn
+                "agents: the agent files differ from apm.lock.yaml. Edit a skill at its source (`.agents/skills/`, or the package `apm.yml` names), never its copy in `.claude/`, then run `agents --install` and commit what it changes."
+            exit 1
+    | [ "--install" ] -> apm [ "install" ]
+    | _ -> failwith "agents [--install]"
+
 // --- pr-gate: lint and check at once ----------------------------------------------------------
 //
 // pr.yaml's `test` job ran `lint` and then `check`, and neither needs anything the other makes:
@@ -4077,6 +4102,9 @@ let rec private verbs () : Verb list =
         Run = vmCheck Colima }
       { Name = "lint"; Summary = "actionlint, then the F# analyzers"; Run = fun _ -> withBuildSlot "lint" lint }
       { Name = "audit"; Summary = "fail on an npm advisory against the production tree not in audit-exceptions.json"; Run = fun _ -> audit () }
+      { Name = "agents"
+        Summary = "fail when the agent files apm deployed differ from apm.lock.yaml. [--install] redeploys them"
+        Run = agents }
       { Name = "pr-gate"
         Summary = "run lint and check at once, each line marked with its side. Takes check's args"
         // No slot here: each side takes its own (the `pr-gate` section says why).
