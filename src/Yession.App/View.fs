@@ -2280,7 +2280,7 @@ module View =
             // band's own. A folded surface is not the thing being edited, so it keeps its
             // line here regardless.
             if List.isEmpty folded then Lit.nothing
-            else html $"""<section class="{Style.queue}">{folded}</section>"""
+            else html $"""<section class="{Style.queueFolded}">{folded}</section>"""
         | None ->
             // Only entries the wait has cleared (`ClientModel.QueueShown`) — most sends drain
             // before it fires, so the band that used to open and shut on every ordinary send now
@@ -2307,7 +2307,10 @@ module View =
                             <button type="button" class="{Style.queueVerb}" aria-label="Move down" data-queue-down="{QueueId.value id}" @click={Ev(fun _ -> match QueueOrder.moveDown synced.Queue id with Some o -> dispatch (ReorderQueuedMsg (id, o)) | None -> ())}>{Icon.down}</button>
                           </div>
                         </article>""")
-            let band = if List.isEmpty entries && List.isEmpty folded then Style.queueEmpty else Style.queue
+            let band =
+                if List.isEmpty entries && List.isEmpty folded then Style.queueEmpty
+                elif List.isEmpty entries then Style.queueFolded
+                else Style.queue
             html $"""<section class="{band}" data-message-queue>{folded}{items}</section>"""
 
     /// The model picker, riding the composer's own row beside Send and Interrupt rather than
@@ -2415,6 +2418,11 @@ module View =
     /// message. One spot, one thing at a time: during a turn the agent's own commands are
     /// that turn's work, and interrupt is the verb that matters.
     let private composerTray (dispatch: ClientMsg -> unit) (model: ClientModel) : TemplateResult =
+        // An open surface takes the slot below the conversation, so the strip steps aside
+        // for it (interrupt and jump return when it is folded or answered).
+        match ClientModel.frontAsk model with
+        | Some (Ask.Surface _) -> Lit.nothing
+        | _ ->
         let away = ClientModel.offersLatest TailSurface.Conversation model
         // The first open terminal running a command, in the order they were opened — the
         // order the strip and the list show them in.
