@@ -1719,7 +1719,7 @@ let private startConnectionsServer (callers: (string * Control.ControlCaller) li
                         (Some api)
                         None
                         hub.Register
-                        (fun _ _ -> "")
+                        (fun _ _ -> Ok "")
                         (fun _ _ -> false)
                         ignore
                         req res) then

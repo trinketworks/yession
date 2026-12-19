@@ -46,11 +46,13 @@ module Yession.Host.Control
 //        (records: what session code keeps for a person across sessions, as text the
 //         Manager stores and never parses. Policy gates both to owners the caller is bound
 //         to, as it gates their connection credentials.)
-//   SubscribeHook    { filter }     -> { id }
+//   SubscribeHook    { filter, wake? } -> { id }
 //   UnsubscribeHook  { id }         -> { dropped }
 //        (the hook relay: what this session wants forwarded from the Manager's hook
 //         endpoints. A filter is DATA — a conjunction of equalities over paths — because
-//         code would make the Manager a version ceiling on the sessions it supervises.)
+//         code would make the Manager a version ceiling on the sessions it supervises.
+//         With `wake`, the subscription is a doorbell instead: it outlives the launch, and
+//         a delivery it matches starts the session while it is stopped — `HookWake`.)
 //   ConnectionStatuses                     -> text/event-stream (a second reverse leg:
 //        the caller's readable connection statuses on subscribe, then a fresh list on every
 //        change — metadata frames of `ControlWire.connectionStatusList`, never values)
@@ -176,8 +178,8 @@ let tryHandle
     // The hook relay: a session declares a filter over the deliveries it wants forwarded
     // from the Manager's hook endpoints, keyed by its launch secret so the declaration dies
     // with the launch. The Manager verifies a delivery's signature and matches these
-    // filters; it never reads one — see `WebhookRelay`.
-    (subscribeHook: string -> DeliveryFilter -> string)
+    // filters; it never reads one — see `WebhookRelay`. A doorbell it refuses answers why.
+    (subscribeHook: string -> ControlWire.SubscribeHookRequest -> Result<string, string>)
     (unsubscribeHook: string -> string -> bool)
     // Audit hook (Plan 06 telemetry): called with the request path whenever a control
     // secret fails to resolve — the one place the path and the failure meet.
@@ -279,10 +281,12 @@ let tryHandle
                 // it is a child this Manager spawned, calling over the authenticated
                 // channel, and it already holds whatever credential it would act on.
                 decodeAnd (ControlWire.fromString ControlWire.subscribeHookRequest) (fun request ->
-                    let id = subscribeHook launchSecret request.Filter
-                    respondJson
-                        res
-                        (ControlWire.toString ControlWire.subscribeHookResponse { ControlWire.SubscribeHookResponse.Id = id }))
+                    match subscribeHook launchSecret request with
+                    | Ok id ->
+                        respondJson
+                            res
+                            (ControlWire.toString ControlWire.subscribeHookResponse { ControlWire.SubscribeHookResponse.Id = id })
+                    | Error reason -> respond res 400 reason)
             | Some ControlRoute.UnsubscribeHook ->
                 decodeAnd (ControlWire.fromString ControlWire.unsubscribeHookRequest) (fun request ->
                     let dropped = unsubscribeHook launchSecret request.Id

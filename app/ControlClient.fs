@@ -381,15 +381,20 @@ let subscribeConnections (endpoint: ControlEndpoint) (secret: string) (onList: S
 ///
 /// The filter is DATA — the Manager stores it and compares, never interprets it — so what
 /// this session knows about its provider stays in this session. Answers the subscription
-/// id, which is what a delivery names when it arrives on the notification leg.
-let subscribeHook (endpoint: ControlEndpoint) (secret: string) (filter: DeliveryFilter) : Async<Result<string, string>> =
+/// id, which is what a delivery names when it arrives on the notification leg. A request with
+/// a `Wake` leaves a doorbell instead (`HookWake`), which nothing is forwarded on.
+let subscribeHook
+    (endpoint: ControlEndpoint)
+    (secret: string)
+    (request: ControlWire.SubscribeHookRequest)
+    : Async<Result<string, string>> =
     async {
         try
             let! text =
                 postJson
                     endpoint ControlRoute.SubscribeHook
                     secret
-                    (ControlWire.toString ControlWire.subscribeHookRequest { Filter = filter })
+                    (ControlWire.toString ControlWire.subscribeHookRequest request)
                 |> Interop.awaitPromise
             return ControlWire.fromString ControlWire.subscribeHookResponse text |> Result.map (fun r -> r.Id)
         with e ->

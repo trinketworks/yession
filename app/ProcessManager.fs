@@ -87,7 +87,9 @@ type ProcessManager =
       /// the session's status — `Launching`, then `Running` or `LaunchFailed`. Already
       /// running or already launching is not a refusal; there is simply nothing to start.
       Start : SessionId -> Result<unit, string>
-      /// Stop a running session (SIGTERM, SIGKILL after a grace period).
+      /// Stop a running session (SIGTERM, SIGKILL after a grace period), as an operator
+      /// does: it also takes the session's doorbells (`HookWake`) away, so no delivery
+      /// starts it again until a launch declares new ones.
       Stop : SessionId -> Async<Result<unit, string>>
       /// Archive a session (durable): stop its running child, then mark it. ONE verb,
       /// because an archived session left running is exactly what archiving exists to
@@ -1078,6 +1080,41 @@ let createWithUi
                 | Error e -> return failwithf "secrets store (ephemeral): %s" (SecretStore.OpenError.describe e)
         }
 
+    // Doorbells (`HookWake`): the wake ids each live launch declared, so the launch, once it
+    // is up, replaces the set its predecessors left on the record.
+    let mutable launchWakes : Map<string, Set<string>> = Map.empty
+    // Start a session a delivery rang. Assigned once `start` exists below; nothing rings
+    // before the server listens.
+    let wakeSession : (SessionId -> unit) ref = ref ignore
+
+    // The stopped sessions a verified delivery starts. The rules are `HookWake.ringing`'s;
+    // this reads what they need from the registry and the store when the delivery arrives.
+    let ring (lookup: Yession.Domain.Hooks.FieldPath -> string option) : unit =
+        match secretStore with
+        | None -> ()
+        | Some store ->
+            state.Sessions
+            |> List.filter (fun record ->
+                let key = SessionId.value record.SessionId
+                record.ArchivedAt.IsNone
+                && not (List.isEmpty record.Wakes)
+                && not (Map.containsKey key children)
+                && not (Map.containsKey key launching))
+            |> List.map (fun record ->
+                { Session = record.SessionId
+                  Wakes = record.Wakes
+                  Members = record.Members
+                  GrantedOffline =
+                    offlineGrantedTo store.Offline record.SessionId record.Members
+                    |> Set.toList
+                    |> List.choose (fun connection ->
+                        match connection.Scope with
+                        | UserScope owner -> Some owner
+                        | SessionScope _ | LocalScope -> None)
+                    |> Set.ofList })
+            |> HookWake.ringing lookup
+            |> List.iter (fun sessionId -> wakeSession.Value sessionId)
+
     // The hook relay: the Manager's own hook endpoints, and the filters sessions declared
     // against them. Composed after the secret store because its signing secrets are derived
     // from the same KEK — which the store has by now either loaded or minted.
@@ -1091,11 +1128,42 @@ let createWithUi
                         | Some (DurableSecrets keyStore) -> keyStore.Get ()
                         | _ -> async { return Ok None })
                     notifications.NotifySecret
+                    ring
                     Interop.randomSecret
                 with
             | Ok relay -> return relay
             | Error e -> return failwithf "webhook endpoints: %s" e
         }
+
+    // A subscription with a wake is a doorbell, kept on the session's record; one without is
+    // the relay's, and dies with the launch.
+    let subscribeHook (secret: string) (request: ControlWire.SubscribeHookRequest) : Result<string, string> =
+        match request.Wake with
+        | None -> Ok (hookRelay.Subscribe secret request.Filter)
+        | Some person ->
+            match Map.tryFind secret secretSessions with
+            | None -> Error "invalid control secret"
+            | Some sessionId ->
+                HookWake.admits request.Filter
+                |> Result.map (fun () ->
+                    let id = Interop.randomSecret ()
+                    ManagerState.addWake sessionId { Id = id; Filter = request.Filter; As = person } state
+                    |> Option.iter commit
+                    launchWakes <-
+                        Map.add secret (Set.add id (Map.tryFind secret launchWakes |> Option.defaultValue Set.empty)) launchWakes
+                    id)
+
+    let unsubscribeHook (secret: string) (id: string) : bool =
+        hookRelay.Unsubscribe secret id
+        || (match Map.tryFind secret secretSessions with
+            | Some sessionId ->
+                launchWakes <- launchWakes |> Map.change secret (Option.map (Set.remove id))
+                match ManagerState.dropWake sessionId id state with
+                | Some next ->
+                    commit next
+                    true
+                | None -> false
+            | None -> false)
 
     // Last-seen verified claims per user (memory-only): what the strategy asserted at
     // the most recent token issuance. Display and audit material — never policy input.
@@ -1279,7 +1347,7 @@ let createWithUi
             let handler (req: IncomingMessage) (res: ServerResponse) =
                 let handled =
                     WebhookRelay.tryHandle hookRelay req res
-                    || Control.tryHandle resolveCaller reportName reportActivity reportStatus reportAnnouncements notifications.Register provider.RegisterClient secretsApi connectionsApi recordsApi connectionsHub.Register hookRelay.Subscribe hookRelay.Unsubscribe (fun path -> audit (SecretStore.Audit.controlUnauthorized path)) req res
+                    || Control.tryHandle resolveCaller reportName reportActivity reportStatus reportAnnouncements notifications.Register provider.RegisterClient secretsApi connectionsApi recordsApi connectionsHub.Register subscribeHook unsubscribeHook (fun path -> audit (SecretStore.Audit.controlUnauthorized path)) req res
                     || handleConnectionsCallback req res
                     || provider.TryHandle req res
                     || (match ui, self with
@@ -1331,7 +1399,8 @@ let createWithUi
                   CreatedAt = clock ()
                   DataDir = sprintf "sessions/%s" (SessionId.value id)
                   ArchivedAt = None
-                  Members = Set.empty }
+                  Members = Set.empty
+                  Wakes = [] }
             match ManagerState.addSession record state with
             | Error e -> Error e
             | Ok next ->
@@ -1441,6 +1510,8 @@ let createWithUi
                          // A subscription is keyed by the launch secret for exactly this
                          // reason: what a dead launch asked to be forwarded goes with it.
                          hookRelay.Drop secret
+                         // Its doorbells stay on the record: they are for when it is gone.
+                         launchWakes <- Map.remove secret launchWakes
                          provider.RevokeByControlSecret secret
                          launchUsers <- Map.remove secret launchUsers
                          launchLocal <- Set.remove secret launchLocal
@@ -1494,7 +1565,15 @@ let createWithUi
                     let child, port = launched.Child, launched.Port
                     children <- Map.add key launched children
                     lastExit <- Map.remove key lastExit
-                    publishSessions ()
+                    // Up, so its doorbells replace its predecessors'. Those it declared while
+                    // it booted are already on the record, and are what stays.
+                    let declared =
+                        control
+                        |> Option.bind (fun c -> Map.tryFind c.Secret launchWakes)
+                        |> Option.defaultValue Set.empty
+                    match ManagerState.keepWakes record.SessionId declared state with
+                    | Some next -> commit next
+                    | None -> publishSessions ()
                     // The Manager emits its own lifecycle telemetry directly (session launched).
                     options.OnEvent "session launched"
                         [ "yession.session.id", Telemetry.AttributeValue.String key
@@ -1588,9 +1667,22 @@ let createWithUi
                     match ManagerState.archive sessionId (clock ()) state with
                     | Error reason -> return Error reason
                     | Ok next ->
-                        commit next
+                        commit (ManagerState.clearWakes sessionId next |> Option.defaultValue next)
                         return Ok ()
         }
+
+    // An operator's stop. Its doorbells go first, so a delivery cannot start what the
+    // operator just stopped. The reaper and the Manager's own shutdown stop with `stop`, and
+    // keep them: those stops are what a doorbell is for.
+    let operatorStop (sessionId: SessionId) : Async<Result<unit, string>> =
+        ManagerState.clearWakes sessionId state |> Option.iter commit
+        stop sessionId
+
+    wakeSession.Value <-
+        fun sessionId ->
+            options.OnEvent "session woken by a hook delivery"
+                [ "yession.session.id", Telemetry.AttributeValue.String (SessionId.value sessionId) ]
+            start sessionId |> ignore
 
     // Unarchiving. Not async: an archived session is by construction not running, so there
     // is nothing to take before writing.
@@ -1644,7 +1736,7 @@ let createWithUi
         { CreateSession = createSession
           Launch = launch
           Start = start
-          Stop = stop
+          Stop = operatorStop
           Archive = archive
           Unarchive = unarchive
           Sessions = viewsNow

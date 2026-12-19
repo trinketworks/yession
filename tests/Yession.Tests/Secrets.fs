@@ -1171,7 +1171,7 @@ let private startControlServerWith
                         None
                         records
                         (fun _ _ -> Subscription.none)
-                        (fun _ _ -> "")
+                        (fun _ _ -> Ok "")
                         (fun _ _ -> false)
                         onUnauthorized
                         req res) then
