@@ -641,6 +641,8 @@ The last section holds trust boundaries as sharp as the first section's.
     timeline and the roster, and the turn waits for somebody to open the session.
   - **Checks ring through `check_suite` only.** A commit status (the legacy API) rings nothing,
     as it announces nothing (below, "Check runs only").
+  - **A doorbell whose person left, or withdrew their grant, only logs.** The Manager writes a
+    warning to its log when a delivery matches it. The session's watch row still looks alive.
 - **The Manager is practically a singleton.** Data directories are per-instance and session ports
   are OS-assigned. But two Managers over the SAME data directory are not supported: there is no
   lock until the SQLite move. The UI's fixed default port means a second instance must

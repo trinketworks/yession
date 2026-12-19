@@ -3687,6 +3687,21 @@ let private hookWakeTests =
                 (HookWake.ringing (delivery "someone/else") [ candidate "alpha" alice ])
                 "another repo"
 
+        testCase "a matched wake that cannot ring is reported lapsed, with why" <| fun () ->
+            let lapsed c = HookWake.lapsed (delivery "trinketworks/yession") c |> List.map (fun (w, why) -> w.As, why)
+            Expect.equal
+                (lapsed { candidate "alpha" bob with GrantedOffline = Set.ofList [ alice; bob ] })
+                [ bob, "is not a member of the session" ]
+                "a stranger"
+            Expect.equal
+                (lapsed { candidate "alpha" alice with GrantedOffline = Set.empty })
+                [ alice, "has no offline grant that covers the session" ]
+                "a withdrawn grant"
+            Expect.isEmpty (lapsed (candidate "alpha" alice)) "a wake that rings is not lapsed"
+            Expect.isEmpty
+                (HookWake.lapsed (delivery "someone/else") { candidate "alpha" alice with GrantedOffline = Set.empty })
+                "a delivery the wake does not match says nothing"
+
         testCase "one delivery starts at most launchesPerDelivery sessions" <| fun () ->
             let many = [ for i in 1 .. HookWake.launchesPerDelivery + 3 -> candidate (sprintf "s%d" i) alice ]
             Expect.equal (List.length (rung many)) HookWake.launchesPerDelivery "the rest wait for a later ring"
