@@ -86,6 +86,8 @@ module Icon =
     let private downPath = "M8 3.5 L8 12 M4.25 8.25 L8 12 L11.75 8.25"
     /// Make one more: the sheet's New terminal.
     let private plusPath = "M8 3.5 L8 12.5 M3.5 8 L12.5 8"
+    /// Two corner brackets: open this picture larger.
+    let private expandPath = "M9.5 3 L13 3 L13 6.5 M6.5 13 L3 13 L3 9.5"
     /// The head of a cause's mark alone, tip at the foot of the box. The corner that opens a
     /// chain and the links that continue it both draw their line as one-pixel boxes on the
     /// gutter's centre, so no stem here can sit a sub-pixel off it.
@@ -201,6 +203,7 @@ module Icon =
     let up = stroked upPath
     let down = stroked downPath
     let plus = stroked plusPath
+    let expand = stroked expandPath
     /// A lighter stroke than the chevrons': a cause's marks say how acts are linked, and
     /// recede behind the controls beside them — `Weight.display`, because the word they
     /// travel with is set extralight.
