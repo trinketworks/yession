@@ -3538,6 +3538,8 @@ module View =
           Targets : ConversationItem list
           /// The row's agent messages that are thinking rather than writing.
           Thinking : MessageId list
+          /// The named galleries a message may draw (a line holding `gallery:` and a name).
+          Galleries : Galleries
           /// The row's session breaks showing the moment rather than the elapsed time.
           Dated : MessageId list
           /// The row's blocks, as their terminals hold them.
@@ -3656,6 +3658,7 @@ module View =
             messages
             |> List.filter (fun item -> item.Status = Streaming && ClientModel.agentThinking model item)
             |> List.map (fun item -> item.MessageId)
+          EntryProps.Galleries = model.Galleries
           EntryProps.Dated = ids |> List.filter (fun id -> Set.contains id model.DatedBreaks)
           EntryProps.Blocks = blocks
           EntryProps.Lost = blocks |> List.filter (fun ((t, _), block) -> openAtLoss model t block) |> List.map fst
@@ -4246,7 +4249,7 @@ module View =
                   {itemActions item}
                   {meta}
                   {replyRef}
-                  <div class="{bodyClass}" data-message-body>{RichText.renderTrailed (contentChip item.Author) caret body}</div>
+                  <div class="{bodyClass}" data-message-body>{RichText.renderTrailedWith p.Galleries (contentChip item.Author) caret body}</div>
                 </article>"""
         // One line: who ran what, and how it went. No output — a tail inline would make the
         // chat noisiest exactly when it is busiest, and would put everything a command

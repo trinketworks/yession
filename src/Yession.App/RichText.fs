@@ -5,6 +5,7 @@ open Fable.Core
 open Lit
 open Fable.ProseMirror.ProseMirror
 open Yession.Domain.Content
+open Yession.Domain.Artifacts
 
 /// Read-only rendering of a Markdown body to formatted rich text for the conversation
 /// timeline — the mirror of the composer's live formatting, so the timeline shows exactly
@@ -106,6 +107,23 @@ module RichText =
         let pictures = parts |> List.map (Option.bind image)
         if List.isEmpty pictures || List.contains None pictures then [] else List.choose id pictures
 
+    /// A paragraph that is only `gallery:` and a name draws that named gallery's pictures, as
+    /// if their addresses stood on their own lines. A name nothing holds stays the words it was.
+    let private namedGalleryOf (galleries: Galleries) (node: Node) : ContentRef list =
+        if nodeChildCount node <> 1 || not (nodeIsText (nodeChild node 0)) then []
+        else
+            let text = (nodeText (nodeChild node 0)).Trim ()
+            if not (text.StartsWith "gallery:") then []
+            else
+                match GalleryName.create (text.Substring "gallery:".Length) with
+                | Error _ -> []
+                | Ok name ->
+                    Galleries.items name galleries
+                    |> List.filter (fun ref ->
+                        match ContentName.kind ref with
+                        | ContentKind.Image _ -> true
+                        | ContentKind.Markdown | ContentKind.Download -> false)
+
     /// A picture, shown in the conversation rather than named. The link opens it in the pane
     /// like a chip does (`View.contentOpen` reads the hook), and is the picture's own download
     /// with no script.
@@ -183,12 +201,12 @@ module RichText =
     /// last word, not after the box — and is `Lit.nothing` for every block but the body's last.
     /// A block that holds blocks hands it on to its own last child; one that holds no inline
     /// content (a rule) stands it after itself, the one place left.
-    let rec private block (chip: ContentRef -> TemplateResult) (tail: TemplateResult) (node: Node) : TemplateResult =
+    let rec private block (galleries: Galleries) (chip: ContentRef -> TemplateResult) (tail: TemplateResult) (node: Node) : TemplateResult =
         let inlineContent node = inlineContent chip node @ [ tail ]
-        let blocks node = blocks chip tail node
+        let blocks node = blocks galleries chip tail node
         match nodeTypeName node with
         | "paragraph" ->
-            match picturesOf node with
+            match picturesOf node |> (fun own -> if List.isEmpty own then namedGalleryOf galleries node else own) with
             | [] -> html $"""<p class="{Style.proseP}">{inlineContent node}</p>"""
             | [ ref ] -> html $"""{picture [] ref}{tail}"""
             | refs ->
@@ -227,9 +245,9 @@ module RichText =
         // Any node the default schema adds later still shows its text rather than vanishing.
         | _ -> html $"""<p class="{Style.proseP}">{inlineContent node}</p>"""
 
-    and private blocks (chip: ContentRef -> TemplateResult) (tail: TemplateResult) (node: Node) : TemplateResult list =
+    and private blocks (galleries: Galleries) (chip: ContentRef -> TemplateResult) (tail: TemplateResult) (node: Node) : TemplateResult list =
         let last = nodeChildCount node - 1
-        children node |> List.mapi (fun i child -> block chip (if i = last then tail else Lit.nothing) child)
+        children node |> List.mapi (fun i child -> block galleries chip (if i = last then tail else Lit.nothing) child)
 
     // Every body's parsed document, by its Markdown. A render draws every body on the page, and
     // the parse was most of what drawing one cost, while a body's text rarely changes between
@@ -275,18 +293,25 @@ module RichText =
     /// Markdown, so it is the one surface that can carry GFM tables without teaching the
     /// composer how to edit one (`ProseMirror.tableMdParser`'s own comment has the reasoning).
     /// A text already parsed is not parsed again (`parse`).
-    let render (chip: ContentRef -> TemplateResult) (markdown: string) : TemplateResult =
+    let renderWith (galleries: Galleries) (chip: ContentRef -> TemplateResult) (markdown: string) : TemplateResult =
         let md = if isNull (box markdown) then "" else markdown
         let doc = parse md
-        if isNull (box doc) then html $"{md}" else html $"{blocks chip Lit.nothing doc}"
+        if isNull (box doc) then html $"{md}" else html $"{blocks galleries chip Lit.nothing doc}"
 
     /// The same, with `tail` standing at the end of the body's last line — where a caret goes,
     /// because a caret says where the next word lands. Appended after the rendered body it
     /// sat after the last paragraph's BOX, which is a line of its own under the text. A body
     /// with nothing in it yet is the tail alone.
-    let renderTrailed (chip: ContentRef -> TemplateResult) (tail: TemplateResult) (markdown: string) : TemplateResult =
+    let renderTrailedWith (galleries: Galleries) (chip: ContentRef -> TemplateResult) (tail: TemplateResult) (markdown: string) : TemplateResult =
         let md = if isNull (box markdown) then "" else markdown
         let doc = parse md
         if isNull (box doc) then html $"{md}{tail}"
         elif nodeChildCount doc = 0 then tail
-        else html $"{blocks chip tail doc}"
+        else html $"{blocks galleries chip tail doc}"
+
+    /// The same, with no named galleries to draw.
+    let render (chip: ContentRef -> TemplateResult) (markdown: string) : TemplateResult =
+        renderWith Galleries.empty chip markdown
+
+    let renderTrailed (chip: ContentRef -> TemplateResult) (tail: TemplateResult) (markdown: string) : TemplateResult =
+        renderTrailedWith Galleries.empty chip tail markdown

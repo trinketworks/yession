@@ -5677,6 +5677,17 @@ let private contentChipTests =
             Expect.equal (rendered.Split("<img").Length - 1) 2 "both drawn"
             Expect.isTrue (rendered.Contains (Style.proseGallery.Substring(0, 20))) "in one grid"
 
+        testCase "a line holding gallery: and a name draws that named gallery" <| fun () ->
+            let name = GalleryName.create "options" |> expect
+            let ref n = Content.ContentRef.create $"artifacts/{n}.png/0000-aaaaaa" |> expect
+            let galleries =
+                Galleries.apply { GalleryEdited.Name = name; GalleryEdited.Added = [ ref "a"; ref "b" ]; GalleryEdited.Removed = [] } Galleries.empty
+            let rendered = Support.renderTemplate (RichText.renderWith galleries markerChip "gallery:options")
+            Expect.equal (rendered.Split("<img").Length - 1) 2 "both pictures drawn"
+            Expect.isTrue (rendered.Contains (Style.proseGallery.Substring(0, 20))) "in one grid"
+            let unknown = Support.renderTemplate (RichText.renderWith galleries markerChip "gallery:other")
+            Expect.isFalse (unknown.Contains "<img") "a name nothing holds stays words"
+
         testCase "a gallery of more than eight ends in a tile that counts the rest" <| fun () ->
             let lines n = [ for i in 1 .. n -> $"file:///artifacts/p{i}.png/0000-aaaaaa" ] |> String.concat "\n"
             let eight = Support.renderTemplate (RichText.render markerChip (lines 8))
