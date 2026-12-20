@@ -50,7 +50,7 @@ module PinchZoom =
 
     let private pictureUnder (target: EventTarget) : HTMLImageElement option =
         EventTargets.asElement target
-        |> Option.bind (fun el -> el.closest ("[" + Dom.Hooks.content + "], [data-surface-choice]"))
+        |> Option.bind (fun el -> el.closest ("[" + Dom.Hooks.content + "], [data-surface-choice], [" + Dom.Hooks.draftPicture + "]"))
         |> Option.bind (fun link -> link.querySelector "img" |> Option.ofObj)
         |> Option.map (fun img -> img :?> HTMLImageElement)
 

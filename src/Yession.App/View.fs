@@ -64,6 +64,11 @@ type ViewActions =
       /// Take files a person picked, pasted or dropped in the composer, to attach to that
       /// author's draft (`AttachPickedMsg`). Imperative for the same reason as `Upload`.
       Attach : PeerId -> Browser.Types.File list -> unit
+      /// An address the page can draw the picture of an attachment from, while this browser
+      /// still holds its bytes: `None` for a file that is not a picture, and for one that
+      /// another person attached or that this page was reloaded since. Imperative because the
+      /// address is minted from the bytes, which are not model data.
+      Preview : string -> string option
       /// Run a change to the model as a MORPH: what is named alike on the page before and
       /// after it (`view-transition-name`) moves from one place to the other rather than
       /// vanishing in one and appearing in the other. Imperative because only the browser can
@@ -80,6 +85,7 @@ module ViewActions =
           TypeIntoTerminal = fun _ _ -> ()
           Upload = ignore
           Attach = fun _ _ -> ()
+          Preview = fun _ -> None
           Morph = fun change -> change () }
 
 module View =
@@ -2623,14 +2629,52 @@ module View =
                               aria-label="{Dom.Text.removeAttachment name}"
                               @click={Ev(fun _ -> dispatch remove)}>{Dom.Text.remove}</button>
                     </span>"""
+            // A picture this browser still holds, not failed or refused, is a tile in the strip
+            // at the composer's foot: small, square, scrolling off the right. Anything else —
+            // another person's file, a failed one that has its reason and its retry to say —
+            // is the row above.
+            let tile (id: string, name: string, upload: Upload option, src: string) =
+                let sending =
+                    match upload |> Option.map (fun u -> u.State) with
+                    | Some (UploadState.Sending _) -> true
+                    | _ -> false
+                let remove =
+                    match UploadId.create id with
+                    | Ok upload -> RemoveAttachmentMsg upload
+                    | Error _ -> DismissUploadMsg id
+                html $"""
+                    <span class="{Style.draftTile}" role="listitem" data-draft-file="{name}" data-upload-state="{if sending then "sending" else "attached"}">
+                      <img class="{if sending then Style.draftTileImageSending else Style.draftTileImage}" src="{src}" alt="{name}" data-draft-picture>
+                      <button type="button" class="{Style.draftTileRemove}" data-draft-file-remove="{id}"
+                              aria-label="{Dom.Text.removeAttachment name}"
+                              @click={Ev(fun _ -> dispatch remove)}>{Icon.close}</button>
+                    </span>"""
+            let pictures, rows =
+                ClientModel.draftFiles target model
+                |> List.fold
+                    (fun (pictures, rows) ((id, name, _, upload) as entry) ->
+                        let failed =
+                            match upload |> Option.map (fun u -> u.State) with
+                            | Some (UploadState.Failed _ | UploadState.Refused _) -> true
+                            | _ -> false
+                        match (if failed then None else actions.Preview id) with
+                        | Some src -> tile (id, name, upload, src) :: pictures, rows
+                        | None -> pictures, file entry :: rows)
+                    ([], [])
             let files =
-                match ClientModel.draftFiles target model with
+                match List.rev rows with
                 | [] -> Lit.nothing
-                | files ->
-                    html $"""<div class="{Style.draftFiles}" role="list" aria-label="{Dom.Text.draftFilesNamed}">{files |> List.map file}</div>"""
+                | rows ->
+                    html $"""<div class="{Style.draftFiles}" role="list" aria-label="{Dom.Text.draftFilesNamed}">{rows}</div>"""
+            let strip =
+                match List.rev pictures with
+                | [] -> Lit.nothing
+                | tiles ->
+                    html $"""<div class="{Style.draftTiles}" role="list" aria-label="{Dom.Text.draftPicturesNamed}">{tiles}</div>"""
             html $"""
                 <article class="{Style.draftBox}" data-draft-id="{PeerId.value target}" data-draft-author="{PeerId.value target}"
-                         @paste={Ev(pasted)} @dragover={Ev(dragged)} @drop={Ev(dropped)}>
+                         @paste={Ev(pasted)} @dragover={Ev(dragged)} @drop={Ev(dropped)}
+                         @touchstart={Ev(Events.touch PinchZoom.started)} @touchmove={Ev(Events.touch PinchZoom.moved)} @touchend={Ev(Events.touch PinchZoom.ended)} @touchcancel={Ev(Events.touch PinchZoom.ended)}>
                   <div class="{Style.draftBody}">
                     {author}
                     <div class="{Style.draftInput}" data-rich-body="{BodyKey.draft target}" data-rich-readonly="false" data-draft-input="{PeerId.value target}" {HostRole.mark HostRole.RichBody (BodyKey.draft target)}></div>
@@ -2650,6 +2694,7 @@ module View =
                               data-send-draft="{PeerId.value target}" data-send-ready="{if hasContent then "yes" else "no"}" @click={Ev(fun _ -> actions.SendDraft target)}>{Icon.send}</button>
                     </div>
                   </div>
+                  {strip}
                 </article>"""
         // "New message" only says something when you are in someone else's draft: it is the way
         // out of collaborating, and pressing it collapses theirs to a summary.

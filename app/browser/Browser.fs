@@ -1129,6 +1129,33 @@ let private forgetUpload (id: string) : unit =
     | true, (_, None) -> keptUploads.Remove id |> ignore
     | false, _ -> ()
 
+// The pictures attached to drafts, as the composer draws them: the file, and the `blob:` address
+// made of it on first look. Kept apart from `keptUploads` because a picture stays on the draft
+// after its bytes have gone to the session; it goes when the draft no longer names it
+// (`prunePreviews`), which revokes the address.
+let private previewFiles = Collections.Generic.Dictionary<string, Browser.Types.File * string option> ()
+
+let private rememberPreview (id: string) (file: Browser.Types.File) : unit =
+    if file.``type``.StartsWith "image/" then previewFiles.[id] <- (file, None)
+
+let private previewOf (id: string) : string option =
+    match previewFiles.TryGetValue id with
+    | true, (_, Some url) -> Some url
+    | true, (file, None) ->
+        let url = Fable.BrowserExtras.ObjectUrls.create file
+        previewFiles.[id] <- (file, Some url)
+        Some url
+    | false, _ -> None
+
+let private prunePreviews (model: ClientModel) : unit =
+    let named = model.Synced.Attachments |> Map.toSeq |> Seq.map (fun (id, _) -> UploadId.value id) |> Set.ofSeq
+    for id in List.ofSeq previewFiles.Keys do
+        if not (Set.contains id named) then
+            match previewFiles.[id] with
+            | _, Some url -> Fable.BrowserExtras.ObjectUrls.revoke url
+            | _, None -> ()
+            previewFiles.Remove id |> ignore
+
 // --- The read surface's stream (Plan 15) --------------------------------------------------
 // `EventSource` rather than the repo's fetch-based SSE reader: it is the browser's own SSE
 // client, it reconnects on its own, and it carries the session cookie same-origin — which
@@ -1311,8 +1338,10 @@ let private start () =
                         match UploadId.create (mint ()), QueueId.create (mint ()) with
                         | Ok id, Ok fresh ->
                             keptUploads.[UploadId.value id] <- (file, None)
+                            rememberPreview (UploadId.value id) file
                             dispatchRef (AttachPickedMsg (id, file.name, int64 file.size, author, fresh))
                         | Error e, _ | _, Error e -> failwithf "upload id invariant violated: %s" e
+              Preview = previewOf
               Morph = PaneShell.morph }
 
         let el = appRoot ()
@@ -1343,6 +1372,7 @@ let private start () =
         let setState (model: ClientModel) (dispatch: Ylmish.Program.Message<ClientMsg> -> unit) =
             dispatchRef <- fun msg -> dispatch (Ylmish.Program.Message.User msg)
             renderer.SetState model
+            prunePreviews model
             Opening.saw model
 
         let launchReads : Client.LaunchReads =
