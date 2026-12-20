@@ -1757,8 +1757,15 @@ type PaneRoom = { Window : int option; Chosen : int option }
 
 module PaneRoom =
 
-    /// Nothing measured and nothing chosen: a server rendering the shell, or the first paint.
+    /// Nothing measured and nothing chosen: a server rendering the shell, or a page that has
+    /// not measured its window yet.
     let unmeasured : PaneRoom = { PaneRoom.Window = None; PaneRoom.Chosen = None }
+
+    /// The window measured, `width` pixels across (`PaneWindowMsg`).
+    let windowed (width: float) (room: PaneRoom) : PaneRoom = { room with Window = Some (int (round width)) }
+
+    /// A width this browser kept from an earlier visit, put back (`PaneKeptMsg`).
+    let kept (width: float) (room: PaneRoom) : PaneRoom = { room with Chosen = Some (int (round width)) }
 
 module PaneSplit =
 
@@ -6632,8 +6639,8 @@ module ClientModel =
             match paneSplit model with
             | Some split -> choosing (float split.Width + by) model
             | None -> model
-        | PaneWindowMsg width -> { model with PaneRoom = { model.PaneRoom with Window = Some (int (round width)) } }
-        | PaneKeptMsg width -> { model with PaneRoom = { model.PaneRoom with Chosen = Some (int (round width)) } }
+        | PaneWindowMsg width -> { model with PaneRoom = PaneRoom.windowed width model.PaneRoom }
+        | PaneKeptMsg width -> { model with PaneRoom = PaneRoom.kept width model.PaneRoom }
         | ToggleItemMenuMsg messageId ->
             // Opening one is writing the field, so opening a second shuts the first without
             // anybody arranging it. That is the whole reason this is one slot and not a set.

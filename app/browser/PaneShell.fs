@@ -359,13 +359,22 @@ let watchBreakpoint (changed: bool -> unit) : unit =
 /// the page: 47ms of the 65ms a keyboard cost at a thousand items (8,300 nodes, desktop
 /// WebKit; a phone is slower), for a value only the shell reads. On the shell and not
 /// inherited, a change costs the shell's own style and the layout that follows (20ms there).
+///
+/// Called before the first render draws into the shell (`Browser.fs`). Fixing the shell takes
+/// it out of the flow, and the browser rebuilds the layout of everything in it to do that:
+/// nothing in an empty shell, and the whole page in a drawn one. Called after the first render,
+/// it was an 80ms style pass in the task that opens the page, on a phone-sized page at a
+/// phone's pace. Each fit reads both values before it writes either, because a write between
+/// two reads has the second one lay the page out again to answer.
 let followVisualViewport (shell: HTMLElement) : unit =
-    setStyleProperty shell "--shell-position" "fixed"
     let fit () =
         if Viewport.visualScale () <= 1.0 then
-            setStyleProperty shell "--visual-h" (sprintf "%fpx" (Viewport.visualHeight ()))
-            setStyleProperty shell "--visual-top" (sprintf "%fpx" (Viewport.visualOffsetTop ()))
+            let height = Viewport.visualHeight ()
+            let top = Viewport.visualOffsetTop ()
+            setStyleProperty shell "--visual-h" (sprintf "%fpx" height)
+            setStyleProperty shell "--visual-top" (sprintf "%fpx" top)
     fit ()
+    setStyleProperty shell "--shell-position" "fixed"
     Viewport.onVisualChange fit
 
 /// The nav toggle pressed is the one about to disappear: focus goes to whichever control
@@ -799,6 +808,21 @@ module private Split =
 /// Draw the split the model holds, once it holds one.
 let setPaneSplit (split: Yession.App.PaneSplit option) : unit = split |> Option.iter Split.draw
 
+/// The room the pane has, as this browser measures it: the window's width, and the width a
+/// reader chose here on an earlier visit. The app reads it before its first render
+/// (`Browser.fs`), so that render draws the split the page keeps.
+///
+/// The split is a custom property on the root (`Split.draw`) that every element inherits, so
+/// the first value written restyles the whole page. Written by the first render, that is the
+/// style pass the first render takes anyway. Measured only at install, the split was first
+/// drawn by the first render worth drawing, the one showing the conversation kept here, and
+/// that render restyled every element on the page again (592 at a phone's size).
+let room () : Yession.App.PaneRoom =
+    let measured = Yession.App.PaneRoom.unmeasured |> Yession.App.PaneRoom.windowed (Split.windowWidth ())
+    match Split.kept () with
+    | Some width -> Yession.App.PaneRoom.kept width measured
+    | None -> measured
+
 /// Keep a width the reader chose. Denied in a private window, and a split that cannot be
 /// remembered is still a split that works.
 let rememberPaneWidth (width: int) : unit =
@@ -829,9 +853,11 @@ let installPaneResize (dispatch: Yession.App.ClientMsg -> unit) : unit =
     let setTo (wanted: float) = dispatch (Yession.App.PaneSplitMsg wanted)
     let nudge (by: float) = dispatch (Yession.App.PaneNudgedMsg by)
 
-    // The window is measured at install, so the model has a split to draw — and the arrow keys
-    // a width to step from — before anybody touches the separator; never a column measured
-    // mid-transition (a shut pane is its own 1px left border).
+    // The window is measured at install as well, for a page whose model was given no `room`
+    // before its first render (the shell harness): the model has a split to draw — and the
+    // arrow keys a width to step from — before anybody touches the separator; never a column
+    // measured mid-transition (a shut pane is its own 1px left border). On a page that was
+    // given one, this measures the same window and changes nothing.
     dispatch (Yession.App.PaneWindowMsg (Split.windowWidth ()))
     Split.kept () |> Option.iter (fun width -> dispatch (Yession.App.PaneKeptMsg width))
     // A window that changed size changed what the two columns share: the model lays the split
