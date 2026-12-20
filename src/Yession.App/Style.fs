@@ -701,8 +701,13 @@ module Style =
     /// A listed record's name. `block` so `truncate` has a box the cell's width actually
     /// constrains (its parent, `recordRowLink`, is the only other box in the cell, and a bare
     /// inline span ignores a width) — a row that changes height when a session is renamed is
-    /// a list you cannot keep your place in, so this clips rather than wraps.
-    let recordRowNameText = "block truncate"
+    /// a list you cannot keep your place in, so this clips rather than wraps. Unfolded, the
+    /// row is already taller and is the one being read: the name then wraps in full
+    /// (`break-words` for an unbroken id), on the same `data-expanded` the detail reads.
+    let recordRowNameText =
+        cls [ "block truncate"
+              "[[data-expanded]_&]:whitespace-normal [[data-expanded]_&]:overflow-visible"
+              "[[data-expanded]_&]:text-clip [[data-expanded]_&]:break-words" ]
 
     /// Top-aligned padding for a roster row's two short cells — the attention mark
     /// (`ManagerUi.Col.mark`) and the chevron that unfolds the row (`ManagerUi.Col.chevron`) —
