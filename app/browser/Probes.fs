@@ -296,13 +296,25 @@ let private keptWords ((store: string, words: string), printed: bool) : JS.Promi
             |> Promise.map (Array.exists id))
         |> Promise.catch (fun _ -> false)
 
+let private keepIn ((store: string, address: string), body: string) : JS.Promise<bool> =
+    match caches () with
+    | None -> Promise.lift false
+    | Some stores ->
+        stores.openStore store
+        |> Promise.bind (fun cache -> cache.put (address, keptResponse body []))
+        |> Promise.map (fun () -> true)
+        |> Promise.catch (fun _ -> false)
+
 let private workerActive (_: int) : JS.Promise<bool> =
     match Browser.Navigator.navigator.serviceWorker with
     | None -> Promise.lift false
     | Some workers ->
         workers.getRegistration ()
         |> Promise.map (fun registration ->
-            registration |> Option.ofObj |> Option.exists (fun r -> r.active.IsSome))
+            registration
+            |> Option.ofObj
+            |> Option.bind (fun r -> r.active)
+            |> Option.exists (fun worker -> worker.state = Browser.Types.ServiceWorkerState.Activated))
 
 /// The two fields of a manifest this reads: where the app starts, and its first icon.
 let private manifestDecoder : Decoder<string * string> =
@@ -499,6 +511,7 @@ answering Probes.hitAt hitAt
 answering Probes.shows shows
 awaiting Probes.quiet quiet
 awaiting Probes.kept keptWords
+awaiting Probes.keepIn keepIn
 awaiting Probes.workerActive workerActive
 awaiting Probes.installed installed
 answering Probes.visible visible
