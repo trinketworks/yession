@@ -37,6 +37,10 @@ type ViewActions =
       /// new queue entry, and enqueue. Imperative because the fragment content-copy (shared
       /// types can't be re-parented) can't live in the pure reducer.
       SendDraft : PeerId -> unit
+      /// Append the words as a block quote to the end of this peer's draft body. Imperative
+      /// for the reason `SendDraft` is: the body is a shared fragment the reducer cannot
+      /// write.
+      Quote : PeerId -> string -> unit
       /// Broadcast the local selection in a collaborative INPUT — the session title, a
       /// chapter's name — as `(anchor, head)` UTF-16 indices (`None` = the caret left it),
       /// so collaborators see the cursor. The Browser resolves the field to the `Y.Text`
@@ -75,6 +79,7 @@ module ViewActions =
     /// are never invoked while rendering — they fire on user events in the live browser.
     let ssr : ViewActions =
         { SendDraft = ignore
+          Quote = fun _ _ -> ()
           ReportFieldSelection = fun _ _ -> ()
           SendTerminalDraft = fun _ _ -> ()
           TypeIntoTerminal = fun _ _ -> ()
@@ -2416,11 +2421,32 @@ module View =
     /// to its chip when pressed (`DomMove.RevealCommand`) — the way a chapter goes to its
     /// message. One spot, one thing at a time: during a turn the agent's own commands are
     /// that turn's work, and interrupt is the verb that matters.
-    let private composerTray (dispatch: ClientMsg -> unit) (model: ClientModel) : TemplateResult =
+    let private composerTray (actions: ViewActions) (dispatch: ClientMsg -> unit) (model: ClientModel) : TemplateResult =
         // An open surface takes the slot below the conversation, so the strip steps aside
         // for it (interrupt and jump return when it is folded or answered).
-        match ClientModel.frontAsk model with
-        | Some (Ask.Surface _) -> Lit.nothing
+        match ClientModel.frontAsk model, model.Quote with
+        | Some (Ask.Surface _), _ -> Lit.nothing
+        // Words selected in a message: the offer takes the WHOLE strip, hiding interrupt and
+        // jump while it stands, and both return when it is put away. Centred, with a × at
+        // each end so whichever thumb is free can dismiss it. Pressing it quotes the words
+        // into this reader's own draft; the text is the model's, because the press itself
+        // collapses the selection on a phone.
+        | _, Some words ->
+            let close =
+                html $"""
+                    <button type="button" class="{Style.trayQuoteDismiss}" aria-label="{Dom.Text.dismissQuote}"
+                            data-quote-dismiss
+                            @click={Ev(fun _ -> dispatch QuoteDismissedMsg)}>{Icon.close}</button>"""
+            html $"""
+                <div class="{Style.cls [ Style.composerTray; Style.composerTrayFilled ]}" data-composer-tray data-quote-offer>
+                  {close}
+                  <button type="button" class="{Style.trayQuote}" aria-label="{Dom.Text.quoteSelection}"
+                          data-quote
+                          @click={Ev(fun _ ->
+                                         actions.Quote model.Peer.PeerId words
+                                         dispatch QuoteTakenMsg)}>{Icon.replySm}quote</button>
+                  {close}
+                </div>"""
         | _ ->
         let away = ClientModel.offersLatest TailSurface.Conversation model
         // The first open terminal running a command, in the order they were opened — the
@@ -7024,7 +7050,7 @@ module View =
               <div class="{Style.chatColumn}">
                 <div class="{Style.launchArea}">
                   {chat actions dispatch model}
-                  {composerTray dispatch model}
+                  {composerTray actions dispatch model}
                   {askSlot actions dispatch model}
                 </div>
                 <div class="{Style.dock}">

@@ -2470,6 +2470,7 @@ do
           (fun () ->
               for (peer, body) in draftBodies do seed (BodyKey.draft peer) body
               show draftSummaryModel)
+          "quote", (fun () -> show { shellModel with Quote = Some "words selected in a message" })
           "settings", (fun () -> show (inSettings shellModel))
           "mcp-servers", (fun () -> show mcpServersModel)
           "mcp-add", (fun () -> show { mcpServersModel with Connect = ConnectSheet.AddMcp })

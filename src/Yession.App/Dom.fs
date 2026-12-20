@@ -128,6 +128,10 @@ module Dom =
         /// be SEEN is whether that surface's reader is following it, which the document holds
         /// and `Tail` toggles a class for, so markup can only say it is there.
         let jumpToLatest = "data-jump-to-latest"
+        /// The quote button the tray offers over words selected in the conversation, and the
+        /// × beside it (either side) that puts it away.
+        let quote = "data-quote"
+        let quoteDismiss = "data-quote-dismiss"
         /// A surface read from its end, valued with its name (`TailSurface.key`): the chat, a
         /// terminal's blocks, a terminal's live screen. What `Tail` keeps at the end for a
         /// reader who is there.
@@ -1037,6 +1041,10 @@ module Dom =
         /// The floating "jump to latest" control's accessible name, since it carries only a down
         /// chevron (`Icon.down`), so this is the whole of what a screen reader says it does.
         let jumpToLatest = "Jump to latest message"
+        /// The tray's offer to quote selected words in a message, and the name of the × on
+        /// either side of it.
+        let quoteSelection = "Quote selection in a message"
+        let dismissQuote = "Dismiss quote"
         /// The same control over a terminal, where what is newest is output rather than a
         /// message.
         let jumpToLatestOutput = "Jump to latest output"
