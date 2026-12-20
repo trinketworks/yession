@@ -927,7 +927,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:666e0ab166bf10068ed524c4e7428a9817414b42728e16c4f5dee08f4dcbea55
+  content_hash: sha256:9063ec246d85bf6783780e7439da5fc13e82f20a2a123eb00523e505ba0101b3
 - kind: project-relative
   target: claude
   value: .claude/rules/08-ui-baseline.md
@@ -1636,7 +1636,7 @@ local_deployed_file_hashes:
   .claude/rules/04-agent-files.md: sha256:c1173879eddad4bf14f15988a5aaf39209e85a94dfc8dd689d1f2ad3b475ca07
   .claude/rules/05-bootstrap.md: sha256:1b4306d7900710e4e0d9d15ad71b444418198a85a3cd56190c3e1477db25024b
   .claude/rules/06-build-interface.md: sha256:0761c527bb4283596f431ab1c42398f131f3f0d5a27e0a14a3d238d133f0361f
-  .claude/rules/07-testing.md: sha256:666e0ab166bf10068ed524c4e7428a9817414b42728e16c4f5dee08f4dcbea55
+  .claude/rules/07-testing.md: sha256:9063ec246d85bf6783780e7439da5fc13e82f20a2a123eb00523e505ba0101b3
   .claude/rules/08-ui-baseline.md: sha256:fd661cea1913dff632c12f5c730f595c2a49b95425bb209bcbeff6890a113519
   .claude/rules/09-examples.md: sha256:a110b794595df818252f2d170d2ba0f5c0b57bd4e9239e627bec2130e948089e
   .claude/rules/10-versioning.md: sha256:4bfb0b578abcff32f9a58704b182781f4efb76916efe7ab7ce5aeb309b5679eb
