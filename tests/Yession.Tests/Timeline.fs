@@ -4226,6 +4226,17 @@ let private tabTests =
             let _, moved = ClientModel.update (PaneNudgedMsg 16.0) kept
             Expect.equal (atBoot, moved) ([], [ ClientEffect.Remember (Preference.PaneWidth 516) ]) "only what the reader did"
 
+        // The app measures the room before its first render (`PaneShell.room`), and measures the
+        // window again as its listeners go in. Measuring the same window again must change
+        // nothing: a split that changed is drawn again, and drawing it restyles the whole page.
+        testCase "a room measured before the first render is the room the same measures make later" <| fun () ->
+            let seeded = PaneRoom.unmeasured |> PaneRoom.windowed 1440.4 |> PaneRoom.kept 500.6
+            let measuredAgain =
+                { (clientOf []) with PaneRoom = seeded }
+                |> Support.step (PaneWindowMsg 1440.4)
+                |> Support.step (PaneKeptMsg 500.6)
+            Expect.equal measuredAgain.PaneRoom seeded "the same window, and the same kept width"
+
         testCase "the separator says the split the model holds" <| fun () ->
             // What assistive technology reads out is the width, not a literal the template shipped.
             let html =

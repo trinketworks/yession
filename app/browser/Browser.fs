@@ -1322,6 +1322,15 @@ let private start () =
         // clearing once, before the client's first render, is what stops that.
         Elements.clearChildren el
 
+        // The shell fixed to what can be seen, and the room the pane has measured, both here:
+        // the served page is gone and nothing is drawn yet, so each costs a layout of next to
+        // nothing. After the first render each cost the whole page laid out or styled again,
+        // the fixing in the task that opens the page and the split in the render that shows the
+        // conversation (`PaneShell.followVisualViewport`, `PaneShell.room`). The room is
+        // measured with the shell already fixed, as it stands at every measuring after this.
+        PaneShell.followVisualViewport el
+        let room = PaneShell.room ()
+
         // The render, composed here and run by Elmish on every model change. What it needs of
         // the session it is handed as links, because the connection is wired later — and
         // because the shell harness runs the same render with no session at all.
@@ -1399,7 +1408,7 @@ let private start () =
               Client.Ports.Uploads =
                 Some { Client.UploadPort.Send = sendUpload peerId; Client.UploadPort.Forget = forgetUpload } }
             doc
-            initial
+            { initial with PaneRoom = room }
         |> Client.withTimers Timer.system
         |> Client.withClock (fun () -> System.DateTimeOffset.UtcNow) Timer.system
         |> Program.withSetState setState
@@ -1412,7 +1421,6 @@ let private start () =
         // The column is beside the chat or a drawer over it according to the stylesheet's
         // breakpoint, which a window resized or a phone turned can cross at any time.
         PaneShell.watchBreakpoint (fun wide -> dispatchRef (ViewportMsg wide))
-        PaneShell.followVisualViewport el
         PaneShell.followLink ()
 
         // The local peer's draft slot follows its body: published on the first keystroke,
