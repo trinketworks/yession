@@ -2427,25 +2427,21 @@ module View =
         match ClientModel.frontAsk model, model.Quote with
         | Some (Ask.Surface _), _ -> Lit.nothing
         // Words selected in a message: the offer takes the WHOLE strip, hiding interrupt and
-        // jump while it stands, and both return when it is put away. Centred, with a × at
-        // each end so whichever thumb is free can dismiss it. Pressing it quotes the words
+        // jump while it stands, and both return when it is put away. The verb is centred; the
+        // one × stands where interrupt's mark does. Pressing the verb quotes the words
         // into this reader's own draft; the text is the model's, because the press itself
         // collapses the selection on a phone.
         | _, Some words ->
-            let close =
-                html $"""
-                    <button type="button" class="{Style.trayQuoteDismiss}" aria-label="{Dom.Text.dismissQuote}"
-                            data-quote-dismiss
-                            @click={Ev(fun _ -> dispatch QuoteDismissedMsg)}>{Icon.close}</button>"""
             html $"""
-                <div class="{Style.cls [ Style.composerTray; Style.composerTrayFilled ]}" data-composer-tray data-quote-offer>
-                  {close}
+                <div class="{Style.cls [ Style.composerTray; Style.composerTrayFilled; "relative" ]}" data-composer-tray data-quote-offer>
                   <button type="button" class="{Style.trayQuote}" aria-label="{Dom.Text.quoteSelection}"
                           data-quote
                           @click={Ev(fun _ ->
                                          actions.Quote model.Peer.PeerId words
                                          dispatch QuoteTakenMsg)}>{Icon.replySm}quote</button>
-                  {close}
+                  <button type="button" class="{Style.trayQuoteDismiss}" aria-label="{Dom.Text.dismissQuote}"
+                          data-quote-dismiss
+                          @click={Ev(fun _ -> dispatch QuoteDismissedMsg)}><span class="{Style.trayMark}">{Icon.close}</span></button>
                 </div>"""
         | _ ->
         let away = ClientModel.offersLatest TailSurface.Conversation model

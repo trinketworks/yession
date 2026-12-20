@@ -1641,12 +1641,12 @@ let private uiChecklistTests =
             let html = Support.render { representativeModel with Readers = Map.empty }
             Expect.isFalse (html.Contains Dom.Text.jumpToLatest) "no jump while the reader is at the end"
 
-        testCase "words selected in a message are offered as a quote, with a × each side, in place of the strip's verbs" <| fun () ->
+        testCase "words selected in a message are offered as a quote, with one ×, in place of the strip's verbs" <| fun () ->
             let jumping = { representativeModel with Readers = Map.ofList [ TailSurface.Conversation, Behind.Far ] }
             let offered = Support.render { jumping with Quote = Some "some words" }
             Expect.isTrue (offered.Contains Dom.Hooks.quote) "the offer stands"
             let dismissals = offered.Split(Dom.Hooks.quoteDismiss).Length - 1
-            Expect.equal dismissals 2 "a × at each end, so either thumb dismisses it"
+            Expect.equal dismissals 1 "one ×, on the avatars' column"
             Expect.isFalse (offered.Contains Dom.Text.jumpToLatest) "it hides what the strip held"
             let plain = Support.render jumping
             Expect.isFalse (plain.Contains Dom.Hooks.quote) "no selection, no offer"

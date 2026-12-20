@@ -3950,10 +3950,12 @@ module Style =
     let trayJumpSlot = "ml-auto h-full flex"
     let trayJump = cls [ trayVerb; "gap-1.5 justify-end hover:text-ink" ]
 
-    /// The quote offer, which takes the whole strip while a selection stands: the verb
-    /// centred between two ×, each a touch target of its own so either thumb dismisses it.
-    let trayQuote = cls [ trayVerb; "flex-1 justify-center gap-2 text-ink hover:text-ink" ]
-    let trayQuoteDismiss = cls [ trayVerb; "w-11 justify-center hover:text-ink" ]
+    /// The quote offer, which takes the whole strip while a selection stands. The verb is
+    /// centred on the strip itself (`absolute inset-0`, so the strip's uneven padding does not
+    /// pull it aside), and the one × stands on the leading edge in interrupt's own cell
+    /// (`trayMark`), on the avatars' column, above the verb's press area (`z-10`).
+    let trayQuote = cls [ trayVerb; "absolute inset-0 w-full justify-center gap-2 text-ink hover:text-ink" ]
+    let trayQuoteDismiss = cls [ trayVerb; "relative z-10 gap-3 hover:text-ink" ]
 
     /// The leading edge's glyph cell, interrupt's and running's alike: a mark hanging in the
     /// gutter left of the rail, the avatar's width, centred, so it stands on the column the
