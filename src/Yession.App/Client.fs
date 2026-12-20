@@ -489,6 +489,30 @@ module Client =
             { For = fun _ -> async.Return TranscriptCache.none
               Kept = fun () -> async.Return [] }
 
+    /// Keep an answer without making its reader wait for the store.
+    ///
+    /// The answer belongs to this page the moment it arrives. Keeping it is for the NEXT open,
+    /// so nothing this page shows may wait on it. Both feeds used to: an event range was
+    /// handed back only once its `put` had settled, and a transcript answer only once its
+    /// terminal's store had opened and written. Measured on a phone-class cold open (4x CPU
+    /// slowdown, 23 ranges): every range was fetched within 0.3s, then each Cache API `put`
+    /// took about 4.5s with the CPU idle, and nothing was folded until the last of them had
+    /// settled. Opening a terminal's store queued behind those writes as well. Five seconds of
+    /// a twelve-second open were spent waiting on a store the page itself never reads.
+    ///
+    /// Nothing reads a store back while the page that wrote it is open: the replay runs once,
+    /// at boot (`LocalOpen.run`), before the first network read. An answer still being kept
+    /// when the page goes is missing from the next open, and that open notices the hole and
+    /// asks the network for it, as it does for an entry the browser evicted.
+    ///
+    /// A write that fails costs this device its copy of the answer and nothing else. That is
+    /// the rule the browser's store already follows (`cacheWrite`): there is no caller to
+    /// tell, and the page already has what was being kept. A store that throws rather than
+    /// rejects is held to the same rule here, which is why `keeping` is a function: a throw
+    /// while it builds the write is caught with the rest.
+    let private keepUnawaited (keeping: unit -> Async<unit>) : unit =
+        Async.StartImmediate (async.Delay keeping |> Async.Catch |> Async.Ignore)
+
     /// Why an event-feed read failed. The cases exist to be classified: a refused
     /// connection may well come back, an unauthorized read needs a fresh login, and a chunk
     /// that does not decode is corruption. Retrying helps exactly one of those.
@@ -616,9 +640,15 @@ module Client =
                             // entry in the store under the CURSOR's address (no redirect
                             // happened, so that is where this came back from), which the
                             // replay would then read as a hole in the recording.
+                            //
+                            // The store is opened and written to without this read waiting
+                            // for either (`keepUnawaited`).
                             if answer.Body.Trim().Length > 0 then
-                                let! cache = caches.For terminal
-                                do! cache.Write answer.Url first answer.Body
+                                keepUnawaited (fun () ->
+                                    async {
+                                        let! cache = caches.For terminal
+                                        do! cache.Write answer.Url first answer.Body
+                                    })
                             return Ok page
                 }
 
@@ -759,12 +789,15 @@ module Client =
         /// is an `EventPage` the address it arrived from is gone — and that address, which the
         /// server chose and whose bounds never move, is the only thing worth keying by. Only
         /// successes are kept, so a retried fetch stores once.
+        ///
+        /// The write is started and the answer handed back at once (`keepUnawaited`): a page
+        /// folds what it was given without waiting for the store to keep it.
         let storing (cache: HistoryCache) (get: HttpGet) : HttpGet =
             fun url ->
                 async {
                     match! get url with
                     | Ok answer ->
-                        do! cache.Write answer.Url answer.Body
+                        keepUnawaited (fun () -> cache.Write answer.Url answer.Body)
                         return Ok answer
                     | Error failure -> return Error failure
                 }
@@ -1154,8 +1187,9 @@ module Client =
               Transcripts : Async<TranscriptCaches> }
 
         /// The stores the page goes on with. A store whose step failed is the one that keeps
-        /// nothing, so a wedged store is never asked again in this page load: a network read
-        /// that kept its answer in it would hang where the open did.
+        /// nothing, so a wedged store is never asked again in this page load: every answer the
+        /// network gave would be written into it, and each write would hang where the open did,
+        /// holding the answer it was handed for as long as the page is open.
         type Opened = { History : HistoryCache; Transcripts : TranscriptCaches }
 
         /// The errors a browser's own storage raises, by their `DOMException` name: what
