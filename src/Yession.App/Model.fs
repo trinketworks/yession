@@ -1942,6 +1942,56 @@ type TimelineDrawing =
       /// The acts a chain continues below: each act whose next item is `Chained` to it.
       ChainedOn : Set<MessageId> }
 
+/// How much of a conversation that has just arrived the timeline draws: the rows from `From`
+/// (an index into `TimelineDrawing.Rows`) to the end, the last step having added `Step` of
+/// them (`ClientModel.Unrolled`).
+///
+/// AN ARRIVAL IS DRAWN FROM ITS NEWEST END. The conversation a page opens on lands at once —
+/// the store's kept copy replayed, or the log read through — and drawing all of it in that
+/// render was one task the length of the conversation: 489ms on a phone's CPU (traced at 4x
+/// on the home deployment), the page frozen for all of it. A reader arriving is at the end
+/// and sees only the end, so the first render draws the last `Unroll.window` rows, and each
+/// render after it puts the next step above them, until every row is drawn. Counted from
+/// the START, so what lands at the end meanwhile is drawn as it always is, and the step's
+/// place does not move under it.
+type Unroll = { From : int; Step : int }
+
+module Unroll =
+
+    /// The rows the first render of an arrival draws: eight, about a screen and a half of a
+    /// working session on a phone. Each costs about 4.5ms there (the view, lit's commit and
+    /// the layout, traced at 4x CPU), so the first window is about 40ms on top of the render's
+    /// own 6ms.
+    let window = 8
+
+    /// What one step may cost: the render that draws it, as the renderer times it. Half a
+    /// 50ms long task, so with the frame's paint a step still lands well inside one.
+    let budgetMs = 24.0
+
+    /// How far past a step the rest may run and still be drawn with it: a remainder smaller
+    /// than half a step is not worth a frame of its own.
+    let private lastStep = 1.5
+
+    /// What `rows` rows draw when they arrive: the newest `window` of them, or all of them
+    /// when what would be left above is less than half a window.
+    let arriving (rows: int) : Unroll option =
+        if float rows <= lastStep * float window then None
+        else Some { Unroll.From = rows - window; Unroll.Step = window }
+
+    /// The step after one whose render took `tookMs`, or `None` once the rest is drawn.
+    ///
+    /// Sized from what this page just paid, never from a count: a row costs fifty times
+    /// more on a phone than on a desktop, so a count that fitted one would be a frozen frame
+    /// on the other, or a render a frame for nothing. The cost of the step drawn is all
+    /// put down to its rows, the render's own share with it, so a step is never priced
+    /// cheaper than it was and the next never overruns the budget for that reason.
+    let next (tookMs: float) (unroll: Unroll) : Unroll option =
+        let perRow = tookMs / float (max 1 unroll.Step)
+        let affordable = if perRow > 0.0 then budgetMs / perRow else infinity
+        let step = if affordable >= float unroll.From then unroll.From else max 1 (int affordable)
+        if float unroll.From <= lastStep * float step then None
+        else Some { Unroll.From = unroll.From - step; Unroll.Step = step }
+
 type ClientModel =
     { Peer          : PeerState
       /// This page's session: reaching it, and reading its log (`SessionLink`).
@@ -2005,6 +2055,9 @@ type ClientModel =
       /// marks (`TimelineDrawing`). Read it through `ClientModel.drawing`, which says whether
       /// it is current.
       Drawing       : TimelineDrawing
+      /// How much of a conversation that has just arrived is drawn yet (`Unroll`); `None`
+      /// once it all is, and for a conversation that grew as it was read.
+      Unrolled      : Unroll option
       EventConsumer : EventConsumerState
       Agent         : AgentViewState
       /// Where everyone else is, keyed by WHO: the field each caret is in, and what each has
@@ -2963,6 +3016,13 @@ type ClientMsg =
     /// The width this browser kept from an earlier visit, put back at boot. The reader's own
     /// choice, so it holds like one — but not a new one, so it is not written back.
     | PaneKeptMsg of width: float
+    /// The render that drew an arrival from its row `from` took `tookMs` (`Unroll`). The
+    /// renderer says so after each render it drew one in, and the model draws the next step,
+    /// sized from what that one cost.
+    | UnrollDrawnMsg of from: int * tookMs: float
+    /// Draw the rest of an arrival now (`Unroll`): the page is looking for the message its
+    /// address names, which may be above what is drawn yet (`PaneShell.followLink`).
+    | UnrollWholeMsg
     /// Something happened under the reader of a surface read from its end (`ReaderMove`),
     /// which may move whether they are following it (`TailReader.next`). Told only when it
     /// does, because each message is a render.
@@ -3542,6 +3602,7 @@ module ClientModel =
                 TimelineProjection.empty
                 Map.empty
                 (Map.empty : Map<MessageId, ChapterMark<Ylmish.Text>>)
+          Unrolled = None
           EventConsumer = { LastProcessedOffset = None; Reading = None }
           Agent = { ActiveTurn = None; Quiet = None; Interrupting = None }
           Presence = Map.empty
@@ -6641,6 +6702,17 @@ module ClientModel =
             | None -> model
         | PaneWindowMsg width -> { model with PaneRoom = PaneRoom.windowed width model.PaneRoom }
         | PaneKeptMsg width -> { model with PaneRoom = PaneRoom.kept width model.PaneRoom }
+        // Only for the step this model is drawing: a render that drew an older one says what
+        // a step that has been taken cost.
+        | UnrollDrawnMsg (from, tookMs) ->
+            match model.Unrolled with
+            | Some unroll when unroll.From = from -> { model with Unrolled = Unroll.next tookMs unroll }
+            | Some _
+            | None -> model
+        | UnrollWholeMsg ->
+            match model.Unrolled with
+            | Some _ -> { model with Unrolled = None }
+            | None -> model
         | ToggleItemMenuMsg messageId ->
             // Opening one is writing the field, so opening a second shuts the first without
             // anybody arranging it. That is the whole reason this is one slot and not a set.
@@ -7398,8 +7470,28 @@ module ClientModel =
             { model with Uploads = uploads }, effects
         | _ -> apply msg model
 
+    /// How much of the conversation is drawn after a message (`Unroll`): an arrival from its
+    /// newest end, and all of it before a reveal looks for what it reveals.
+    ///
+    /// An arrival is the conversation's first appearance on this page (`showsConversation`),
+    /// whichever message brought it: the store's kept copy, the log read through, a failure
+    /// that leaves what is folded as all there is. What lands on a conversation already shown
+    /// is drawn whole, as it always was. It lands at the end, which is what a reader there is
+    /// looking at, and a window of the newest rows cannot leave out rows that are already on
+    /// the page above it.
+    ///
+    /// A reveal scrolls to a message or a command's chip a frame after the render it asks for
+    /// (`PaneShell.move`), and one that is above what is drawn yet would be nowhere. So that
+    /// render draws the rest.
+    let private unrolling (msg: ClientMsg) (before: ClientModel) (after: ClientModel) : ClientModel =
+        match msg, after.Unrolled with
+        | MoveMsg (DomMove.RevealMessage _ | DomMove.RevealCommand _), Some _ -> { after with Unrolled = None }
+        | _ when showsConversation after && not (showsConversation before) ->
+            { after with Unrolled = Unroll.arriving (List.length after.Drawing.Rows) }
+        | _ -> after
+
     /// A message and the effects it asks for. A kill's press is resolved here, against the
     /// model as it stands, into the press it is (`killPress`) — then applied like any other.
     let update (msg: ClientMsg) (model: ClientModel) : ClientModel * ClientEffect list =
         let next, effects = applied msg model
-        withDrawing next, effects
+        withDrawing next |> unrolling msg model, effects

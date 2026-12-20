@@ -2083,6 +2083,11 @@ do
     TerminalText.setTo shellTexts (BodyKey.terminalQueued harnessQueued) harnessQueuedCommand
     // Where this page's caret stands (`Carets`), as the app keeps it.
     let carets = Carets ()
+    // An arrival's steps (`Unroll`), kept back from the model while a case draws them one at a
+    // time (`HarnessPage.openHeld`): the renderer says what each step cost, and this page
+    // passes it on only when the case asks (`HarnessPage.unrollStep`).
+    let mutable holdingUnroll = false
+    let mutable unrollHeld = false
     let renderer =
         Render.create
             { Doc = shellDoc
@@ -2091,7 +2096,11 @@ do
               PeerId = shellModel.Peer.PeerId
               Root = shellHost
               Actions = actions
-              Dispatch = fun msg -> dispatchRef msg
+              Dispatch =
+                fun msg ->
+                    match msg with
+                    | UnrollDrawnMsg _ when holdingUnroll -> unrollHeld <- true
+                    | _ -> dispatchRef msg
               Carets = carets
               // No session behind this page: a draft sent goes nowhere. A caret reported reaches
               // the slot and the model as it does in the app (`Browser.fs`); the presence that
@@ -2220,7 +2229,7 @@ do
         renderer.SetState model
     dispatchRef <- dispatch
     PaneShell.watchBreakpoint (fun wide -> dispatch (ViewportMsg wide))
-    PaneShell.followLink ()
+    PaneShell.followLink dispatch
     // The publication rule the real client runs (`Browser.fs`), because without it this page
     // renders a composer that can never reach the states a composer actually has: a slot is
     // what says a draft EXISTS, and Send's weight and the verbs' row are
@@ -2999,6 +3008,38 @@ do
                 do! Async.AwaitPromise (nextTask ())
                 dispatch (accepted fixture)
             })))
+
+    // An arrival drawn a step at a time, at a phone's pace whatever this machine's is: the
+    // open above with every step held until the case asks for it, and each said to have
+    // cost what its rows cost a phone (about 4.5ms a row at 4x CPU, traced, and the render's
+    // own share on top), so the steps are a phone's few rows and not this machine's many.
+    let phoneRowMs = 6.0
+    PageGlobal.set HarnessPage.openHeld (fun items ->
+        let fixture = openFixture items 50
+        holdingUnroll <- true
+        unrollHeld <- false
+        async {
+            let! _ =
+                measureOpen (
+                    async {
+                        do! Client.LocalOpen.replay fixture.History fixture.Transcripts dispatch
+                        do! Async.AwaitPromise (nextTask ())
+                        dispatch (accepted fixture)
+                    })
+                |> Async.AwaitPromise
+            // Where the window starts: the rows above it are the ones the steps will draw.
+            return model.Unrolled |> Option.map (fun unroll -> unroll.From) |> Option.defaultValue 0
+        }
+        |> Async.StartAsPromise)
+    PageGlobal.set HarnessPage.unrollStep (fun () ->
+        match model.Unrolled with
+        | Some unroll when unrollHeld ->
+            unrollHeld <- false
+            dispatch (UnrollDrawnMsg (unroll.From, phoneRowMs * float unroll.Step))
+        | Some _
+        | None -> ()
+        if model.Unrolled.IsNone then holdingUnroll <- false
+        model.Unrolled.IsSome)
 
     // --- Opening a session from nothing (the `bench` cold-open scenario) ---------------------
     //

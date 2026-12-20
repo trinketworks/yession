@@ -2942,6 +2942,44 @@ let private readWhileScrollingUp (page: IPage) (step: float) (steps: int) : Asyn
         }
     go steps []
 
+/// A conversation arriving (`HarnessPage.openHeld`), drawn from its newest end, with its reader
+/// gone up to the start of what is drawn — and then the rest of it drawn above them a step at a
+/// time, a phone's few rows to a step. Answers how far the message they were reading stood from
+/// where it stood before the first step, after each step.
+let private unrollingAbove (page: IPage) : Async<float list> =
+    async {
+        do! waitVisible "the conversation" page "#shell [data-conversation]"
+        let! from = Harness.await1 page HarnessPage.openHeld 62
+        Expect.isTrue (from > 0) (sprintf "the arrival is drawn from its newest end, with rows above it to draw: from row %d" from)
+        // The rows in view rise in as the conversation arrives (`Arrival`), and a row read
+        // while it rises reads where it is in its motion, not where it stands.
+        do! Probe.settled page
+        // From the end, which also says the window is taller than its box: a reader can leave
+        // the end of it, and is not following once they have.
+        do! toTheEnd page "chat"
+        do! toTheStart page "chat"
+        let! read, was = placeIn page
+        let chat = tailSurface "chat"
+        let rec unroll (left: int) (moved: float list) =
+            async {
+                let! more = Harness.ask page HarnessPage.unrollStep
+                do! twoFrames page
+                let! column = Probe.boxes page [ chat ]
+                let! messages = Probe.seen page (chat + " [data-message-id]")
+                let stands =
+                    match column, messages |> List.tryFind (fun m -> m.Text = read) with
+                    | [ Some c ], Some m -> m.Box.Top - c.Top
+                    | _ -> failwithf "the message read went from the conversation as the rest came: %s" read
+                let moved = (stands - was) :: moved
+                if more && left > 0 then return! unroll (left - 1) moved else return List.rev moved
+            }
+        let! moved = unroll 200 []
+        let! first = Probe.boxes page [ chat + " [data-message-id='msg-open-1']" ]
+        Expect.isTrue (first |> List.forall Option.isSome) "the first message is drawn once the arrival has unrolled"
+        Expect.isTrue (List.length moved >= 4) (sprintf "the rest came in steps, not at once: %d of them" (List.length moved))
+        return moved
+    }
+
 /// A long conversation (the scroll scenario's, so the harness counts the renders from here)
 /// with its reader more than a screen back from the end — the way to the latest offered in the
 /// composer's tray — and then the viewport shortened, as a keyboard shortens it, until the
@@ -6275,6 +6313,30 @@ let editorTests =
                     Expect.isTrue
                         (moves |> List.forall (fun moved -> abs (moved - 300.0) < 1.0))
                         (sprintf "each 300px up moved the message read 300px down the screen: %A" moves)
+                }
+            // A conversation arrives drawn from its newest end, and the rest of it is drawn above
+            // that a step a frame (`Unroll`). A reader who went up before it was all there is
+            // reading what each step lands above, and stays on the message they were reading.
+            // `Tail` keeps them there itself rather than leaving it to the browser's anchoring:
+            // a render that does not move the reader puts their scroll back where it stood, which
+            // undid Chromium's anchoring step after step, and Safari has none.
+            editorCaseIn 390 844 "a reader who went up while a conversation arrives stays on the message they were reading as the rest is drawn above it" <| fun page ->
+                async {
+                    let! moved = unrollingAbove page
+                    Expect.isTrue
+                        (moved |> List.forall (fun by -> abs by <= 1.0))
+                        (sprintf "the message read stood where it was after every step: %A" moved)
+                }
+            // The same where the browser does not anchor the scroll, as Safari does not
+            // (tests/AGENTS.md): what keeps the reader still is `Tail`'s alone, a render's and
+            // the frame after it, when a step's groups are drawn whole for the first time.
+            editorCaseIn 390 844 "a reader who went up while a conversation arrives stays on the message they were reading, where the browser does not anchor it" <| fun page ->
+                async {
+                    let! _ = await (page.AddStyleTagAsync (PageAddStyleTagOptions (Content = "[data-tail] { overflow-anchor: none }")))
+                    let! moved = unrollingAbove page
+                    Expect.isTrue
+                        (moved |> List.forall (fun by -> abs by <= 1.0))
+                        (sprintf "the message read stood where it was after every step: %A" moved)
                 }
             // The same press over a terminal's blocks, whose scroller is no place for focus of its
             // own: it lands on the panel the blocks are shown in.

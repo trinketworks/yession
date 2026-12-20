@@ -6271,6 +6271,99 @@ let private arrivalTests =
             Expect.equal lanes [ None; Some 0 ] "nothing drawn, nothing to move"
     ]
 
+// --- An arrival drawn from its newest end (`Unroll`) ----------------------------------------
+//
+// A conversation that lands at once is drawn from its end: a window of its newest rows first,
+// then the rest above them a step a render, each step sized from what the last one cost. What is
+// pinned here is what is drawn, never in what order anything was asked for.
+let private unrollTests =
+    let booted = ClientModel.init { PeerId = ada; DisplayName = "swift-heron" }
+    let said (count: int) =
+        [ for n in 0 .. count - 1 -> at (int64 n) (float n) (sent (string n) (sprintf "message number %d." n)) ]
+    /// What this client kept, `count` messages of it, arrived: the reader's own picture.
+    let arrived (count: int) =
+        let events = said count
+        booted
+        |> Support.step (LocalHistoryMsg ({ Events = events; LastOffset = events |> List.tryLast |> Option.map (fun e -> e.Offset); IsEnd = true }, None))
+    /// Each step drawn as a phone draws it: 6ms a row.
+    let rec unrolled (steps: int) (model: ClientModel) =
+        match model.Unrolled with
+        | Some unroll when steps < 1000 ->
+            unrolled (steps + 1) (Support.step (UnrollDrawnMsg (unroll.From, 6.0 * float unroll.Step)) model)
+        | Some _
+        | None -> steps, model
+    /// Where message `n` is drawn: its own element, which nothing else on the page wears.
+    let drawn (n: int) = sprintf "data-message-id=\"m-%d\"" n
+    let long = 3 * Unroll.window + 6
+    testList "an arrival drawn from its newest end" [
+        testCase "a conversation longer than the first window arrives as its newest rows" <| fun () ->
+            let model = arrived long
+            let html = Support.render model
+            Expect.stringContains html (drawn (long - 1)) "the newest message is drawn"
+            Expect.isFalse (html.Contains (drawn 0)) "the oldest is not drawn yet"
+            Expect.equal model.Unrolled (Some { Unroll.From = long - Unroll.window; Unroll.Step = Unroll.window }) "the window is the newest rows"
+
+        testCase "the steps after it draw the rest, every row of it" <| fun () ->
+            let steps, model = arrived long |> unrolled 0
+            Expect.isNone model.Unrolled "nothing is left to draw"
+            Expect.isTrue (steps > 1) (sprintf "the rest came in steps: %d" steps)
+            let html = Support.render model
+            for n in 0 .. long - 1 do
+                Expect.stringContains html (drawn n) (sprintf "message %d is drawn" n)
+
+        testCase "a conversation that fits a window and a half arrives whole" <| fun () ->
+            let model = arrived (Unroll.window + Unroll.window / 2)
+            Expect.isNone model.Unrolled "nothing worth a step of its own is left above"
+            Expect.stringContains (Support.render model) (drawn 0) "the oldest is drawn at once"
+
+        testCase "the group the window cuts is never skipped while members are still to come into it" <| fun () ->
+            // Every message here is one person's, so the window cuts the one group they make.
+            let cut = arrived long
+            Expect.stringContains (Support.render cut) Dom.Hooks.unrolling "the cut group is drawn whatever the screen"
+            let _, whole = cut |> unrolled 0
+            Expect.isFalse ((Support.render whole).Contains Dom.Hooks.unrolling) "whole, it is a group like any other"
+
+        testCase "a reveal draws the rest, so what it reveals is there to go to" <| fun () ->
+            let model = arrived long |> Support.step (MoveMsg (DomMove.RevealMessage (message "0")))
+            Expect.isNone model.Unrolled "nothing is left to draw"
+            Expect.stringContains (Support.render model) (drawn 0) "the message revealed is drawn"
+
+        testCase "a link being followed draws the rest" <| fun () ->
+            let model = arrived long |> Support.step UnrollWholeMsg
+            Expect.isNone model.Unrolled "nothing is left to draw"
+            Expect.stringContains (Support.render model) (drawn 0) "the oldest is drawn"
+
+        testCase "a render of a step already taken changes nothing" <| fun () ->
+            let model = arrived long
+            let after = model |> Support.step (UnrollDrawnMsg (long, 1.0))
+            Expect.equal after.Unrolled model.Unrolled "the step being drawn is where it was"
+
+        testCase "a step that cost the budget is followed by one as big" <| fun () ->
+            let unroll = { Unroll.From = 50; Unroll.Step = 8 }
+            Expect.equal (Unroll.next Unroll.budgetMs unroll) (Some { Unroll.From = 42; Unroll.Step = 8 }) "the same rows again"
+
+        testCase "a step that cost less than the budget is followed by a bigger one" <| fun () ->
+            let unroll = { Unroll.From = 50; Unroll.Step = 8 }
+            Expect.equal (Unroll.next (Unroll.budgetMs / 4.0) unroll) (Some { Unroll.From = 18; Unroll.Step = 32 }) "four times the rows"
+
+        testCase "however much a step cost, the next draws a row" <| fun () ->
+            let unroll = { Unroll.From = 50; Unroll.Step = 8 }
+            Expect.equal (Unroll.next (100.0 * Unroll.budgetMs) unroll) (Some { Unroll.From = 49; Unroll.Step = 1 }) "one row"
+
+        testCase "what is left that a step and a half can draw is drawn in one" <| fun () ->
+            let unroll = { Unroll.From = 12; Unroll.Step = 8 }
+            Expect.isNone (Unroll.next Unroll.budgetMs unroll) "twelve rows at eight a step: the rest with this one"
+
+        testCase "a step never leaves less than half a step above it" <| fun () ->
+            for from in 1 .. 200 do
+                for cost in [ 1.0; 6.0; 24.0; 48.0; 400.0 ] do
+                    match Unroll.next cost { Unroll.From = from; Unroll.Step = 8 } with
+                    | Some next ->
+                        Expect.isTrue (float next.From * 2.0 >= float next.Step) (sprintf "from %d at %.0fms: %A" from cost next)
+                        Expect.isTrue (next.From < from) (sprintf "from %d at %.0fms draws something: %A" from cost next)
+                    | None -> ()
+    ]
+
 let private readLoopTests =
     let offset (n: int64) = EventOffset.create n |> expect
     let accepted (latest: int64 option) =
@@ -6733,4 +6826,5 @@ let tests =
         readLoopTests
         historySyncTests
         arrivalTests
+        unrollTests
     ]

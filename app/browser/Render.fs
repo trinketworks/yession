@@ -1006,8 +1006,10 @@ let create (deps: Deps) : Renderer =
         let sink = phases
         let measuring = sink.IsSome
         let scans = Scan.count ()
+        // Always, unlike the phases: an arrival's next step is sized from what this one cost.
+        let began = Browser.Performance.performance.now ()
         let t0 = stamp measuring
-        let tails = tail.Before ()
+        let tails = tail.Before model
         let tBefore = stamp measuring
         // Built into a value before it is committed, so the two can be timed apart: what
         // making every item's template costs, and what Lit's diff of it against the page does.
@@ -1090,6 +1092,7 @@ let create (deps: Deps) : Renderer =
         // read then a write, so where there are carets this lays the page out once a caret; on
         // a render with none in an input, it does nothing.
         placeInputCursorsAll model
+        let took = Browser.Performance.performance.now () - began
         let tEnd = stamp measuring
         let scansMade = Scan.count () - scans
         countScans scansMade
@@ -1124,6 +1127,12 @@ let create (deps: Deps) : Renderer =
             arrived <- true
             if frame > 1 then
                 Scan.one ("[" + Dom.Hooks.conversation + "]") |> Option.iter Arrival.play
+        // An arrival drawn from its newest end (`Unroll`): what this step cost is what sizes the
+        // next. Last, because telling is a model, and the model it makes is drawn at this
+        // frame's end like any other that comes while a frame is open: a step a frame.
+        match model.Unrolled with
+        | Some unroll -> dispatch (UnrollDrawnMsg (unroll.From, took))
+        | None -> ()
 
     { SetState = setState
       Screens = screens

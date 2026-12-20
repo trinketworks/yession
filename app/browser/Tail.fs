@@ -223,18 +223,63 @@ let private anchoring (answer: bool -> unit) : unit =
                 scroller.remove ()
                 answer anchors)))
 
-/// Where one surface's scroll stood as a render began, and whether it had gone UP since
-/// anything here last looked — the reader leaving, seen before the scroll event that will
-/// report it (`following`).
-type private Stood = { Top : float; Leaving : bool }
+/// What a reader who is not following a surface is looking at: the item a third of the way down
+/// its box, and where on screen it stands (its top, from the box's), so that what a render adds
+/// or grows ABOVE it can be told from the reader moving.
+///
+/// Two levels down rather than one: an arrival unrolling above a reader puts the members a group
+/// has not drawn yet INSIDE the group, above the ones it has (`View.chat`), and a group's own top
+/// does not move while the member the reader is reading goes down. A third of the way down
+/// rather than at the top, where a group's author line is stuck while its members scroll under it.
+let private anchorIn (surface: HTMLElement) : (Element * float) option =
+    let box = surface.getBoundingClientRect ()
+    let at = box.top + surface.clientHeight / 3.0
+    // The first of `parent`'s children that reaches below `at`. Children are laid out in order
+    // down the surface, so it is a bisection, a few reads however long the conversation is.
+    let under (parent: Element) : Element option =
+        let items = parent.children
+        let reaches (i: int) = items.[i].getBoundingClientRect().bottom > at
+        let rec search (lo: int) (hi: int) =
+            if lo >= hi then lo
+            else
+                let mid = (lo + hi) / 2
+                if reaches mid then search lo mid else search (mid + 1) hi
+        if items.length = 0 then None
+        else
+            let found = search 0 (items.length - 1)
+            if reaches found then Some items.[found] else None
+    under surface
+    |> Option.map (fun item -> under item |> Option.defaultValue item)
+    |> Option.map (fun item -> item, item.getBoundingClientRect().top - box.top)
+
+/// Where a surface's scroll puts what its reader was looking at (`anchorIn`) back where it stood
+/// on screen: where the scroll is now, moved by as far as that item is from there. `stood`, where
+/// the scroll stood, when the item has gone.
+///
+/// The same on every engine, because it is measured rather than assumed. A browser that
+/// anchors the scroll (Chromium) has kept the item there already, and the answer is where the
+/// scroll is. One that does not (Safari 26 anchors nothing, WebKit 27 not a part drawn) has
+/// not, and the answer is where it has to go.
+let private keptAt (surface: HTMLElement) (stood: float) (anchor: (Element * float) option) : float =
+    match anchor with
+    | Some (item, screen) when surface.contains item ->
+        surface.scrollTop + (item.getBoundingClientRect().top - surface.getBoundingClientRect().top - screen)
+    | Some _
+    | None -> stood
+
+/// Where one surface's scroll stood as a render began, whether it had gone UP since anything
+/// here last looked — the reader leaving, seen before the scroll event that will report it
+/// (`following`) — and, for a reader who was not following, what they were looking at
+/// (`anchorIn`).
+type private Stood = { Top : float; Leaving : bool; Anchor : (Element * float) option }
 
 /// Where each surface's scroll stood, taken before a render moves anything.
 type Before = private Before of Map<string, Stood>
 
 /// The document's half of the tail rule, for one page.
 type Tail =
-    { /// Take where each surface stands, before a render moves anything.
-      Before : unit -> Before
+    { /// Take where each surface stands, before a render of this model moves anything.
+      Before : ClientModel -> Before
       /// Every surface put where the intent of the model just rendered says, once the render
       /// and everything after it has finished moving them.
       Restore : Before -> ClientModel -> unit
@@ -270,6 +315,14 @@ let create (hosts: Hosts.Hosts) (dispatch: ClientMsg -> unit) (current: unit -> 
     /// finger that wanders a pixel down in a tap has asked for nothing the browser will scroll,
     /// and lifting it with the scroll unmoved says so (`ReaderMove.Stayed`).
     let mutable leftByTouch : (HTMLElement * float) option = None
+
+    /// Where `restore` last left each reader who was not following, by surface: what it kept
+    /// them on, where on screen that stood, and the scroll it left. The next render keeps them
+    /// on the same item at the same place rather than wherever the last write left it, so a
+    /// scroll the browser rounds to a whole pixel does not move them a fraction a render. Not
+    /// once the scroll is anywhere else: the reader moved, and what they are looking at now is
+    /// what is kept.
+    let placed = System.Collections.Generic.Dictionary<string, Element * float * float> ()
 
     /// The press the next render is owed, if there is one. Rendering takes it (`Restore`), so
     /// a press nothing re-rendered for is not kept past the render after it. Elements rather
@@ -403,6 +456,9 @@ let create (hosts: Hosts.Hosts) (dispatch: ClientMsg -> unit) (current: unit -> 
             elif not (anchorsAt surfaceAnchors part) then
                 part.removeAttribute Dom.Hooks.skippable
                 measured.Add part
+            // Came laid out whole, under a reader who was not following (`came`), and has a
+            // size of its own to remember by now.
+            elif not (part.hasAttribute Dom.Hooks.skippable) then part.setAttribute (Dom.Hooks.skippable, "")
         if measured.Count > 0 || arrived.Count > 0 then window.requestAnimationFrame (fun _ -> settle ()) |> ignore
 
     /// A part that has gone is nobody's to settle.
@@ -413,8 +469,18 @@ let create (hosts: Hosts.Hosts) (dispatch: ClientMsg -> unit) (current: unit -> 
     /// A part has come: skippable at once (a browser that anchors, or one not yet asked), and
     /// looked at again next frame. Batched, so a page opening on a thousand parts asks the
     /// stylesheet once a surface and takes one frame.
+    ///
+    /// Except under a reader who is not following the conversation, the surface whose parts
+    /// these are (`View.chat`): there it is laid out whole once, and skippable from the next
+    /// frame (`settle`). That reader is kept on what they were reading by measuring what came
+    /// above it (`keptAt`), and a skipped part measures as the estimate this frame and as
+    /// itself once it comes near the screen, a few frames later and with no render. An arrival
+    /// is drawn above such a reader a step a frame (`Unroll`); a browser that anchors keeps
+    /// them still through the difference, and one that does not (Safari before it has
+    /// answered, a surface that turns anchoring off) moved them by it.
     let came (part: Element) : unit =
-        if anchorsDrawn <> Some false then part.setAttribute (Dom.Hooks.skippable, "")
+        let followed = current () |> Option.forall (ClientModel.following TailSurface.Conversation)
+        if anchorsDrawn <> Some false && followed then part.setAttribute (Dom.Hooks.skippable, "")
         if arrived.Count = 0 && measured.Count = 0 then window.requestAnimationFrame (fun _ -> settle ()) |> ignore
         arrived.Add part
 
@@ -448,8 +514,10 @@ let create (hosts: Hosts.Hosts) (dispatch: ClientMsg -> unit) (current: unit -> 
     /// on the page before this render, which is the other half of "the newest thing, not the
     /// oldest": switching to a terminal, or taking its keyboard so its screen replaces its
     /// blocks, opens at the end — and the model is told it arrived. A reader who was not
-    /// following is put back where they were, written only when the render moved them (Lit
-    /// replaced the element and the new one starts at zero), for `toEnd`'s reason.
+    /// following is kept on what they were reading (`keptAt`): put back where they were, moved
+    /// by as much as the render grew what is above it, and written only when that is not where
+    /// the render left them (Lit replaced the element and the new one starts at zero, or the
+    /// browser did not anchor), for `toEnd`'s reason.
     ///
     /// A reader the model has only now made follow — a jump back, a send — from less than a
     /// screen away is GLIDED there, so they see which way they went, unless they have asked
@@ -486,8 +554,21 @@ let create (hosts: Hosts.Hosts) (dispatch: ClientMsg -> unit) (current: unit -> 
                       | None -> true
                   match Map.tryFind key positions, kept with
                   | Some stood, _ when not intends || stood.Leaving ->
-                      let kept = kept |> Option.map snd |> Option.defaultValue stood.Top
-                      if el.scrollTop <> kept then el.scrollTop <- kept
+                      // Where they were, moved by as much as the render grew what is above what
+                      // they were looking at (`keptAt`): an arrival drawn from its newest end
+                      // puts the rest of it above them a step a render (`View.chat`). Under a
+                      // pixel is no move, because a write ends a fling (`toEnd`).
+                      match kept with
+                      | Some (_, pressedTo) ->
+                          if el.scrollTop <> pressedTo then el.scrollTop <- pressedTo
+                          placed.Remove key |> ignore
+                      | None ->
+                          let kept = keptAt el stood.Top stood.Anchor
+                          if abs (el.scrollTop - kept) >= 1.0 then el.scrollTop <- kept
+                          match stood.Anchor with
+                          | Some (item, screen) when el.contains item -> placed.[key] <- (item, screen, el.scrollTop)
+                          | Some _
+                          | None -> placed.Remove key |> ignore
                       tops.[key] <- el.scrollTop
                       // Seen leaving before its scroll event said so: that is the reader's
                       // scroll, and the event that follows will find nothing left to report.
@@ -624,9 +705,22 @@ let create (hosts: Hosts.Hosts) (dispatch: ClientMsg -> unit) (current: unit -> 
             true)
 
     { Before =
-        fun () ->
+        fun model ->
             surfaces ()
-            |> List.map (fun el -> keyOf el, { Top = el.scrollTop; Leaving = leaving el })
+            |> List.map (fun el ->
+                let key = keyOf el
+                let anchor =
+                    if following model el then None
+                    else
+                        // Not while it rises in (`Arrival`): that moves it on screen from
+                        // frame to frame with nothing above it grown, and only a measure taken
+                        // inside one render tells the two apart.
+                        let rising (item: Element) = (item.closest ("[" + Dom.Hooks.arrive + "]")).IsSome
+                        match placed.TryGetValue key with
+                        | true, (item, screen, left) when el.scrollTop = left && el.contains item && not (rising item) ->
+                            Some (item, screen)
+                        | _ -> anchorIn el
+                key, { Top = el.scrollTop; Leaving = leaving el; Anchor = anchor })
             |> Map.ofList
             |> Before
       Restore = restore

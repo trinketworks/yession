@@ -142,6 +142,11 @@ module Dom =
         /// the screen still as skipped parts are drawn, and otherwise only once the part has been
         /// laid out, so that what it measures as while skipped is its own height.
         let skippable = "data-skippable"
+        /// On the group an arrival's window cuts through (`Unroll`): the members above the cut
+        /// are drawn into it, a step at a time, and a group the browser skipped meanwhile would
+        /// measure as it was without them and grow by them as it came back on screen. So it is
+        /// never skipped while it has members still to come (`Style.messageGroup`).
+        let unrolling = "data-unrolling"
         let messageId = "data-message-id"
         let messageAuthor = "data-message-author"
         let messageStatus = "data-message-status"

@@ -98,6 +98,13 @@ module HarnessPage =
     /// Open a session the way the app opens one it has never seen — everything over the
     /// network, `pageSize` events to a page, a page every `everyMs` — and say what the page did.
     let benchOpenCold : PageGlobal<System.Func<int, int, int, JS.Promise<string>>> = PageGlobal.named "__benchOpenCold"
+    /// Open a session from what it kept, as `benchOpen` does, of `items` items, and hold the
+    /// arrival at its first window (`Unroll`): each step after it is drawn only when
+    /// `unrollStep` is called. Answers the row the window starts from, 0 when it all fitted.
+    let openHeld : PageGlobal<int -> JS.Promise<int>> = PageGlobal.named "__openHeld"
+    /// Draw the next step of the arrival `openHeld` holds, sized as a phone's would be, and
+    /// answer whether there is more of it to draw after this one.
+    let unrollStep : PageGlobal<unit -> bool> = PageGlobal.named "__unrollStep"
     /// Begin the compose scenario: a conversation of `items`, and every keystroke that reaches
     /// the composer timed to the frame it paints on, with the renders it set off counted. The
     /// TYPING is the driver's to do, with real key events, once this returns. `filler` as the

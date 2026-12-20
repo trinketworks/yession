@@ -3638,6 +3638,53 @@ module View =
     let private toolUseIn (p: EntryProps) (id: ToolUseId) : ToolUse option =
         p.Uses |> List.tryFind (fun u -> u.ToolUseId = id)
 
+    /// Whose a row is, which is whose author line it stands under: `Some (Some actor)` in
+    /// that actor's group, `Some None` drawn outside any group (a session break, which is a
+    /// gap in the page rather than anybody's line), and `None` for a row that draws nothing
+    /// (the session starting, a thought, a call or a block a page boundary withheld, a card
+    /// with none of its lines). An act note carries its own author, like a block chip or a tool
+    /// run: consecutive acts by one actor fold under a single author line rather than each
+    /// repeating whose act it is.
+    ///
+    /// Read through what the row resolves against, `blockOf` and `useOf`, and nothing else:
+    /// `timelineEntry` asks it of a row it draws, through the row's props, and `chat` of a
+    /// row above what an arrival has drawn yet, through the model (`Unroll`), so a group cut
+    /// by the window is keyed by the member it will have when it is whole.
+    let private rowActor
+        (blockOf: TerminalId -> BlockId -> Block option)
+        (useOf: ToolUseId -> ToolUse option)
+        (row: TimelineRow)
+        : ActorRef option option =
+        match row with
+        | RowItem (TimelineMessage item) ->
+            match item.Content with
+            | ItemContent.Act (Act.SessionResumed _) -> Some None
+            | ItemContent.Act (Act.SessionStarted _) -> None
+            | ItemContent.Act _
+            | ItemContent.Message _
+            | ItemContent.Stopped _ -> Some (Some item.Author)
+        | RowItem (TimelineBlock (_, terminalId, blockId)) ->
+            blockOf terminalId blockId |> Option.map (fun block -> Some (Authority.author block.Authority))
+        | RowItem (TimelineStretch stretch) -> Some (Some stretch.Holder)
+        | RowItem (TimelineToolUse (_, id)) -> useOf id |> Option.map (fun _ -> Some ActorRef.Agent)
+        | RowItem (TimelineThought _) -> None
+        | RowWorkRun _ -> Some (Some ActorRef.Agent)
+        | RowTaskCard (_, items) ->
+            // Each line the card can draw, by whose it is: a block its authority's, a call
+            // the agent's. A card of one line is drawn as that line's chip, and is its.
+            let lines =
+                items
+                |> List.choose (function
+                    | TimelineBlock (_, terminalId, blockId) ->
+                        blockOf terminalId blockId |> Option.map (fun block -> Authority.author block.Authority)
+                    | TimelineToolUse (_, id) ->
+                        useOf id |> Option.bind ToolUse.commandCall |> Option.map (fun _ -> ActorRef.Agent)
+                    | _ -> None)
+            match lines with
+            | [] -> None
+            | [ one ] -> Some (Some one)
+            | _ -> Some (Some ActorRef.Agent)
+
     /// What a run's fold is keyed by: its first member, which it keeps while members join it.
     /// A run can now open on a command, so a block keys by its own id and the turn is only
     /// the last resort.
@@ -4638,66 +4685,66 @@ module View =
                           @click={Ev(fun _ -> dispatch (ToggleBreakTimeMsg item.MessageId))}>{said}</button>
                   <span class="{Style.sessionBreakLine}" aria-hidden="true"></span>
                 </div>"""
-        // Every row resolved to (whose act it is, its rendering) BEFORE grouping, so a row
-        // whose backing state a page boundary withheld contributes no entry — never an empty
-        // element, and never an author line standing over nothing. An act note carries
-        // its own author, like a block chip or a tool run: consecutive acts by one actor
-        // fold under a single author line rather than each repeating whose act it is.
-        match p.Row with
-                | RowItem (TimelineMessage item) ->
-                    match item.Content with
-                    // Before the general act rendering, because this act is not drawn as one:
-                    // the session being away is a gap in the page, not a line in it.
-                    | ItemContent.Act (Act.SessionResumed (resumed, at)) ->
-                        Some (None, fun () -> sessionBreak resumed at item)
-                    // Not drawn: the top of a timeline already says the session began. It
-                    // stays an item because a first boot's work names it as its cause, and
-                    // that cause line is where it is said.
-                    | ItemContent.Act (Act.SessionStarted _) -> None
-                    | ItemContent.Act act -> Some (Some item.Author, fun () -> actNoteItem act item)
-                    | ItemContent.Message _ -> Some (Some item.Author, fun () -> messageItem item)
-                    | ItemContent.Stopped stop -> Some (Some item.Author, fun () -> stoppedItem stop item)
-                | RowItem (TimelineBlock (_, terminalId, blockId)) ->
-                    // Both folds read the same page, so a chip without its block is a page
-                    // boundary, not a bug: the next page brings it.
-                    blockOf terminalId blockId
-                    |> Option.map (fun block ->
-                        Some (Authority.author block.Authority), fun () -> blockChip Style.chatChip terminalId block)
-                | RowItem (TimelineStretch stretch) -> Some (Some stretch.Holder, fun () -> stretchItem stretch)
-                // A lone call: `rows` leaves one call as its own row, and it draws as one —
-                // as the command it asked for, when it asked for one.
-                | RowItem (TimelineToolUse (_, id)) ->
-                    toolUseIn p id
-                    |> Option.map (fun use' ->
-                        match ToolUse.commandCall use' with
-                        | Some call -> Some ActorRef.Agent, (fun () -> commandCallChip Style.chatChip use' call)
-                        | None -> Some ActorRef.Agent, (fun () -> loneCall use'))
-                // Nor a thought: `rows` drops the kind outright, because reasoning was never
-                // said to anyone. Here for the same reason as the line above — the filter is
-                // a rule the type cannot hold — and this is the line that changes on the day
-                // somebody decides a screen should show it.
-                | RowItem (TimelineThought _) -> None
-                | RowWorkRun (turn, items) -> Some (Some ActorRef.Agent, fun () -> workRun turn items)
-                | RowTaskCard (turn, items) ->
-                    let lines =
-                        items
-                        |> List.choose (function
-                            | TimelineBlock (_, terminalId, blockId) ->
-                                blockOf terminalId blockId |> Option.map (fun block -> CardLine.Block (terminalId, block))
-                            | TimelineToolUse (_, id) ->
-                                toolUseIn p id
-                                |> Option.bind (fun use' ->
-                                    ToolUse.commandCall use' |> Option.map (fun call -> CardLine.Call (use', call)))
-                            | _ -> None)
-                    // A card at a page boundary can be short a line, exactly as a lone chip
-                    // can be missing: the next page brings it. Below two it is no longer a
-                    // burst, so it draws as the chips it is — never as a card of one.
-                    match lines with
-                    | [] -> None
-                    | [ CardLine.Block (terminalId, block) ] ->
-                        Some (Some (Authority.author block.Authority), fun () -> blockChip Style.chatChip terminalId block)
-                    | [ CardLine.Call (use', call) ] -> Some (Some ActorRef.Agent, fun () -> commandCallChip Style.chatChip use' call)
-                    | many -> Some (Some ActorRef.Agent, fun () -> taskCard turn many)
+        // Every row resolved to its rendering BEFORE grouping, so a row whose backing state
+        // a page boundary withheld contributes no entry — never an empty element, and never
+        // an author line standing over nothing. Whose it is, and so which author line it
+        // stands under, is `rowActor`'s, read here through the row's own props.
+        let rendering : (unit -> TemplateResult) option =
+            match p.Row with
+            | RowItem (TimelineMessage item) ->
+                match item.Content with
+                // Before the general act rendering, because this act is not drawn as one:
+                // the session being away is a gap in the page, not a line in it.
+                | ItemContent.Act (Act.SessionResumed (resumed, at)) -> Some (fun () -> sessionBreak resumed at item)
+                // Not drawn: the top of a timeline already says the session began. It
+                // stays an item because a first boot's work names it as its cause, and
+                // that cause line is where it is said.
+                | ItemContent.Act (Act.SessionStarted _) -> None
+                | ItemContent.Act act -> Some (fun () -> actNoteItem act item)
+                | ItemContent.Message _ -> Some (fun () -> messageItem item)
+                | ItemContent.Stopped stop -> Some (fun () -> stoppedItem stop item)
+            | RowItem (TimelineBlock (_, terminalId, blockId)) ->
+                // Both folds read the same page, so a chip without its block is a page
+                // boundary, not a bug: the next page brings it.
+                blockOf terminalId blockId |> Option.map (fun block -> fun () -> blockChip Style.chatChip terminalId block)
+            | RowItem (TimelineStretch stretch) -> Some (fun () -> stretchItem stretch)
+            // A lone call: `rows` leaves one call as its own row, and it draws as one —
+            // as the command it asked for, when it asked for one.
+            | RowItem (TimelineToolUse (_, id)) ->
+                toolUseIn p id
+                |> Option.map (fun use' ->
+                    match ToolUse.commandCall use' with
+                    | Some call -> fun () -> commandCallChip Style.chatChip use' call
+                    | None -> fun () -> loneCall use')
+            // Nor a thought: `rows` drops the kind outright, because reasoning was never
+            // said to anyone. Here for the same reason as the line above — the filter is
+            // a rule the type cannot hold — and this is the line that changes on the day
+            // somebody decides a screen should show it.
+            | RowItem (TimelineThought _) -> None
+            | RowWorkRun (turn, items) -> Some (fun () -> workRun turn items)
+            | RowTaskCard (turn, items) ->
+                let lines =
+                    items
+                    |> List.choose (function
+                        | TimelineBlock (_, terminalId, blockId) ->
+                            blockOf terminalId blockId |> Option.map (fun block -> CardLine.Block (terminalId, block))
+                        | TimelineToolUse (_, id) ->
+                            toolUseIn p id
+                            |> Option.bind (fun use' ->
+                                ToolUse.commandCall use' |> Option.map (fun call -> CardLine.Call (use', call)))
+                        | _ -> None)
+                // A card at a page boundary can be short a line, exactly as a lone chip
+                // can be missing: the next page brings it. Below two it is no longer a
+                // burst, so it draws as the chips it is — never as a card of one.
+                match lines with
+                | [] -> None
+                | [ CardLine.Block (terminalId, block) ] -> Some (fun () -> blockChip Style.chatChip terminalId block)
+                | [ CardLine.Call (use', call) ] -> Some (fun () -> commandCallChip Style.chatChip use' call)
+                | many -> Some (fun () -> taskCard turn many)
+        match rowActor blockOf (toolUseIn p) p.Row, rendering with
+        | Some actor, Some draw -> Some (actor, draw)
+        | Some _, None
+        | None, _ -> None
     let private chat (actions: ViewActions) (dispatch: ClientMsg -> unit) (model: ClientModel) : TemplateResult =
         // Where chapters open, asked once for the whole transcript: every row and every
         // item's menu below looks itself up here rather than asking again.
@@ -4831,8 +4878,49 @@ module View =
             // No message yet: nothing is "before the first message", so nothing folds. A
             // session still starting up shows its news (a clone running) until a person speaks.
             rows |> List.splitAt (rows |> List.tryFindIndex spoken |> Option.defaultValue 0)
-        let startup = entriesOf startupRows
-        let entries = entriesOf laterRows @ refusedRows @ pending
+        // An arrival is drawn from its newest end (`Unroll`): the rows above the step it has
+        // reached are not drawn yet, and are cut here, before anything is worked out for them,
+        // so a step pays for the rows it draws and not again for every row it does not. The
+        // startup is one item, and is drawn once the rows under it all are.
+        let undrawn =
+            match model.Unrolled with
+            | Some unroll when showsFolded -> min (List.length laterRows) (max 0 (unroll.From - List.length startupRows))
+            | Some _
+            | None -> 0
+        let above, windowRows = laterRows |> List.splitAt undrawn
+        let startup = if undrawn = 0 then entriesOf startupRows else []
+        let drawnEntries = entriesOf windowRows
+        // The group the cut runs through, keyed by the member it will have when it is whole:
+        // its key is its first member's (`grouped`), and a key that changed as the members
+        // above were drawn in would draw the group again, under a reader reading it. Walked up
+        // from the cut while the rows above are that actor's, or draw nothing; asked only whose
+        // each row is (`rowActor`, through the model), never what it draws.
+        let lead : string option =
+            match drawnEntries with
+            | (Some actor, _, _) :: _ when not (List.isEmpty above) ->
+                let blockOf (terminalId: TerminalId) (blockId: BlockId) =
+                    Projection.tryFind terminalId model.Terminals
+                    |> Option.bind (fun view -> view.Blocks |> List.tryFind (fun block -> block.BlockId = blockId))
+                let useOf (id: ToolUseId) = TimelineProjection.toolUse id model.Timeline
+                // A chapter's rule stands above the row it opens, and breaks the group there.
+                let opensChapter =
+                    function
+                    | RowItem (TimelineMessage item) -> Set.contains item.MessageId chapterOpenings
+                    | _ -> false
+                let rec walk (first: string option) (upward: TimelineRow list) =
+                    match upward with
+                    | [] -> first
+                    | row :: older ->
+                        let whose = rowActor blockOf useOf row
+                        let first = if whose = Some (Some actor) then Some (TimelineRow.key row) else first
+                        match whose with
+                        | _ when opensChapter row -> first
+                        | None -> walk first older
+                        | Some (Some theirs) when theirs = actor -> walk first older
+                        | Some _ -> first
+                walk None (List.rev above)
+            | _ -> None
+        let entries = drawnEntries @ refusedRows @ pending
         // Consecutive acts by ONE actor fold under one author line — the avatar and name a
         // message used to repeat per turn, said once where the speaker changes. The line is
         // sticky (`Style.messageGroupHead`), so a run longer than the screen keeps saying
@@ -4841,18 +4929,20 @@ module View =
         //
         // Keyed as its members are (`entries`): a group is its FIRST member's, which it keeps
         // while members join it at the end. A group that loses its first member to a message
-        // above is a different group, and is drawn as one.
+        // above is a different group, and is drawn as one. The first group drawn is `lead`'s
+        // when an arrival's cut runs through it: the first member it will have, not yet drawn.
         //
         // Registered as a part of the conversation's tail (`HostRole.TailPart`): the browser
         // skips a group off screen (`Style.messageGroup`), and drawing one changes its size
         // with no render, which `Tail` has to hear to keep a following reader at the end.
-        let group (key: string) (actor: ActorRef) (members: (string * TemplateResult) list) =
+        let group (key: string) (unrolling: bool) (actor: ActorRef) (members: (string * TemplateResult) list) =
+            // `unrolling`: the group an arrival's window cuts, never skipped (`Dom.Hooks.unrolling`).
             match actor with
             | ActorRef.System | ActorRef.Session | ActorRef.Configured _ ->
                 // A log, not a conversation: its author line is a byline in the members' own
                 // size (`Style.messageGroupCompact`).
                 html $"""
-                    <section class="{Style.messageGroupCompact}" data-message-author="{Entity.actorToken actor}" {HostRole.mark HostRole.TailPart key}>
+                    <section class="{Style.messageGroupCompact}" data-message-author="{Entity.actorToken actor}" ?data-unrolling={unrolling} {HostRole.mark HostRole.TailPart key}>
                       <header class="{Style.messageGroupHeadCompact}">
                         <span class="{Style.messageGroupHeadCompactMark}">{Entity.actorPicture (ClientModel.people model) Style.avatarSm actor}</span>
                         <span class="{Style.messageGroupHeadCompactName}">{Entity.actorName (ClientModel.people model) actor}</span>
@@ -4861,24 +4951,30 @@ module View =
                     </section>"""
             | UserRef _ | PeerRef _ | ActorRef.Agent ->
                 html $"""
-                    <section class="{Style.messageGroup}" data-message-author="{Entity.actorToken actor}" {HostRole.mark HostRole.TailPart key}>
+                    <section class="{Style.messageGroup}" data-message-author="{Entity.actorToken actor}" ?data-unrolling={unrolling} {HostRole.mark HostRole.TailPart key}>
                       <header class="{Style.messageGroupHead}">{actorHead model Style.avatar actor}</header>
                       {members |> Lit.mapUnique fst snd}
                     </section>"""
-        let grouped (entries: (ActorRef option * string * TemplateResult) list) : (string * TemplateResult) list =
+        let grouped (lead: string option) (entries: (ActorRef option * string * TemplateResult) list) : (string * TemplateResult) list =
             let flush acc = function
                 | None -> acc
-                | Some (actor, members) ->
-                    let members = List.rev members
-                    let key = "group:" + fst (List.head members)
-                    (key, group key actor members) :: acc
-            let step (acc, current) (actor, key, rendered) =
+                | Some (first, cut, actor, members) ->
+                    let key = "group:" + first
+                    (key, group key cut actor (List.rev members)) :: acc
+            // `lead` names the first group's first member, and only the first group's: the
+            // group the window cuts.
+            let step (acc, current, lead) (actor, key, rendered) =
                 match actor, current with
-                | Some actor, Some (actor', members) when actor = actor' ->
-                    acc, Some (actor', (key, rendered) :: members)
-                | Some actor, current -> flush acc current, Some (actor, [ key, rendered ])
-                | None, current -> (key, rendered) :: flush acc current, None
-            let acc, current = entries |> List.fold step ([], None)
+                | Some actor, Some (first, cut, actor', members) when actor = actor' ->
+                    acc, Some (first, cut, actor', (key, rendered) :: members), None
+                | Some actor, current ->
+                    let first, cut =
+                        match lead with
+                        | Some first -> first, true
+                        | None -> key, false
+                    flush acc current, Some (first, cut, actor, [ key, rendered ]), None
+                | None, current -> (key, rendered) :: flush acc current, None, None
+            let acc, current, _ = entries |> List.fold step ([], None, lead)
             List.rev (flush acc current)
         // The startup, as one row on the tool run's rail: who took part — their faces, then
         // their names, comma-separated in the order they first acted — and the event, "started
@@ -4902,14 +4998,14 @@ module View =
                               <span class="{Style.startupNames}">{names}</span>
                               <span class="{Style.startupEvent}">{Dom.Text.startedSession}</span>
                             </span>""" ]
-                let body = foldBodyAt (fun o -> if o then Style.foldBodyWideOpen else Style.foldBodyWideShut) opened key Style.chatToolRunInner (grouped startup |> List.map (fun (_, group) -> group))
+                let body = foldBodyAt (fun o -> if o then Style.foldBodyWideOpen else Style.foldBodyWideShut) opened key Style.chatToolRunInner (grouped None startup |> List.map (fun (_, group) -> group))
                 [ "startup",
                   html $"""
                     <div class="{Style.chatToolRun}" data-chat-startup>
                       {header}
                       {body}
                     </div>""" ]
-        let items : (string * TemplateResult) list = startupFold @ grouped entries
+        let items : (string * TemplateResult) list = startupFold @ grouped lead entries
         let drawn = items |> Lit.mapUnique fst snd
         // A session with nothing in it yet opens on an empty column, and an empty column says
         // nothing about where the conversation starts or that the near-black composer below it

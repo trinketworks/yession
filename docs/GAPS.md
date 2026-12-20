@@ -777,6 +777,12 @@ The last section holds trust boundaries as sharp as the first section's.
 - **A 401 from `/me` goes to `/login` unconditionally.** No in-app "signed out" state exists. The
   client rides the OIDC bounce again. An unreachable session keeps the cached shell local-first,
   and once the disconnection settles the client offers the `/sessions/{id}/open` card.
+- **The browser's own find cannot see what an arrival has not drawn yet.** A conversation that
+  arrives is drawn from its newest end, a step a frame (`Unroll`). A reveal and a followed link
+  draw the rest first, but find-in-page searches only what is on the page, so a search made in
+  the first frames of a long session on a phone misses the oldest messages. Searching again a
+  moment later finds them. Only a big batch that lands as the conversation first shows is
+  drawn this way. A batch that lands on a conversation already shown is drawn whole.
 - **No browser support matrix.** Tests run on Chromium (headless, in CI). The ICE gathering
   settle-fallback should cover Safari and Firefox mDNS behaviour, but nobody tests those browsers.
 - **A session's port, pid and build are no longer on the manager page.** They shared the status

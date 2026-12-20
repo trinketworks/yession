@@ -431,7 +431,14 @@ let revealMessage (messageId: string) : unit =
 /// after `giveUpMs` — an id from a conversation this page never loads is not an error to
 /// show anyone, only a link that goes nowhere. A fragment changed again while it waits
 /// ends the wait, so the newest link is the one followed.
-let followLink () : unit =
+///
+/// A conversation that has arrived is drawn from its newest end (`Unroll`), so a message
+/// further up than the end is not on the page for the frames it takes to draw the rest, and
+/// on a phone with a long session that can outlast the wait. Once anything of the
+/// conversation is drawn and the message is not, the rest is asked for at once
+/// (`UnrollWholeMsg`): the reader asked for that message, and the page draws everything
+/// above it before it goes looking again.
+let followLink (dispatch: Yession.App.ClientMsg -> unit) : unit =
     let giveUpMs = 15000
     let everyMs = 250
     let mutable waiting = 0
@@ -442,12 +449,14 @@ let followLink () : unit =
         // attribute selector below, names no message.
         let id = try Fable.Core.JS.decodeURIComponent (window.location.hash.TrimStart '#') with _ -> ""
         if id <> "" && not (id.Contains "\"") && not (id.Contains "\\") then
-            let rec attempt (spent: int) =
+            let rec attempt (asked: bool) (spent: int) =
                 if mine = waiting then
                     if (find (sprintf "[data-conversation] [data-message-id=\"%s\"]" id)).IsSome then revealMessage id
                     elif spent < giveUpMs then
-                        Fable.Core.JS.setTimeout (fun () -> attempt (spent + everyMs)) everyMs |> ignore
-            attempt 0
+                        let drawing = not asked && (find "[data-conversation] [data-message-id]").IsSome
+                        if drawing then dispatch Yession.App.UnrollWholeMsg
+                        Fable.Core.JS.setTimeout (fun () -> attempt (asked || drawing) (spent + everyMs)) everyMs |> ignore
+            attempt false 0
     seek ()
     window.addEventListener ("hashchange", fun _ -> seek ())
 
