@@ -1422,6 +1422,32 @@ let private lifecycleTests =
                     1
                     "announced once, on the first attempt — a reconnect keeps `Reconnecting`"
             }
+
+        testCaseAsync "a link that closes before the session answers is tried again on the schedule" <|
+            async {
+                // A refusal is a frame the session sends. A channel that closes with neither an
+                // acceptance nor a refusal is a link lost on the way in, which trying again can
+                // mend. Parked as a refusal is, it left the page at "reconnecting" until
+                // somebody pressed a button.
+                let supervision = Client.SessionLifecycle.supervision (fun () -> 0.0)
+                let waits = ResizeArray<System.TimeSpan option> ()
+                do!
+                    Client.SessionLifecycle.run
+                        supervision
+                        { Open = fun () -> async { return Ok () }
+                          Serve = fun dispatch _ -> async { dispatch DisconnectedMsg }
+                          WaitBeforeRetry =
+                            fun delay ->
+                                async {
+                                    waits.Add delay
+                                    return false
+                                }
+                          Dispatch = ignore }
+                Expect.equal
+                    (List.ofSeq waits)
+                    [ supervision 1 ]
+                    "the first wait of a streak on the schedule, never the park a refusal gets"
+            }
     ]
 
 // --- What a connection leaves behind ------------------------------------------------------
