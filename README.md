@@ -13,6 +13,17 @@ Yession installs three commands: `yession-manager` (the Manager), `yession-sessi
 Session) and `yession-enter` (one command in a sandbox of a session, from the host). The Manager serves a management UI, by default at http://127.0.0.1:8321, where you
 create, launch, resume and stop sessions. Each session runs in its own process.
 
+### Try it
+
+[docs/try.md](https://github.com/trinketworks/yession/blob/master/docs/try.md) is a procedure
+that a coding agent can follow. It starts Yession on one machine for a first look, and
+installs nothing global. Give your agent this prompt:
+
+```text
+Read https://raw.githubusercontent.com/trinketworks/yession/master/docs/try.md and follow it.
+Ask me before you do anything that needs my credentials.
+```
+
 ### Install with npm
 
 Node 24 or later is the only prerequisite. Download `yession-<version>.tgz` from a release,
