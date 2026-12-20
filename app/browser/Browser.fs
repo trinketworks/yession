@@ -1428,14 +1428,19 @@ let private start () =
         // Local-first: the doc persists in IndexedDB keyed by the session's address. Cold
         // loads render local state (drafts, queued messages) before — and without — the
         // network; on reconnect the full-state exchange reconciles. Durable history comes out
-        // of this client's own store too, BEFORE anything asks the network and regardless of
-        // what `/me` is about to say (Plan 20). The probe decides whether this client may
-        // CONNECT; it has never had any business deciding whether a client may read what it
-        // was already given.
+        // of this client's own store too, regardless of what `/me` is about to say (Plan 20).
+        // The probe decides whether this client may CONNECT; it has never had any business
+        // deciding whether a client may read what it was already given.
+        //
+        // And the probe does not wait for it either. The open is started here and `/me` goes
+        // at once, so the probe's round trip (and a sign-in in the background, when the session
+        // relaunched) overlaps the replay instead of following it: on a phone the replay of a
+        // kept session took most of a second before `/me` was asked. The transport is opened
+        // only once the open has settled (`Client.SessionLifecycle.Ports.Ready` says why).
         //
         // Every step is bounded (`Client.LocalOpen.run`): a store that never answers, or throws
         // what a store throws, is gone without for this page load, and the page says so,
-        // rather than sitting at `Connecting` before it has asked the session anything. A provider whose load runs
+        // rather than holding the connection at `Connecting` for good. A provider whose load runs
         // over is left in place: if it loads late, what it kept merges into the doc like any
         // other update, which is what a CRDT is for.
         //
@@ -1452,22 +1457,26 @@ let private start () =
                 let persistence = Fable.YIndexeddb.create (persistenceKey ()) doc writeFailed
                 do! persistence.whenSynced () |> Async.AwaitPromise
             }
-        let! opened =
-            Client.LocalOpen.run
-                Resilience.Policy.sleep
-                Client.LocalOpen.limit
-                (Client.LocalOpen.expected DomException.name)
-                { Doc = docStep
-                  History = openHistoryCache ()
-                  Transcripts = openTranscriptCaches () }
-                (fun msg -> dispatchRef msg)
-        let historyCache = opened.History
-        let transcriptCaches = opened.Transcripts
-
-        // The replayed doc is state that did not arrive as a body change, so settle the rule
-        // against it explicitly: a doc stored before publication followed the body can hold an
-        // empty-bodied slot, and this is where it goes.
-        DraftSlot.settle doc registry peerId (fun msg -> dispatchRef msg)
+        // Started, not awaited: the probe below goes while it runs, and the session leg waits
+        // for what it answers.
+        let! localOpen =
+            Async.StartChild (
+                async {
+                    let! opened =
+                        Client.LocalOpen.run
+                            Resilience.Policy.sleep
+                            Client.LocalOpen.limit
+                            (Client.LocalOpen.expected DomException.name)
+                            { Doc = docStep
+                              History = openHistoryCache ()
+                              Transcripts = openTranscriptCaches () }
+                            (fun msg -> dispatchRef msg)
+                    // The replayed doc is state that did not arrive as a body change, so settle
+                    // the rule against it explicitly: a doc stored before publication followed
+                    // the body can hold an empty-bodied slot, and this is where it goes.
+                    DraftSlot.settle doc registry peerId (fun msg -> dispatchRef msg)
+                    return opened
+                })
 
         // Authorization: probe `/me` for a peer token. A 401 is a page with no sign-in for
         // this launch of the session, and every way here can be one: the Manager's `/open`
@@ -1534,25 +1543,25 @@ let private start () =
             // loop only ever sees a settled outcome and the application code holds no notion of
             // retrying, backoff, or attempt counts. Interim progress is the policy's to report,
             // which is the one thing a settled outcome cannot carry.
-            let feed =
-                // `storing` sits UNDER the policy, so only a settled answer is kept — a
-                // retried fetch stores once, and a failed one stores nothing. It is applied
-                // INSIDE `aheadOf` rather than here, because which of the two addresses that
-                // feed asks for is keepable is the feed's own knowledge: a plan is a question
-                // about now, a range is the answer for ever.
-                Client.EventFetch.aheadOf historyCache httpGet Page.href None
-                |> Resilience.Policy.guard
-                    (Client.EventFetch.policy Resilience.Policy.sleep jsRandom (fun attempt ->
-                        Client.EventFetch.retrying attempt
-                        |> Option.iter (fun failure -> dispatchRef (ReadRetryingMsg failure))))
-            // Terminal history rides the same HTTP leg, by the same cursor, for the same
-            // payoff: a reload replays a terminal out of this client's own store and only what
-            // happened since crosses the network. No resilience policy on it — unlike the event
-            // feed, a failed read here is re-armed by the next record or availability hint
-            // that arrives, so there is nothing for a retry schedule to add.
-            let transcripts =
-                Client.TranscriptFetch.overHttp transcriptCaches httpGet Page.href None
-            let options =
+            let connectOptions (opened: Client.LocalOpen.Opened) : Client.ConnectOptions =
+                let feed =
+                    // `storing` sits UNDER the policy, so only a settled answer is kept — a
+                    // retried fetch stores once, and a failed one stores nothing. It is applied
+                    // INSIDE `aheadOf` rather than here, because which of the two addresses that
+                    // feed asks for is keepable is the feed's own knowledge: a plan is a question
+                    // about now, a range is the answer for ever.
+                    Client.EventFetch.aheadOf opened.History httpGet Page.href None
+                    |> Resilience.Policy.guard
+                        (Client.EventFetch.policy Resilience.Policy.sleep jsRandom (fun attempt ->
+                            Client.EventFetch.retrying attempt
+                            |> Option.iter (fun failure -> dispatchRef (ReadRetryingMsg failure))))
+                // Terminal history rides the same HTTP leg, by the same cursor, for the same
+                // payoff: a reload replays a terminal out of this client's own store and only
+                // what happened since crosses the network. No resilience policy on it — unlike
+                // the event feed, a failed read here is re-armed by the next record or
+                // availability hint that arrives, so there is nothing for a retry schedule to add.
+                let transcripts =
+                    Client.TranscriptFetch.overHttp opened.Transcripts httpGet Page.href None
                 { Client.ConnectOptions.defaults with
                     FetchEvents = Some feed
                     FetchTranscripts = Some transcripts
@@ -1562,15 +1571,19 @@ let private start () =
                     OnTerminalSnapshot = fun id keyframe -> renderer.Screens.Snapshot id keyframe }
             let openChannel () = connectChannel (absolute (Page.href Signal))
 
-            // The session leg. The RULES — announce, open, serve, and come back only for a
-            // session that was accepted — are `Client.SessionLifecycle`; this supplies the
-            // browser's four ports and nothing else.
+            // The session leg. The RULES — wait for the page's own open, announce, open, serve,
+            // and come back only for a session that was accepted — are
+            // `Client.SessionLifecycle`; this supplies the browser's ports and nothing else.
             do!
                 Client.SessionLifecycle.run
                     (Client.SessionLifecycle.supervision jsRandom)
                     { Open = openChannel
+                      // On the stores the open settled on: a store whose step failed is the one
+                      // that keeps nothing by then. Asked once, so the feed is built once and
+                      // keeps what it fetched ahead across a reconnect.
+                      Ready = async { let! settled = localOpen in return connectOptions settled }
                       Serve =
-                        fun dispatch carrier ->
+                        fun options dispatch carrier ->
                             async {
                                 // Supervised at the transport boundary, exactly as the event
                                 // feed's resilience policy is composed here and nowhere else:
