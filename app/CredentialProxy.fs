@@ -1257,4 +1257,10 @@ let provider
     (doorOf: (string -> int option) -> SandboxRef -> Sandboxes.HostDoor option)
     : WorkSandboxes.ProxyProvider =
     { Provide = fun sandbox asked -> provide proxy (backendOf sandbox) (doorOf proxy.PortAt sandbox) sandbox asked
-      Release = proxy.Dismiss }
+      Release = proxy.Dismiss
+      Confine =
+        fun sandbox entries ->
+            match EgressPolicy.ofEntries entries, loopbackDoor proxy with
+            | Error reason, _ -> Error (sprintf "sandbox '%s' has an allowlist that this proxy cannot hold: %s" (SandboxRef.render sandbox) reason)
+            | Ok _, None -> Error "the credential proxy has no door on loopback. A seatbelt sandbox dials it there."
+            | Ok policy, Some door -> Ok { SeatbeltProxy.Port = door.Port; SeatbeltProxy.Token = proxy.Confine sandbox policy } }
