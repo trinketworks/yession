@@ -1049,7 +1049,7 @@ let tryHandle
             // page links the stylesheet, and the stylesheet names its own faces; neither this
             // route nor this file knows what those are, which is the point: a build that adds
             // an asset adds a file, not a case.
-            Assets.serve assets build file res
+            Assets.serve assets build file (Interop.headerOf req "accept-encoding") res
         | ManagerRoute.Manifest ->
             // What an installed Manager is: the app's name, its mark, and — the reason this
             // route exists — the ground its WINDOW is painted in on a phone

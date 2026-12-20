@@ -60,6 +60,9 @@ let chmod (path: string) (mode: int) : unit = fs.chmodSync (U2.Case1 path, mode)
 /// Write text, creating the file or replacing what was in it.
 let write (path: string) (text: string) : unit = fs.writeFileSync (path, box text)
 
+/// Write bytes, creating the file or replacing what was in it.
+let writeBytes (path: string) (bytes: Node.Buffer.Buffer) : unit = fs.writeFileSync (path, box bytes)
+
 /// Add text to the end of a file, creating it when it is not there.
 let append (path: string) (text: string) : unit = fs.appendFileSync (path, box text)
 

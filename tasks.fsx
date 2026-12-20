@@ -576,6 +576,33 @@ let private buildAssets (outDir: string) (minify: bool) =
         if not (File.Exists (Path.Combine (root, AssetFile.path file))) then
             failwithf "%s is declared in AssetFile but no producer wrote it" (AssetFile.path file)
 
+// Each file of a built set, stored beside itself in every coding its declaration names
+// (`AssetFile.encodings`): `client.js.br` and `client.js.gz` beside `client.js`. A server sends
+// the copy a browser accepts, and never compresses anything itself (`app/Assets.fs` says why
+// here and not at serve time).
+//
+// At the smallest size each coding has, because it is paid once per build: brotli at quality
+// 11 is four seconds for the 2.3 MB client, and 0.51 MB against quality 6's 0.58. Side by side,
+// so the build waits for the client's brotli and not for the sum.
+//
+// Only the set that ships. The harness's set (`Target.Harness`) is unminified and served by the
+// suite's own static server (`Loopback.fs`), never by `Assets`, so no copy there is ever read.
+let private encodeAssets (outDir: string) =
+    let root = Path.Combine (repoRoot, outDir, "assets")
+    let encode (file: AssetFile, encoding: ContentEncoding) =
+        let bytes = File.ReadAllBytes (Path.Combine (root, AssetFile.path file))
+        use target = File.Create (Path.Combine (root, AssetFile.encodedPath file encoding))
+        // Brotli's quality 11 and zlib's level 9. Disposing the coder flushes it into `target`.
+        let smallest = System.IO.Compression.CompressionLevel.SmallestSize
+        use coder : Stream =
+            match encoding with
+            | ContentEncoding.Brotli -> new System.IO.Compression.BrotliStream (target, smallest) :> Stream
+            | ContentEncoding.Gzip -> new System.IO.Compression.GZipStream (target, smallest) :> Stream
+        coder.Write (bytes, 0, bytes.Length)
+    [| for file in AssetFile.all do
+           for encoding in AssetFile.encodings file -> file, encoding |]
+    |> Array.Parallel.iter encode
+
 // --- stage: bundle the two bins (deps external) and assemble dist/npm ------------------------
 
 // node-datachannel (native addon) and @anthropic-ai/claude-agent-sdk (resolves its own native
@@ -764,7 +791,7 @@ type Target =
     /// worker, and the Manager's page programs.
     | Client
     /// The asset set a build ships, `app/out/public/assets`: the browser programs bundled, the
-    /// stylesheets, the vendored faces.
+    /// stylesheets, the vendored faces, and each text file's compressed copies beside it.
     | Assets
     /// The npm package, `dist/npm`, stamped with the version it states.
     | Package of version: string
@@ -813,7 +840,9 @@ module private Target =
         | Target.Packages -> run "dotnet" [ "restore"; "Yession.slnx" ] |> ignore
         | Target.Server -> fable "app/main/Yession.Host.Main.fsproj" "app/out"
         | Target.Client -> fable "app/browser/Yession.Browser.fsproj" "app/out/browser"
-        | Target.Assets -> buildAssets "app/out/public" true
+        | Target.Assets ->
+            buildAssets "app/out/public" true
+            encodeAssets "app/out/public"
         | Target.Package version -> assemble version
         | Target.Suite -> fable "tests/Yession.Tests/Yession.Tests.fsproj" "tests/Yession.Tests/out"
         | Target.Harness ->

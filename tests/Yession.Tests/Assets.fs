@@ -6,7 +6,7 @@ module Yession.Tests.Assets
 // The declaration is shared with `tasks.fsx`, which matches over it exhaustively to produce
 // each file, so build-and-server agreement is a compile error rather than a test. What is left
 // for a test is the serving contract: the right bytes, under this build's address only, wearing
-// the content type the declaration gives them.
+// the content type the declaration gives them, in a coding the request accepts.
 //
 // Node only: `Assets` reads files and writes an HTTP response, which is the runtime the product
 // runs on. No capability — writing a temp directory is what every store suite here already does.
@@ -25,7 +25,7 @@ open Yession.Host
 type private Reply =
     { mutable Status: int
       mutable Headers: Map<string, string>
-      mutable Body: string }
+      mutable Body: Node.Buffer.Buffer }
 
 /// The headers `writeHead` was given. `Assets.serve` builds them as the plain object Node
 /// takes, so the double reads every pair it carries — once, as it arrives — rather than being
@@ -44,7 +44,8 @@ let private headersOf (headers: OutgoingHeaders) : Map<string, string> =
 /// string.
 ///
 /// `end` is handed exactly two things — the bytes of a file, and a sentence for a miss — so
-/// its argument says both, rather than asking `String()` to stringify whatever turned up.
+/// its argument says both, rather than asking `String()` to stringify whatever turned up. Both
+/// are kept as bytes, since the bytes of a file may be in a coding that text would mangle.
 [<AttachMembers>]
 type private ResponseDouble (reply: Reply) =
     member _.writeHead (status: int, headers: OutgoingHeaders) : unit =
@@ -56,22 +57,62 @@ type private ResponseDouble (reply: Reply) =
     member _.``end`` (body: U2<string, Node.Buffer.Buffer>) : unit =
         reply.Body <-
             match body with
-            | U2.Case1 sentence -> sentence
+            | U2.Case1 sentence -> Node.Api.buffer.Buffer.from (sentence, Node.Buffer.BufferEncoding.Utf8)
             // `Buffer` is an interface, and Fable cannot type-test one (the test compiles to
             // `false`), so the case that is not a string is read as the only other one the
             // union admits — on this line, and typed at once.
-            | _ -> (unbox<Node.Buffer.Buffer> body).toString () // fsharpanalyzer: ignore-line YES016
+            | _ -> unbox<Node.Buffer.Buffer> body // fsharpanalyzer: ignore-line YES016
 
 /// The double, as the response `serve` is handed. F# has no structural typing to say that an
 /// object answering these members IS one, so this line says it — about an object built on it.
 let private responseInto (reply: Reply) : ServerResponse = unbox (ResponseDouble reply)
 
-let private serveInto (assets: Assets.AssetSet) (build: string) (path: string) =
-    let reply = { Status = 0; Headers = Map.empty; Body = "" }
-    Assets.serve assets build path (responseInto reply)
+/// A request for one path, offering the codings `acceptEncoding` names.
+let private requestInto (assets: Assets.AssetSet) (build: string) (path: string) (acceptEncoding: string option) =
+    let reply = { Status = 0; Headers = Map.empty; Body = Node.Api.buffer.Buffer.alloc 0 }
+    Assets.serve assets build path acceptEncoding (responseInto reply)
     reply
 
+/// A request that offers no coding, which is what every case about something else sends.
+let private serveInto (assets: Assets.AssetSet) (build: string) (path: string) =
+    requestInto assets build path None
+
+/// What a browser reads from a reply: the body, decoded by the coding the reply names.
+let private readByBrowser (reply: Reply) : string =
+    match Map.tryFind "content-encoding" reply.Headers with
+    | None -> reply.Body.toString ()
+    | Some "br" -> (Zlib.brotliDecompress reply.Body).toString ()
+    | Some "gzip" -> (Zlib.gunzip reply.Body).toString ()
+    | Some other -> failwithf "a reply in a coding this double does not decode: %s" other
+
 let private buildOf (assets: Assets.AssetSet) = let (AssetBuild digest) = assets.Build in digest
+
+/// The stylesheet a set below holds, long enough that a coding has something to shrink.
+let private sheet = String.replicate 40 "body{color:red}\n"
+
+/// A set as a build leaves it: the stylesheet, and beside it one copy of it in each coding the
+/// declaration names, made by Node's own coders.
+let private withEncodedAssets (name: string) (body: Assets.AssetSet -> 'a) : 'a =
+    let dir = "tests/Yession.Tests/out/.assets/" + name
+    TestFiles.removeTree dir
+    TestFiles.ensureDir (dir + "/fonts")
+    let file = AssetFile.``app``
+    TestFiles.write (dir + "/" + AssetFile.path file) sheet
+    let bytes = Node.Api.buffer.Buffer.from (sheet, Node.Buffer.BufferEncoding.Utf8)
+    for encoding in AssetFile.encodings file do
+        let encoded =
+            match encoding with
+            | ContentEncoding.Brotli -> Zlib.brotliCompress bytes
+            | ContentEncoding.Gzip -> Zlib.gzip bytes
+        TestFiles.writeBytes (dir + "/" + AssetFile.encodedPath file encoding) encoded
+    body (Assets.load dir)
+
+/// One request for the stylesheet of an encoded set, as `(the coding it names, what a browser
+/// reads)`.
+let private sheetAs (name: string) (acceptEncoding: string option) =
+    withEncodedAssets name (fun assets ->
+        let reply = requestInto assets (buildOf assets) (AssetFile.path AssetFile.``app``) acceptEncoding
+        Map.tryFind "content-encoding" reply.Headers, readByBrowser reply)
 
 /// A directory holding two declared files — and one that is not declared, because a stray file
 /// beside the set must not become a public URL.
@@ -186,7 +227,54 @@ let tests =
             let assets = Assets.load "tests/Yession.Tests/out/.assets/never-built"
             let reply = serveInto assets (buildOf assets) (AssetFile.path AssetFile.``app``)
             Expect.equal reply.Status 404 "nothing to serve"
-            Expect.stringContains reply.Body "not built" "and it names the reason"
+            Expect.stringContains (reply.Body.toString ()) "not built" "and it names the reason"
+
+        testCase "a request that offers brotli gets the file as brotli" <| fun () ->
+            // What every browser over HTTPS sends. The 2.3 MB client goes out as 0.51 MB, and
+            // what the page reads is still exactly the file.
+            Expect.equal
+                (sheetAs "brotli" (Some "gzip, deflate, br, zstd"))
+                (Some "br", sheet)
+                "sent as brotli, and it decodes to the file"
+
+        testCase "a request that offers no coding gets the file itself" <| fun () ->
+            Expect.equal (sheetAs "identity" None) (None, sheet) "sent as itself"
+
+        testCase "a coding the request refuses is never sent" <| fun () ->
+            // `q=0` refuses a coding (RFC 9110 §12.5.3). The stored brotli copy is the build's
+            // first choice, and the request's refusal outranks it.
+            Expect.equal
+                (sheetAs "refused" (Some "br;q=0, gzip"))
+                (Some "gzip", sheet)
+                "brotli refused, so gzip, and it decodes to the file"
+
+        testCase "a file with stored copies varies by Accept-Encoding in every coding" <| fun () ->
+            // A cache between a browser and this process keys the reply by the URL alone unless
+            // it is told otherwise. Told in only one coding, it can still give the file itself
+            // to a client that asked for brotli, or brotli to one that cannot decode it.
+            withEncodedAssets "vary" (fun assets ->
+                let varies (acceptEncoding: string option) =
+                    let reply = requestInto assets (buildOf assets) (AssetFile.path AssetFile.``app``) acceptEncoding
+                    Map.tryFind "vary" reply.Headers
+                Expect.equal
+                    ([ Some "br"; Some "gzip"; None ] |> List.map varies)
+                    [ Some "accept-encoding"; Some "accept-encoding"; Some "accept-encoding" ]
+                    "every reply says what it varies by")
+
+        testCase "a stored copy that does not decode to its file refuses the boot" <| fun () ->
+            // A file replaced in place beside an older build's copy. Served, the copy would give
+            // a browser that offers brotli the OLD program at the NEW address, `immutable`, while
+            // every other client ran the new one.
+            let dir = "tests/Yession.Tests/out/.assets/stale-copy"
+            TestFiles.removeTree dir
+            TestFiles.ensureDir dir
+            TestFiles.write (dir + "/" + AssetFile.path AssetFile.``app``) sheet
+            TestFiles.writeBytes
+                (dir + "/" + AssetFile.encodedPath AssetFile.``app`` ContentEncoding.Brotli)
+                (Zlib.brotliCompress (Node.Api.buffer.Buffer.from ("an older stylesheet", Node.Buffer.BufferEncoding.Utf8)))
+            Expect.throwsC
+                (fun () -> Assets.load dir |> ignore)
+                (fun error -> Expect.stringContains error.Message (AssetFile.path AssetFile.``app``) "it names the file")
 
         testCase "a document names a file through the build's address" <| fun () ->
             withAssets "urls" (fun assets ->

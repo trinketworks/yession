@@ -399,7 +399,7 @@ let start
             // Whatever this build left in its asset directory — the bundle, the stylesheet, a
             // typeface, something added after this line was written. A `build` that is not
             // ours holds nothing, so a stale shell gets a 404 and reloads.
-            Assets.serve assets build path res
+            Assets.serve assets build path (headerOf req "accept-encoding") res
         // The two an INSTALL reads (`WebApp`), and the only routes here served to nobody in
         // particular: a browser fetches a manifest without credentials, and there is nothing
         // in either that a person outside the session could not see from the login page.

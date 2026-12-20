@@ -1212,6 +1212,30 @@ module Digests =
     [<Import("createHmac", "node:crypto")>]
     let hmac (algorithm: string) (key: string) : Digester = jsNative
 
+// --- node:zlib ------------------------------------------------------------------------------------
+
+/// `node:zlib`'s one-shot coders, for the two codings a build stores its text assets in
+/// (`AssetFile.encodings`). `Fable.Node` declares no zlib at all. The server only decodes,
+/// to check a stored copy against its file. The suite encodes, to make a set as a build does.
+[<RequireQualifiedAccess>]
+module Zlib =
+
+    /// `brotliCompressSync(bytes)`, at zlib's default quality.
+    [<Import("brotliCompressSync", "node:zlib")>]
+    let brotliCompress (bytes: Buffer) : Buffer = jsNative
+
+    /// `brotliDecompressSync(bytes)`. THROWS on bytes that are not brotli.
+    [<Import("brotliDecompressSync", "node:zlib")>]
+    let brotliDecompress (bytes: Buffer) : Buffer = jsNative
+
+    /// `gzipSync(bytes)`, at zlib's default level.
+    [<Import("gzipSync", "node:zlib")>]
+    let gzip (bytes: Buffer) : Buffer = jsNative
+
+    /// `gunzipSync(bytes)`. THROWS on bytes that are not gzip.
+    [<Import("gunzipSync", "node:zlib")>]
+    let gunzip (bytes: Buffer) : Buffer = jsNative
+
 // --- The module a call is written in ----------------------------------------------------------
 
 /// `import.meta`, which no binding types because it is syntax rather than a value.
@@ -1820,6 +1844,9 @@ type ResponseHeader =
     | CacheControl of string
     | Connection of string
     | ContentDisposition of string
+    /// The coding the body is in, a token such as `br`. A browser decodes it before anything
+    /// on the page reads the body.
+    | ContentEncoding of string
     | ContentLength of int64
     | ContentSecurityPolicy of string
     | ContentType of string
@@ -1841,6 +1868,7 @@ module ResponseHeader =
         | ResponseHeader.CacheControl _ -> "cache-control"
         | ResponseHeader.Connection _ -> "connection"
         | ResponseHeader.ContentDisposition _ -> "content-disposition"
+        | ResponseHeader.ContentEncoding _ -> "content-encoding"
         | ResponseHeader.ContentLength _ -> "content-length"
         | ResponseHeader.ContentSecurityPolicy _ -> "content-security-policy"
         | ResponseHeader.ContentType _ -> "content-type"
@@ -1856,6 +1884,7 @@ module ResponseHeader =
         | ResponseHeader.CacheControl v
         | ResponseHeader.Connection v
         | ResponseHeader.ContentDisposition v
+        | ResponseHeader.ContentEncoding v
         | ResponseHeader.ContentSecurityPolicy v
         | ResponseHeader.ContentType v
         | ResponseHeader.ETag v
@@ -1873,7 +1902,7 @@ module ResponseHeader =
     /// had to remember the header, one route in thirty did.
     ///
     /// What `nosniff` costs is that a script or a stylesheet served under the wrong type is
-    /// refused rather than guessed at. `AssetFile.describe` gives each of those its type, for
+    /// refused rather than guessed at. `AssetFile.contentType` gives each of those its type, for
     /// that reason.
     let wire (headers: ResponseHeader list) : (string * string) list =
         ("x-content-type-options", "nosniff") :: [ for header in headers -> name header, value header ]
