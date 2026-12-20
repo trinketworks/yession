@@ -1281,6 +1281,10 @@ module Client =
         /// silence: the remedy is the network between them, never the session.
         | ChannelUnrouted
         | ChannelTimedOut
+        /// A channel opened and closed again before the session took this page or refused
+        /// it. Not a refusal: the session says a refusal (`PeerRejected`), so this is a link
+        /// lost on the way in, and the remedy is to try again.
+        | ChannelLostUnanswered
 
     module ChannelFault =
 
@@ -1289,6 +1293,7 @@ module Client =
             | ChannelUnreachable detail -> if detail = "" then "session unreachable" else detail
             | ChannelUnrouted -> "the session answered. No network route reached it."
             | ChannelTimedOut -> "the session did not answer"
+            | ChannelLostUnanswered -> "the link closed before the session answered"
 
     /// When the browser's offer goes. The handshake is non-trickle — ONE complete SDP, posted
     /// once, answered once — so the offer has to wait for the candidates it carries, and the
@@ -1641,6 +1646,11 @@ module Client =
         ///   token would be refused again, so PARK: wait to be asked, and let a person supply
         ///   the one thing that can change the answer.
         ///
+        /// A channel that closes before the session accepted or refused the page is the second
+        /// case, not the third (`ChannelLostUnanswered`). A refusal is a frame the session
+        /// sends, so a channel that closed without one is a link lost on the way in. Parked
+        /// as a refusal is, it left a page at "reconnecting" until somebody pressed a button.
+        ///
         /// That is also why this cannot spin. Every path either succeeds, backs off, or waits
         /// for a human, and the only unbounded one is bounded by a minute.
         let run (supervision: Resilience.Schedule) (ports: Ports<'channel>) : Async<unit> =
@@ -1653,18 +1663,16 @@ module Client =
                     // the driver says `Connecting` itself the moment a channel is up.
                     if announce then ports.Dispatch ConnectingMsg
                     match! ports.Open () with
-                    | Error fault ->
-                        let attempts = failures + 1
-                        ports.Dispatch (RetryingMsg (ChannelFault.describe fault, attempts))
-                        match! ports.WaitBeforeRetry (supervision attempts) with
-                        | true -> return! attempt false attempts
-                        | false -> return ()
+                    | Error fault -> return! retry fault failures
                     | Ok channel ->
-                        // Acceptance is learned from the message that carries it, as it passes.
+                        // The session's answer is learned from the message that carries it, as
+                        // it passes.
                         let mutable accepted = false
+                        let mutable refused = false
                         let observing msg =
                             match msg with
                             | ConnectedMsg _ -> accepted <- true
+                            | RejectedMsg _ -> refused <- true
                             | _ -> ()
                             ports.Dispatch msg
                         do! ports.Serve observing channel
@@ -1672,9 +1680,18 @@ module Client =
                             // A session that worked resets the backoff: the next failure is
                             // this client's first, not the continuation of an old streak.
                             return! attempt false 0
-                        else
+                        elif refused then
                             match! ports.WaitBeforeRetry None with
                             | true -> return! attempt true 0
                             | false -> return ()
+                        else return! retry ChannelLostUnanswered failures
+                }
+            and retry (fault: ChannelFault) (failures: int) =
+                async {
+                    let attempts = failures + 1
+                    ports.Dispatch (RetryingMsg (ChannelFault.describe fault, attempts))
+                    match! ports.WaitBeforeRetry (supervision attempts) with
+                    | true -> return! attempt false attempts
+                    | false -> return ()
                 }
             attempt true 0
