@@ -2391,11 +2391,11 @@ module Style =
     /// do not, which is what the platforms' own overlay scrollbars do.
     let timeline =
         "relative flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-y-contain "
-        + "mx-[calc(var(--column-gutter)*-1)] px-[calc(var(--column-gutter)+2rem)] pb-6 flex flex-col gap-6 "
+        + "mx-[calc(var(--column-gutter)*-1)] px-[calc(var(--column-gutter)+2rem)] pb-8 phone:pb-touch flex flex-col gap-6 "
         + "[scrollbar-width:thin] [scrollbar-color:var(--color-edge)_transparent] "
         + "after:absolute after:inset-x-0 after:top-full after:h-px after:pointer-events-none "
         + "before:grow [&>*:first-child]:mt-0 too-short:invisible "
-        + "max-md:px-4 max-md:pb-4 max-md:gap-5 max-md:before:-mb-1 break-words "
+        + "max-md:px-4 max-md:pb-11 max-md:gap-5 max-md:before:-mb-1 break-words "
         + focusRingInset
 
     /// The box around `timeline`, the scroller. Nothing floats over it any more: the way back
@@ -3903,20 +3903,28 @@ module Style =
     /// it. On a wide screen the strip stands in the dock's own column (`askColumn`), whose edge is
     /// already the ground's edge a message stands on, so the gutter there is no padding at all: the mark
     /// takes the avatars' column at the edge and the word lands on the rail after it.
+    ///
+    /// It takes NO height in the column: the outer box (`composerTrayAnchor`) is zero high and
+    /// the strip hangs up from it over the foot of the conversation. The timeline reserves its
+    /// height as end padding (`timeline`), so the last line clears it when scrolled to the end.
+    /// Empty, it is clear and takes no press, so the page shows and answers through it.
     let composerTray =
-        cls [ "shrink-0 flex items-center h-8 phone:h-touch pl-8 pr-4 max-md:pl-4 wide:pl-0 wide:pr-rail"
-              askColumn
+        cls [ "absolute inset-x-0 bottom-full flex items-center h-8 phone:h-touch pl-8 pr-4 max-md:pl-4 wide:pl-0 wide:pr-rail"
               "transition-[translate,opacity] starting:translate-y-1 starting:opacity-0"; Motion.pace ]
+
+    /// The zero-height box the strip hangs from, in the column where it used to stand. Only
+    /// the controls take presses (`trayVerb`, `trayJumpSlot`).
+    let composerTrayAnchor = cls [ "relative shrink-0 h-0 z-10 pointer-events-none"; askColumn ]
 
     /// The panel tone the strip wears only while it holds a control (`composerTray`). Empty,
     /// it keeps its height but has no ground of its own, so the page shows through; the
     /// height is the same either way, so the strip's content arriving moves nothing.
-    let composerTrayFilled = "bg-panel"
+    let composerTrayFilled = "bg-panel/90"
 
     /// The label voice (`caps`), not Send's step up: these are controls for the timeline
     /// above, and at Send's size they stood level with the verb the composer is for.
     let private trayVerb =
-        cls [ "h-full min-w-11 shrink-0 inline-flex items-center p-0 bg-transparent border-0 cursor-pointer font-ui"
+        cls [ "h-full min-w-11 shrink-0 inline-flex items-center p-0 bg-transparent border-0 cursor-pointer pointer-events-auto font-ui"
               caps; "text-ink-dim"
               // A control arriving in a strip already open fades in on the same pace
               // (`starting:`, the style it is first drawn from), so the second of the two

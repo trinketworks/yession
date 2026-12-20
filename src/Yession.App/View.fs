@@ -2456,13 +2456,8 @@ module View =
                               @click={Ev(fun _ -> dispatch (MoveMsg (DomMove.JumpToLatest TailSurface.Conversation)))}>latest{Icon.down}</button>
                     </div>"""
         let filled = away || model.Agent.ActiveTurn.IsSome || running.IsSome
-        // Empty, the strip keeps its height so an arrival moves nothing. With a surface folded
-        // to its row it would stand as a blank gap between the conversation and that row, so
-        // the row's own arrival is the only move.
-        if not filled && not (Set.isEmpty model.FoldedSurfaces) then Lit.nothing
-        else
         let tone = if filled then Style.cls [ Style.composerTray; Style.composerTrayFilled ] else Style.composerTray
-        html $"""<div class="{tone}" data-composer-tray>{leading}{jump}</div>"""
+        html $"""<div class="{Style.composerTrayAnchor}"><div class="{tone}" data-composer-tray>{leading}{jump}</div></div>"""
 
     /// The composer: ONE draft open, everyone else's as a line you can open.
     ///
