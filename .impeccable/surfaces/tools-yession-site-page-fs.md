@@ -93,6 +93,16 @@ the story keeps one clock (`Page.clock`): every scene holds still for the same t
 has changed, and the four chats, which the reader has watched come up the screen, for half
 of it. The words say "design together", never "agree on the plan".
 
+Then: "instead of blurring text in that story section, think more zune animations to transition
+the header text", and "the hero animation is a bit fast. work out average reading spead, pace
+it out so it's paced like a good joke". So no text in the story blurs. A caption changes as a
+Zune panorama's header does, in time and not with the scroll: the old one leaves fast to the
+left, then the new one slides in from the right and slows as it lands, its line behind its
+title and travelling further; going back turns the directions round. The hero's question is
+paced for a reader at about 240 words a minute: the setup typed just behind the eye, a beat
+for it to land, the second caret (named "teammate", the owner's word) holding the word, the
+punchline typed slower, and a beat before the answer (`Client.pace`).
+
 **FINISH:** "unreviewed and undocumented is unfinished; this build ends with the finish review, the verdict, DESIGN.md, and every shipping raster carrying its provenance"
 
 This surface writes no `DESIGN.md`: its world is the product's, which `docs/visual-design.md`
