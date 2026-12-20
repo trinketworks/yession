@@ -190,6 +190,9 @@ let private terminalLine (index: int) (line: Line) : TemplateResult =
     | Line.Plain text -> html $"""<div class="out" data-m style="{motion "in" from 0.06}">{text}</div>"""
     | Line.Passed text -> html $"""<div class="out" data-m style="{motion "in" from 0.06}">  <span class="ok">ok</span> {text}</div>"""
 
+/// The product's Connections sheet, for the beat about whose account a turn runs on. It is a
+/// picture of a sheet, in a picture of a session: its verb is drawn with a border and not the
+/// fill, so the page has one filled control, the one that does something.
 let private sheet : TemplateResult =
     let c = connections
     html $"""
@@ -198,7 +201,7 @@ let private sheet : TemplateResult =
   <p>{c.Line}</p>
   <span class="caps">{c.Provider}</span>
   <div class="row"><span class="opt on">{c.Mine}</span><span class="opt">{c.Everyone}</span></div>
-  <span class="fill caps">{c.Connect}</span>
+  <span class="verb caps">{c.Connect}</span>
   <span class="tok">{c.Token}</span>
 </div>"""
 
@@ -221,7 +224,6 @@ let private session : TemplateResult =
         <li class="agentrow" data-m style="{motion "in" 1.3 0.4}"><span class="who">{agentMark}{agentName}</span></li>
       </ul>
     </div>
-    {sheet}
   </aside>
   <div class="main">
     <div class="head" data-m style="{motion "in" 1.1 0.4}"><b>{sessionTitle}</b><code>{sessionId}</code></div>
@@ -251,6 +253,7 @@ let private session : TemplateResult =
       </div>
     </div>
   </div>
+  {sheet}
 </div>"""
 
 let private step (beat: Beat) : TemplateResult = html $"""<li><h3>{beat.Title}</h3><p>{beat.Line}</p></li>"""

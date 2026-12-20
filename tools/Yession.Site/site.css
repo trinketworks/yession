@@ -169,7 +169,8 @@ img{display:block}
 .intro{margin-bottom:2rem}
 
 .stage{position:relative}
-.box{position:relative;margin-left:calc(var(--gutter)*-1)}
+/* The stage is a picture of the product, so nothing in it answers a pointer or can be selected. */
+.box{position:relative;margin-left:calc(var(--gutter)*-1);pointer-events:none;user-select:none}
 .before{display:grid;grid-template-columns:1fr 1fr;gap:1px;background:var(--color-hair);border:1px solid var(--color-hair);margin-bottom:2.5rem}
 .card{background:var(--color-bg);padding:1rem 1.25rem 1.25rem;min-width:0}
 .card .who{font:400 .9375rem/1.5rem var(--font-ui)}
@@ -179,17 +180,19 @@ img{display:block}
 .reply code b{font-weight:400;color:var(--color-term-green)}
 
 .session{position:relative;display:grid;grid-template-columns:13.75rem minmax(0,1fr);border:1px solid var(--color-hair);height:clamp(26rem,60vh,35rem);overflow:hidden}
+.session>.side{grid-column:1;grid-row:1}
+.session>.main{grid-column:2;grid-row:1}
 .side{background:var(--color-panel);border-right:1px solid var(--color-hair);padding:1rem 1.25rem;position:relative;min-width:0}
-.side .caps{color:var(--color-ink-dim);display:block;margin-bottom:.75rem}
+.side .caps,.sheet .caps{color:var(--color-ink-dim);display:block;margin-bottom:.75rem}
 .people li{display:flex;align-items:center;min-height:2rem;font:400 .9375rem/1.5rem var(--font-ui)}
 .people .st{margin-left:auto;color:var(--color-ink-dim);font:600 .625rem/1rem var(--font-ui);letter-spacing:var(--tracking-caps)}
 .people .agentrow{color:var(--color-ink-dim)}
-.sheet{position:absolute;inset:0;background:var(--color-panel);padding:1rem 1.25rem;display:none}
+.sheet{display:none;grid-column:1;grid-row:1;position:relative;z-index:2;background:var(--color-panel);border-right:1px solid var(--color-hair);padding:1rem 1.25rem;min-width:0}
 .sheet p{font:400 .8125rem/1.25rem var(--font-ui);color:var(--color-ink-dim);margin-bottom:1rem}
 .sheet .row{display:flex;gap:.5rem;flex-wrap:wrap;margin:.5rem 0 1rem}
 .sheet .opt{border:1px solid var(--color-edge);padding:3px 10px;font:400 .8125rem/1.25rem var(--font-ui)}
 .sheet .opt.on{border-color:var(--color-ink-dim)}
-.sheet .fill{display:inline-block;background:var(--color-blue);color:#000;padding:.5rem .875rem}
+.sheet .verb{display:inline-block;border:1px solid var(--color-edge);padding:calc(.5rem - 1px) .875rem}
 .sheet .tok{display:block;margin-top:.75rem;font:400 .8125rem/1.25rem var(--font-ui);color:var(--color-blue)}
 
 .main{position:relative;display:grid;grid-template-rows:2.75rem minmax(0,1fr);min-width:0}
@@ -230,7 +233,8 @@ img{display:block}
 .frame,.rim,.sidebg,.only-moving{display:none}
 
 @media (max-width:47.5rem){
-  .session{--tall:clamp(26rem,64vh,36rem);grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);height:var(--tall)}
+  .session{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);height:clamp(26rem,64vh,36rem)}
+  .session>.main{grid-column:1;grid-row:2}
   .side{border-right:0;border-bottom:1px solid var(--color-hair);padding:.625rem 1rem}
   .side .caps{margin-bottom:.375rem}
   .people{display:flex;flex-wrap:wrap;gap:0 1rem}
@@ -320,7 +324,7 @@ html.moving span.only-moving{display:inline-block}
 html.moving .session{border-color:transparent}
 html.moving .side{background:none;border-color:transparent}
 html.moving .side>*:not(.sidebg){position:relative;z-index:1}
-html.moving .side>.sheet{display:block;position:absolute;z-index:2;border-right:1px solid var(--color-hair)}
+html.moving .sheet{display:block}
 html.moving .who[data-fly]{position:relative;z-index:3}
 html.moving .session .draft .text,html.moving .session .draft .by0{display:block}
 html.moving .session .draft .ph{position:absolute;left:1.5rem;top:2rem;margin:0}
@@ -357,9 +361,11 @@ html.measuring [data-m]{animation:none!important}
   html.moving .people .st{display:none}
   html.moving .session .draft .ph{left:1rem}
   html.moving .sidebg{border-right:0;border-bottom:1px solid var(--color-hair)}
-  /* The roster is one short row here, so the sheet takes the whole session, as a sheet
-     takes a phone's screen in the product. */
-  html.moving .side>.sheet{inset:0 0 auto 0;height:var(--tall);border-right:0}
+  /* The roster is one short row here, so the sheet is a pane: under the roster and the
+     session's head, which stay, so that it reads as a sheet of the session in the picture
+     and not as a form of this page. */
+  html.moving .sheet{grid-row:2;margin-top:2.75rem;border-right:0}
+  html.moving .roster{--k:none!important}
   /* The captions are longer on a narrow screen, so they get more of it. */
   html.moving .captions{height:clamp(8.5rem,20vh,11rem)}
 }
