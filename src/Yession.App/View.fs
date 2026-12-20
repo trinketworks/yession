@@ -2280,7 +2280,7 @@ module View =
             // band's own. A folded surface is not the thing being edited, so it keeps its
             // line here regardless.
             if List.isEmpty folded then Lit.nothing
-            else html $"""<section class="{Style.queueFolded}">{folded}</section>"""
+            else html $"""<section class="{Style.queue}">{folded}</section>"""
         | None ->
             // Only entries the wait has cleared (`ClientModel.QueueShown`) — most sends drain
             // before it fires, so the band that used to open and shut on every ordinary send now
@@ -2309,7 +2309,6 @@ module View =
                         </article>""")
             let band =
                 if List.isEmpty entries && List.isEmpty folded then Style.queueEmpty
-                elif List.isEmpty entries then Style.queueFolded
                 else Style.queue
             html $"""<section class="{band}" data-message-queue>{folded}{items}</section>"""
 
