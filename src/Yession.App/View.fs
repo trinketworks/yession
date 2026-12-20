@@ -37,10 +37,10 @@ type ViewActions =
       /// new queue entry, and enqueue. Imperative because the fragment content-copy (shared
       /// types can't be re-parented) can't live in the pure reducer.
       SendDraft : PeerId -> unit
-      /// Append the words as a block quote to the end of this peer's draft body. Imperative
-      /// for the reason `SendDraft` is: the body is a shared fragment the reducer cannot
-      /// write.
-      Quote : PeerId -> string -> unit
+      /// Rewrite this peer's draft body through an edit of its Markdown (`DraftInsert`).
+      /// Imperative for the reason `SendDraft` is: the body is a shared fragment the reducer
+      /// cannot write. The edit is the policy, this is the mechanism.
+      EditDraft : PeerId -> (string -> string) -> unit
       /// Broadcast the local selection in a collaborative INPUT — the session title, a
       /// chapter's name — as `(anchor, head)` UTF-16 indices (`None` = the caret left it),
       /// so collaborators see the cursor. The Browser resolves the field to the `Y.Text`
@@ -84,7 +84,7 @@ module ViewActions =
     /// are never invoked while rendering — they fire on user events in the live browser.
     let ssr : ViewActions =
         { SendDraft = ignore
-          Quote = fun _ _ -> ()
+          EditDraft = fun _ _ -> ()
           ReportFieldSelection = fun _ _ -> ()
           SendTerminalDraft = fun _ _ -> ()
           TypeIntoTerminal = fun _ _ -> ()
@@ -2447,7 +2447,7 @@ module View =
                     <button type="button" class="{Style.trayQuote}" aria-label="{Dom.Text.quoteSelection}"
                             data-quote
                             @click={Ev(fun _ ->
-                                           actions.Quote model.Peer.PeerId words
+                                           actions.EditDraft model.Peer.PeerId (Collab.DraftInsert.quoting words)
                                            dispatch QuoteTakenMsg)}>quote{Icon.replySm}</button>
                   </div>
                 </div>"""

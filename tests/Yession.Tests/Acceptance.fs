@@ -1658,9 +1658,18 @@ let private uiChecklistTests =
             Expect.equal selected.Quote (Some "words") "the selection is kept as text"
             Expect.isNone (update QuoteDismissedMsg selected).Quote "dismissed"
             let taken = update QuoteTakenMsg selected
+            Expect.isTrue
+                (List.contains (ClientEffect.Move DomMove.FocusComposerEnd) (ClientModel.update QuoteTakenMsg selected |> snd))
+                "and the keyboard goes to the end of it"
             Expect.isNone taken.Quote "taken"
             Expect.equal taken.Composer Own "and the composer opens on the reader's own draft"
             Expect.isNone (update (SelectionChangedMsg None) selected).Quote "a collapsed selection withdraws it"
+
+        testCase "a quote lands on a line of its own: a line break first only when the draft stops mid-line" <| fun () ->
+            let quoting = Yession.App.Collab.DraftInsert.quoting "two\nlines"
+            Expect.equal (quoting "") "> two\n> lines\n" "an empty draft takes it straight"
+            Expect.equal (quoting "hello\n") "hello\n> two\n> lines\n" "a draft at the start of a line takes it straight"
+            Expect.equal (quoting "hello") "hello\n> two\n> lines\n" "a draft mid-line gets the line break first"
 
         testCase "a client that cannot keep history says so; one that can says nothing" <| fun () ->
             // The availability invariant, not the wording: a client whose context denies it a
