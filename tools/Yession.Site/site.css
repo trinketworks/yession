@@ -190,7 +190,7 @@ img{display:block}
    message and a command each start on a column line, and an avatar hangs left of its line as
    the logo hangs left of the rail. So a caption, the roster under it and the first chat all
    share the rail, and the terminal opens on the ninth column. */
-.story{--p:1;--b:calc(var(--p)*var(--beats,6));padding-block:4rem}
+.story{padding-block:4rem}
 .captions{display:none}
 .steps{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:2rem var(--gap);margin-top:3rem}
 .steps li{grid-column:span 6}
@@ -325,11 +325,13 @@ img{display:block}
    script or the person asked for less motion. `html.moving` is set by the page's program
    (`browser/Client.fs`), and only then does anything below apply.
 
-   One number drives the story: `--p`, how far the reader has scrolled through it (0..1),
-   which the program writes. `--b` is the same in beats, 0 to `--beats`, which `Page.clock`
-   sets. Each moving thing names the beat it starts on (`--from`) and how long it takes
-   (`--span`), in `Page.fs`, and plays a paused animation whose clock is that window: a
-   negative delay is a position on the clock.
+   One number drives the story: how far the reader has scrolled through it, which the
+   program follows. The story is `--beats` beats long, which `Page.clock` sets. Each moving
+   thing names the keyframes it plays (`--k`), the beat its window starts on (`--from`) and
+   how many beats it lasts (`--span`), in `Page.fs`, and plays them as a paused animation one
+   second long. The program stands each animation at the point of its window the reader has
+   reached, and leaves alone the ones whose window the reader is not in, so a frame restyles
+   only what moves in it.
    The hero has a number of its own, `--h`, how far it has left the screen, which turns the
    mark behind it.
 
@@ -362,7 +364,7 @@ html.moving .laser-turn{animation:laser-in 2.6s var(--ease-out) both}
 html.moving .laser-box{animation:laser-join 2.6s var(--ease-out) both}
 
 /* The story is one screen to pin it in, and then a scroll for every beat of `Page.clock`. */
-html.moving .story{--per-beat:93vh;height:calc(100vh + var(--beats,6)*var(--per-beat));padding-block:0;--p:0}
+html.moving .story{--per-beat:93vh;height:calc(100vh + var(--beats,6)*var(--per-beat));padding-block:0}
 html.moving .pin{position:sticky;top:0;height:100vh;height:100svh;display:flex;flex-direction:column;justify-content:center;gap:clamp(1rem,3vh,2rem);overflow:clip;padding-block:1.5rem}
 /* The words stay for a reader who hears the page. The captions are the same words, timed. */
 html.moving .intro,html.moving .steps{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
@@ -389,7 +391,7 @@ html.moving .session .draft .ph{position:absolute;left:var(--inset);top:2rem;mar
 html.moving .add{display:inline-block;overflow:hidden;white-space:pre;vertical-align:bottom}
 html.moving .ease{animation-timing-function:var(--ease-in-out)}
 
-html.moving [data-m]{animation:var(--k) 1s linear both paused;animation-delay:calc(clamp(0,(var(--b) - var(--from))/var(--span),1)*-1s)}
+html.moving [data-m]{animation:var(--k) 1s linear both paused}
 html.moving .term{animation-timing-function:var(--ease-out)}
 html.measuring [data-m]{animation:none!important}
 

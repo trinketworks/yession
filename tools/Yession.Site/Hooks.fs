@@ -55,10 +55,13 @@ let arrive = "data-arrive"
 /// The hero: the element whose `--h` the program writes.
 let hero = "data-hero"
 
+/// On everything the story moves. Its window of the story is in `from` and `span`.
+let moves = "data-m"
+
 /// Every hook, for the check that the page carries each one.
 let all =
     [ story; fly; slot; gather; draft; copy; prompt; copied; question; first
-      before; word; after; theirs; mine; selected; arrive; hero ]
+      before; word; after; theirs; mine; selected; arrive; hero; moves ]
 
 /// On the root while the page moves: the stylesheet's motion rules all start from it.
 let moving = "moving"
@@ -70,8 +73,11 @@ let written = "written"
 /// place is where the element rests and not where it is on its way.
 let measuring = "measuring"
 
-/// The custom property the program writes on the story: how far through it the reader is.
-let progress = "--p"
+/// The custom properties the program reads: on the story, how many beats long it is, and on
+/// a thing that moves, the beat its window starts on and how many beats the window lasts.
+let beats = "--beats"
+let from = "--from"
+let span = "--span"
 
 /// The custom property the program writes on the hero: how far it has left the screen.
 let left = "--h"
