@@ -966,6 +966,15 @@ deployments:
   content_hash: sha256:251abfe0e98ac4d85da0714f0e6dcde4aacbd72453a2810e2785eac4299095bc
 - kind: project-relative
   target: claude
+  value: .claude/rules/agents-md.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:fd9a923b7d1af08bc39c268ccef7f58206b9860ebc0dffc2060fac7172b7fb17
+- kind: project-relative
+  target: claude
   value: .claude/rules/analyzers.md
   runtime: null
   scope: project
@@ -1619,6 +1628,7 @@ local_deployed_files:
 - .claude/rules/09-examples.md
 - .claude/rules/10-versioning.md
 - .claude/rules/11-finding-f-symbols.md
+- .claude/rules/agents-md.md
 - .claude/rules/analyzers.md
 - .claude/rules/examples.md
 - .claude/rules/tests.md
@@ -1641,6 +1651,7 @@ local_deployed_file_hashes:
   .claude/rules/09-examples.md: sha256:a110b794595df818252f2d170d2ba0f5c0b57bd4e9239e627bec2130e948089e
   .claude/rules/10-versioning.md: sha256:4bfb0b578abcff32f9a58704b182781f4efb76916efe7ab7ce5aeb309b5679eb
   .claude/rules/11-finding-f-symbols.md: sha256:251abfe0e98ac4d85da0714f0e6dcde4aacbd72453a2810e2785eac4299095bc
+  .claude/rules/agents-md.md: sha256:fd9a923b7d1af08bc39c268ccef7f58206b9860ebc0dffc2060fac7172b7fb17
   .claude/rules/analyzers.md: sha256:d201e042bbb37336dd9faa41105d2da8fd010b6d7c2c3368161551874d7003c4
   .claude/rules/examples.md: sha256:c7492058c6390a5ddc842ce2f58b7dbaedbfa821f1285cabb0df88b54a022d59
   .claude/rules/tests.md: sha256:e0f5f661bef6f1dd02d2166478ac3447cf347db5bcbd5aa442aefe0799b07979
