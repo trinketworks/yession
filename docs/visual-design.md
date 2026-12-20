@@ -244,7 +244,7 @@ rides every one: it keeps the fill and drops the geometry.
 Working alone is not drawn to this rule at all: its attention mark is the agent's own cube,
 turning in the hand — the exact mark that turns inline in the transcript while the agent
 thinks (see Colour), now ranked among a session's other standings too, because an agent at
-work is one claim however it is read. `app/tailwind.css`'s long comment above `.agent-think`
+work is one claim however it is read. `app/agent-think.css`'s long comment above `.agent-think`
 answers for the cube's own motion, including its one filed disagreement with this doctrine
 (D-13): it is lit, because it is a picture of the one object this doctrine already lets be lit,
 turned in the hand rather than redrawn.

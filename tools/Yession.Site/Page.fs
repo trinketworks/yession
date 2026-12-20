@@ -21,6 +21,7 @@ module Yession.Site.Page
 // an attribute's name, so the page spells each hook out.
 
 open Lit
+open Yession.App
 open Yession.Host
 open Yession.Site.Content
 
@@ -61,26 +62,44 @@ let private copyControl : TemplateResult =
 let private links : TemplateResult =
     html $"""<a href="{tryFile}">try.md</a><a class="wide" href="{deployment}">deployment</a><a href="{repository}">github</a>"""
 
+/// The band. The mark hangs in the gutter, so the wordmark starts on the page's rail.
 let private band : TemplateResult =
-    html $"""<header class="band"><img src="{Files.mark}" width="34" height="34" alt=""><span class="word">yession</span><nav>{links}</nav></header>"""
+    html $"""<header class="band"><div class="wrap"><img class="hang" src="{Files.mark}" width="34" height="34" alt=""><span class="word">yession</span><nav>{links}</nav></div></header>"""
+
+/// The agent's own mark, turning: the cube the product draws while the agent thinks
+/// (`Icon.cube`, `app/agent-think.css`). It stands in a line of text and takes its size from it.
+let private thinking : TemplateResult = html $"""<span class="{Style.agentThinking}">{Icon.cube}</span>"""
+
+/// The mark drawn in lines, behind the hero: the agent's cube and the two people's panels
+/// (docs/brand/README.md). Each box is six faces. `site.css` places them and turns them.
+let private laser : TemplateResult =
+    let box (kind: string) : TemplateResult =
+        html $"""<div class="laser-box {kind}"><i></i><i></i><i></i><i></i><i></i><i></i></div>"""
+    html $"""<div class="laser" aria-hidden="true"><div class="laser-turn"><div class="laser-view">{box "cube"}{box "panel-z"}{box "panel-x"}</div></div></div>"""
 
 // --- The hero ---------------------------------------------------------------------------
 
 /// The question as a draft with a second person in it. At rest it is the finished sentence,
 /// with the editor's word selected. The program writes it out from the start, once.
+///
+/// The answer is the agent's: its mark hangs in the gutter and its words are in its face.
 let private hero : TemplateResult =
     let q = question
     html $"""
-<section class="hero wrap">
-  <div class="draft meet">
-    <div class="draft-by caps">{avatar q.Author}{q.Author.Name}'s message</div>
-    <h1 class="q" aria-label="{questionText}"><span aria-hidden="true" data-question data-first="{q.First}"><span data-before>{q.Before}</span><span class="{seat q.Editor}" data-word data-selected>{q.Second}</span><span class="flag {seat q.Editor}" data-theirs><b>{q.Editor.Name}</b></span><span data-after>{q.After}</span><span class="flag {seat q.Author}" data-mine hidden></span></span></h1>
-  </div>
-  <div class="answer" data-arrive>{agentMark}<h2>{answer}</h2></div>
-  <p class="lede" data-arrive>{lede}</p>
-  <div class="act" data-arrive>
-    <div class="cta">{promptBox}{copyControl}</div>
-    <p class="note">{promptNote} <a href="{tryFile}">{readFirst}</a></p>
+<section class="hero" data-hero>
+  {laser}
+  <div class="wrap">
+    <div class="draft meet bleed">
+      <h1 class="q" aria-label="{questionText}"><span aria-hidden="true" data-question data-first="{q.First}"><span data-before>{q.Before}</span><span class="{seat q.Editor}" data-word data-selected>{q.Second}</span><span class="flag {seat q.Editor}" data-theirs><b>{q.Editor.Name}</b></span><span data-after>{q.After}</span><span class="flag {seat q.Author}" data-mine hidden></span></span></h1>
+    </div>
+    <div class="answer" data-arrive><span class="hang" aria-hidden="true">{thinking}</span><h2>{answer}</h2></div>
+    <div class="cols">
+      <p class="lede" data-arrive>{lede}</p>
+      <div class="act" data-arrive>
+        <div class="cta">{promptBox}{copyControl}</div>
+        <p class="note">{promptNote} <a href="{tryFile}">{readFirst}</a></p>
+      </div>
+    </div>
   </div>
 </section>"""
 
@@ -263,7 +282,7 @@ let private standing (support: Support) : TemplateResult =
 
 let private facts : TemplateResult =
     html $"""
-<section class="facts wrap">
+<section class="facts wrap cols">
   <div><h3>{agentsHeading}</h3><ul>{agents |> List.map standing}</ul></div>
   <div><h3>{hostingHeading}</h3><ul>{hosting |> List.map standing}</ul></div>
   <div><h3>{whatItIs.Title}</h3><p>{whatItIs.Line}</p></div>
@@ -274,10 +293,10 @@ let private close : TemplateResult =
     html $"""
 <section class="close wrap">
   <h2>{closing}</h2>
-  <div class="act">
+  <div class="cols"><div class="act">
     <div class="cta">{promptBox}{copyControl}</div>
     <p class="note">{closingNote} <a href="{tryFile}">{readFirst}</a></p>
-  </div>
+  </div></div>
 </section>"""
 
 let private foot : TemplateResult =
@@ -317,5 +336,5 @@ let index : string =
 /// whatever it was, so the document resolves its own addresses from the root.
 let notFound : string =
     let body =
-        html $"""{band}<main><section class="hero wrap"><div class="answer">{agentMark}<h2>{Content.notFound.Title}</h2></div><p class="lede">{Content.notFound.Line} <a class="link" href="./">{home}</a></p></section></main>"""
+        html $"""{band}<main><section class="hero"><div class="wrap"><div class="answer"><span class="hang" aria-hidden="true">{thinking}</span><h2>{Content.notFound.Title}</h2></div><div class="cols"><p class="lede">{Content.notFound.Line} <a class="link" href="./">{home}</a></p></div></div></section></main>"""
     document Content.notFound.Title body false true

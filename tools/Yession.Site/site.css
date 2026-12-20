@@ -1,18 +1,20 @@
 /* The landing page's stylesheet (yession.dev).
 
    Every colour, face and tracking here is a token of the product: `app/tokens.css`, imported
-   below, which docs/visual-design.md governs. This file adds what a page that persuades needs
-   and a working room does not: a layout of its own, three display steps above the product's
-   type ramp, and the motion of the story.
+   below, which docs/visual-design.md governs. The agent's cube is the product's own too
+   (`app/agent-think.css`). This file adds what a page that persuades needs and a working room
+   does not: a layout of its own, three display steps above the product's type ramp, a picture
+   of the mark drawn in lines, and the motion of the story.
 
    Tailwind compiles it for one reason, to resolve the tokens: the `@theme` block becomes
    custom properties. No utility is used, so no class in `Page.fs` is a Tailwind class, and
-   every rule a reader needs is in this file.
+   every rule a reader needs is in this file or in one of the two it imports.
 
    The page reads complete at rest. "Motion", at the end, is everything that moves, and
    applies only once the page's program says the page moves (`html.moving`). */
 
 @import "../../app/tokens.css" theme(static);
+@import "../../app/agent-think.css";
 
 /* The product's faces, from the files the product vendors (`app/fonts`), which the site
    serves beside this sheet. Only the weights this page sets. */
@@ -26,156 +28,209 @@
 @font-face{font-family:'Monaspace Neon';font-style:normal;font-weight:600;font-display:swap;src:url('fonts/monaspace-neon-latin-600-normal.woff2') format('woff2')}
 
 *,*::before,*::after{box-sizing:border-box}
-html{background:var(--color-bg);color:var(--color-ink);-webkit-text-size-adjust:100%;scroll-behavior:auto}
-body{margin:0;font:400 15px/24px var(--font-ui);-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;overflow-x:clip}
+html{background:var(--color-bg);color:var(--color-ink);-webkit-text-size-adjust:100%;scrollbar-color:var(--color-edge) var(--color-bg)}
+body{margin:0;font:400 1rem/1.5rem var(--font-ui);-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;overflow-x:clip}
 h1,h2,h3,p,ul,ol,figure{margin:0;padding:0}
 ul,ol{list-style:none}
 a{color:inherit;text-decoration:none}
 button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+img{display:block}
 ::selection{background:color-mix(in oklab,var(--color-blue) 45%,transparent);color:var(--color-ink)}
 :focus-visible{outline:2px solid var(--color-blue);outline-offset:2px}
-html{scrollbar-color:var(--color-edge) var(--color-bg)}
 
+/* --- The grid ---------------------------------------------------------------------------
+   One rail for the whole page: every line of text starts on it, from the wordmark to the
+   footer. Left of the rail is the gutter, where a mark that leads a line hangs (the logo, the
+   agent's cube), so that a mark never pushes the words in. A surface (a draft, the prompt,
+   the session) starts at the gutter's edge and pads its text back to the rail.
+
+   Right of the rail are twelve columns. Line boxes are multiples of `--line`, so two columns
+   of text side by side keep their baselines together. */
 :root{
-  --rail:2rem;                 /* the page's inset */
-  --wide:65rem;                /* the widest a block of the page gets: 1040px */
-  --measure:38rem;             /* the reading measure */
+  --rail:2rem;                 /* the page's inset from the screen's edge */
+  --gutter:3.5rem;             /* left of the rail: where a leading mark hangs */
+  --column:65rem;              /* the text column, from the rail */
+  --gap:1.5rem;                /* between two of the twelve columns */
+  --line:.5rem;                /* the rhythm every line box is a multiple of */
   --ease-out:cubic-bezier(.16,1,.3,1);
   --ease-in-out:cubic-bezier(.65,0,.35,1);
-  /* Display steps: above the product's ramp, for this page only. Size and line box together. */
-  --display-1:clamp(2.75rem,7.4vw,6rem);
-  --display-2:clamp(1.75rem,3.9vw,3.25rem);
+  /* How wide the text column is on this screen. */
+  --measure:min(var(--column),100vw - var(--rail)*2 - var(--gutter));
+  /* Display steps: above the product's ramp, for this page only. The first is a share of the
+     measure, so a line of the question ends on the eighth column at any width. The second is
+     set from the first so that the answer is as wide as that line: three lines, one measure,
+     which the sentence and the prompt under them keep. */
+  --display-1:max(2.5rem,var(--measure)*.0892);
+  --display-2:calc(var(--display-1)*.7);
   --display-3:clamp(1.625rem,3vw,2.5rem);
 }
-@media (max-width:47.5rem){:root{--rail:1rem}.band nav{gap:1.25rem}.band nav .wide{display:none}}
+@media (max-width:47.5rem){:root{--rail:1rem;--gutter:2rem;--gap:1rem}}
 
-.caps{font:600 11px/16px var(--font-ui);letter-spacing:var(--tracking-caps);text-transform:uppercase}
+.wrap{width:min(calc(var(--column) + var(--gutter)),100% - var(--rail)*2);margin-inline:auto;padding-left:var(--gutter)}
+.cols{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));column-gap:var(--gap)}
+/* A surface: from the gutter's edge, with its text back on the rail. */
+.bleed{margin-left:calc(var(--gutter)*-1);padding-left:var(--gutter)}
+/* A mark in the gutter. It sits in a line of its own text, so it stands on that line's
+   baseline whatever the size. */
+.hang{position:absolute;left:calc(var(--gutter)*-1)}
+
+.caps{font:600 .6875rem/1rem var(--font-ui);letter-spacing:var(--tracking-caps);text-transform:uppercase}
 .dim{color:var(--color-ink-dim)}
-.wrap{width:min(var(--wide),100% - var(--rail)*2);margin-inline:auto}
+.link,.note a{color:var(--color-blue);text-decoration:underline;text-underline-offset:3px;text-decoration-thickness:1px}
 
-/* --- The band ------------------------------------------------------------------------- */
-.band{height:45px;border-bottom:1px solid var(--color-hair);display:flex;align-items:center;gap:10px;padding-inline:var(--rail)}
-.band img{display:block}
-.word{font:200 26px/32px var(--font-ui);letter-spacing:var(--tracking-wordmark)}
+/* --- The band -------------------------------------------------------------------------- */
+.band{border-bottom:1px solid var(--color-hair)}
+.band .wrap{position:relative;display:flex;align-items:baseline;padding-block:.5rem}
+.band .hang{left:0;top:50%;translate:0 -46%}
+.word{font:200 1.625rem/2rem var(--font-ui);letter-spacing:var(--tracking-wordmark)}
 .band nav{margin-left:auto;display:flex;gap:1.75rem;color:var(--color-ink-dim)}
-.band nav a{padding-block:10px}
 .band nav a:hover{color:var(--color-ink)}
+@media (max-width:47.5rem){.band nav{gap:1.25rem}.band nav .wide{display:none}.band .hang{width:1.5rem;height:1.5rem}}
 
 /* --- People and the agent --------------------------------------------------------------- */
-.av{width:20px;height:20px;display:grid;grid-template-columns:1fr 1fr;flex:none;--c:var(--color-person-1)}
+.av{width:1.25rem;height:1.25rem;display:grid;grid-template-columns:1fr 1fr;flex:none;--c:var(--color-person-1)}
 .av i{display:block;background:var(--c)}
 .av i:nth-child(1){background:color-mix(in oklab,var(--c),#000 55%)}
 .av i:nth-child(4){background:color-mix(in oklab,var(--c),#000 30%)}
-.ag{width:20px;height:20px;background:var(--color-agent-ground);display:grid;place-items:center;flex:none}
-.ag i{width:8px;height:8px;background:var(--color-agent);rotate:45deg}
+.ag{width:1.25rem;height:1.25rem;background:var(--color-agent-ground);display:grid;place-items:center;flex:none}
+.ag i{width:.5rem;height:.5rem;background:var(--color-agent);rotate:45deg}
 .p1{--c:var(--color-person-1)}.p2{--c:var(--color-person-2)}.p3{--c:var(--color-person-3)}.p4{--c:var(--color-person-4)}
-.who{display:flex;align-items:center;gap:10px;white-space:nowrap}
+.who{display:flex;align-items:center;gap:.625rem;white-space:nowrap}
 
-/* A caret with its author's name: what a person sees of somebody else in a draft. */
+/* Somebody else's caret in a draft, with their name on it. It takes no room in the line. */
 .flag{position:relative;display:inline-block;width:0;height:1.05em;vertical-align:-.16em}
 .flag::before{content:'';position:absolute;inset:0 auto 0 0;width:2px;background:var(--c)}
 .flag[hidden]{display:none}
-.flag b{position:absolute;left:0;bottom:100%;background:var(--c);color:#000;font:400 max(11px,.19em)/1.35 var(--font-human);padding:0 .45em;white-space:nowrap}
+.flag b{position:absolute;left:0;bottom:100%;background:var(--c);color:#000;font:400 max(.6875rem,.19em)/1.35 var(--font-human);padding:0 .45em;white-space:nowrap}
 .sel,[data-selected]{background:color-mix(in oklab,var(--c) 32%,transparent);color:inherit}
 
-/* --- The hero ------------------------------------------------------------------------- */
-.hero{min-height:calc(100svh - 45px);display:flex;flex-direction:column;justify-content:center;padding-block:clamp(2.5rem,8vh,6rem)}
+/* --- The hero -------------------------------------------------------------------------- */
+.hero{position:relative;overflow:clip;min-height:calc(100svh - 3rem - 1px);display:flex;flex-direction:column;justify-content:center;padding-block:clamp(2.5rem,8vh,5rem)}
+.hero>.wrap{position:relative}
 .draft{background:var(--color-panel);border-top:2px solid var(--color-edge)}
 .draft.meet{border-image:linear-gradient(90deg,var(--color-blue),var(--color-green)) 1}
-.hero .draft{padding:clamp(1.25rem,3vw,2rem) clamp(1.25rem,4vw,2.75rem) clamp(1.5rem,4vw,2.75rem)}
-.draft-by{display:flex;align-items:center;gap:10px;color:var(--color-ink-dim)}
-.q{font:350 var(--display-1)/1.12 var(--font-human);letter-spacing:var(--tracking-display);margin-top:.28em;text-wrap:balance;min-height:2.24em}
-.answer{display:flex;align-items:center;gap:clamp(.75rem,1.6vw,1.25rem);margin-top:clamp(1.5rem,4vh,2.5rem);padding-left:clamp(1.25rem,4vw,2.75rem)}
-.answer .ag{width:clamp(24px,2.6vw,34px);height:clamp(24px,2.6vw,34px)}
-.answer .ag i{width:40%;height:40%}
-.answer h2{font:200 var(--display-2)/1.1 var(--font-ui);letter-spacing:var(--tracking-wordmark)}
-.lede{font:300 clamp(1.0625rem,1.5vw,1.3125rem)/1.55 var(--font-ui);color:var(--color-ink-dim);max-width:var(--measure);margin-top:1rem;padding-left:clamp(1.25rem,4vw,2.75rem);text-wrap:pretty}
-.act{margin-top:clamp(1.75rem,5vh,3rem);padding-left:clamp(1.25rem,4vw,2.75rem);max-width:calc(54rem + clamp(1.25rem,4vw,2.75rem))}
-.cta{display:flex;align-items:stretch}
-.prompt{flex:1;min-width:0;border:1px solid var(--color-edge);border-right:0;background:var(--color-panel);padding:13px 18px;font:400 13px/20px var(--font-terminal);color:var(--color-ink);user-select:all;overflow-wrap:anywhere}
+.hero .draft{padding-block:clamp(1.5rem,3.4vw,2.5rem);padding-right:clamp(1rem,3vw,2.5rem)}
+.q{font:350 var(--display-1)/1.1 var(--font-human);line-height:round(nearest,1.1em,var(--line));letter-spacing:var(--tracking-display);text-wrap:balance;min-height:2lh}
+.answer{position:relative;margin-top:clamp(1.5rem,4vh,2.5rem);font:200 var(--display-2)/1.2 var(--font-ui);line-height:round(nearest,1.2em,var(--line));letter-spacing:var(--tracking-wordmark)}
+.answer h2{font:inherit;letter-spacing:inherit}
+.lede{grid-column:1/span 8;font:300 clamp(1.0625rem,1.5vw,1.3125rem)/2rem var(--font-ui);color:var(--color-ink-dim);margin-top:1rem;text-wrap:pretty}
+.act{grid-column:1/span 8;margin-top:clamp(1.5rem,4vh,2.5rem)}
+.cta{display:flex;align-items:stretch;margin-left:calc(var(--gutter)*-1)}
+.prompt{flex:1;min-width:0;border:1px solid var(--color-edge);border-right:0;background:var(--color-panel);padding:.75rem 1.25rem .75rem calc(var(--gutter) - 1px);font:400 .8125rem/1.5rem var(--font-terminal);color:var(--color-ink);user-select:all;overflow-wrap:anywhere}
 .prompt span{color:var(--color-ink-faint)}
-.copy{flex:none;background:var(--color-blue);color:#000;padding:0 1.75rem;min-height:44px;transition:background-color .15s,rotate .12s var(--ease-out)}
+.copy{flex:none;background:var(--color-blue);color:#000;padding:0 1.75rem;min-height:3rem;transition:background-color .15s,rotate .12s var(--ease-out)}
 .copy:hover{background:color-mix(in oklab,var(--color-blue),#fff 15%)}
 .copy:active{rotate:-1deg}
 .copy[aria-busy=true]{background:var(--color-green)}
-.copy.ring{background:none;color:var(--color-ink);box-shadow:inset 0 0 0 1px var(--color-edge)}
-.copy.ring:hover{box-shadow:inset 0 0 0 1px var(--color-ink-dim);background:none}
-.note{font:400 13px/20px var(--font-ui);color:var(--color-ink-dim);margin-top:.75rem}
-.note a,.link{color:var(--color-blue);text-decoration:underline;text-underline-offset:3px;text-decoration-thickness:1px}
+.note{font:400 .8125rem/1.5rem var(--font-ui);color:var(--color-ink-dim);margin-top:.5rem}
+@media (max-width:60rem){.lede,.act{grid-column:1/-1}}
 @media (max-width:35rem){.cta{flex-direction:column}.prompt{border-right:1px solid var(--color-edge);border-bottom:0}}
+
+/* The mark, drawn in lines: the cube that is the agent, and the two panels that are the
+   people, as docs/brand/README.md builds them (a block 1 wide and 1.3 tall, panels half as
+   deep, a kerf of 0.11 between the pieces), seen from where the logo is seen from (45 degrees
+   round, 46 up). Three boxes of six faces each, in the browser's own 3D, so the page can turn
+   it. It is a picture and it is behind the words: faint, and no part of it is a control. */
+.laser{--u:clamp(9rem,18vw,17rem);position:absolute;z-index:0;width:0;height:0;right:calc(max(var(--rail),(100vw - var(--column) - var(--gutter))/2) - var(--u)*.1);bottom:calc(var(--u)*.5);perspective:calc(var(--u)*11);pointer-events:none;opacity:.45}
+.laser div{position:absolute;left:0;top:0;width:0;height:0;transform-style:preserve-3d}
+/* The reader turns it a little by scrolling: less than the eighth of a turn at which a face
+   would come round into view, so no line appears from nowhere. */
+.laser-view{transform:rotateX(calc(-46deg + var(--h,0)*10deg)) rotateY(calc(-45deg + var(--h,0)*-28deg))}
+.laser-box{--w:1;--h3:1.3;--d:1;--lit:var(--color-green);transform:translate3d(calc(var(--u)*var(--x)),calc(var(--u)*-.65),calc(var(--u)*var(--z)))}
+.laser-box.cube{--lit:var(--color-blue);--x:-.305;--z:-.305}
+/* The two panels lie against the cube's two near faces. Each comes in along its own axis. */
+.laser-box.panel-z{--d:.5;--x:-.305;--z:.555;--oz:.6}
+.laser-box.panel-x{--w:.5;--x:.555;--z:-.305;--ox:.6}
+.laser-box i{position:absolute;backface-visibility:hidden;border:1px solid color-mix(in oklab,var(--lit) 85%,transparent);box-shadow:0 0 .875rem color-mix(in oklab,var(--lit) 30%,transparent),inset 0 0 .875rem color-mix(in oklab,var(--lit) 14%,transparent)}
+.laser-box i:nth-child(-n+2){width:calc(var(--u)*var(--w));height:calc(var(--u)*var(--h3));margin:calc(var(--u)*var(--h3)/-2) 0 0 calc(var(--u)*var(--w)/-2)}
+.laser-box i:nth-child(1){transform:translateZ(calc(var(--u)*var(--d)/2))}
+.laser-box i:nth-child(2){transform:rotateY(180deg) translateZ(calc(var(--u)*var(--d)/2))}
+.laser-box i:nth-child(n+3):nth-child(-n+4){width:calc(var(--u)*var(--d));height:calc(var(--u)*var(--h3));margin:calc(var(--u)*var(--h3)/-2) 0 0 calc(var(--u)*var(--d)/-2)}
+.laser-box i:nth-child(3){transform:rotateY(90deg) translateZ(calc(var(--u)*var(--w)/2))}
+.laser-box i:nth-child(4){transform:rotateY(-90deg) translateZ(calc(var(--u)*var(--w)/2))}
+.laser-box i:nth-child(n+5){width:calc(var(--u)*var(--w));height:calc(var(--u)*var(--d));margin:calc(var(--u)*var(--d)/-2) 0 0 calc(var(--u)*var(--w)/-2)}
+.laser-box i:nth-child(5){transform:rotateX(90deg) translateZ(calc(var(--u)*var(--h3)/2))}
+.laser-box i:nth-child(6){transform:rotateX(-90deg) translateZ(calc(var(--u)*var(--h3)/2))}
+@media (max-width:60rem){.laser{--u:clamp(7rem,30vw,12rem);opacity:.3;right:calc(var(--u)*.35);bottom:calc(var(--u)*.2)}}
+@media (max-height:32rem){.laser{--u:7rem}}
 
 /* --- The story: four chats become one session, then the session shows what it does ---- */
 .story{--p:1;--b:calc(var(--p)*7);padding-block:4rem}
 .captions{display:none}
-.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(15rem,1fr));gap:2rem var(--rail);margin-top:3rem}
-.steps h3,.cap h3{font:300 1.1875rem/1.5rem var(--font-ui)}
-.steps p{color:var(--color-ink-dim);margin-top:.25rem;max-width:22rem}
-.intro h2{font:200 var(--display-3)/1.15 var(--font-ui);letter-spacing:var(--tracking-wordmark)}
-.intro p{color:var(--color-ink-dim);margin-top:.5rem;font:300 1.1875rem/1.75rem var(--font-ui)}
+.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(15rem,1fr));gap:2rem var(--gap);margin-top:3rem}
+.steps h3{font:300 1.1875rem/1.5rem var(--font-ui)}
+.steps p{color:var(--color-ink-dim);margin-top:.5rem;max-width:22rem}
+.intro h2,.cap h3{font:200 var(--display-3)/1.2 var(--font-ui);line-height:round(nearest,1.2em,var(--line));letter-spacing:var(--tracking-wordmark)}
+.intro p,.cap p{color:var(--color-ink-dim);font:300 clamp(1rem,1.4vw,1.1875rem)/1.5rem var(--font-ui);margin-top:.5rem;max-width:40rem}
 .intro + .stage{margin-top:2rem}
 
 .stage{position:relative}
-.box{position:relative}
+.box{position:relative;margin-left:calc(var(--gutter)*-1)}
 .before{display:grid;grid-template-columns:1fr 1fr;gap:1px;background:var(--color-hair);border:1px solid var(--color-hair);margin-bottom:2.5rem}
 .card{background:var(--color-bg);padding:1rem 1.25rem 1.25rem;min-width:0}
-.card .who{font:400 15px/24px var(--font-ui)}
-.ask{font:350 clamp(1rem,1.7vw,1.3125rem)/1.4 var(--font-human);margin:.5rem 0 .875rem 30px}
-.reply{display:flex;gap:10px;align-items:flex-start;font:400 13px/20px var(--font-ui);color:var(--color-ink-dim)}
-.reply code{display:block;font:400 12px/18px var(--font-terminal);color:var(--color-ink-faint);margin-top:.25rem}
+.card .who{font:400 .9375rem/1.5rem var(--font-ui)}
+.ask{font:350 clamp(1rem,1.7vw,1.3125rem)/1.4 var(--font-human);margin:.5rem 0 .875rem 1.875rem}
+.reply{display:flex;gap:.625rem;align-items:flex-start;font:400 .8125rem/1.25rem var(--font-ui);color:var(--color-ink-dim)}
+.reply code{display:block;font:400 .75rem/1.125rem var(--font-terminal);color:var(--color-ink-faint);margin-top:.25rem}
 .reply code b{font-weight:400;color:var(--color-term-green)}
 
 .session{position:relative;display:grid;grid-template-columns:13.75rem minmax(0,1fr);border:1px solid var(--color-hair);height:clamp(26rem,60vh,35rem);overflow:hidden}
-.side{background:color-mix(in oklab,#fff 6%,#000);border-right:1px solid var(--color-hair);padding:1rem 1.25rem;position:relative;min-width:0}
+.side{background:var(--color-panel);border-right:1px solid var(--color-hair);padding:1rem 1.25rem;position:relative;min-width:0}
 .side .caps{color:var(--color-ink-dim);display:block;margin-bottom:.75rem}
-.people li{display:flex;align-items:center;min-height:32px;font:400 15px/24px var(--font-ui)}
-.people .st{margin-left:auto;color:var(--color-ink-dim);font:600 10px/16px var(--font-ui);letter-spacing:var(--tracking-caps)}
+.people li{display:flex;align-items:center;min-height:2rem;font:400 .9375rem/1.5rem var(--font-ui)}
+.people .st{margin-left:auto;color:var(--color-ink-dim);font:600 .625rem/1rem var(--font-ui);letter-spacing:var(--tracking-caps)}
 .people .agentrow{color:var(--color-ink-dim)}
-.sheet{position:absolute;inset:0;background:color-mix(in oklab,#fff 6%,#000);padding:1rem 1.25rem;display:none}
-.sheet p{font:400 13px/20px var(--font-ui);color:var(--color-ink-dim);margin-bottom:1rem}
+.sheet{position:absolute;inset:0;background:var(--color-panel);padding:1rem 1.25rem;display:none}
+.sheet p{font:400 .8125rem/1.25rem var(--font-ui);color:var(--color-ink-dim);margin-bottom:1rem}
 .sheet .row{display:flex;gap:.5rem;flex-wrap:wrap;margin:.5rem 0 1rem}
-.sheet .opt{border:1px solid var(--color-edge);padding:3px 10px;font:400 13px/20px var(--font-ui)}
+.sheet .opt{border:1px solid var(--color-edge);padding:3px 10px;font:400 .8125rem/1.25rem var(--font-ui)}
 .sheet .opt.on{border-color:var(--color-ink-dim)}
-.sheet .fill{display:inline-block;background:var(--color-blue);color:#000;padding:8px 14px}
-.sheet .tok{display:block;margin-top:.75rem;font:400 13px/20px var(--font-ui);color:var(--color-blue)}
+.sheet .fill{display:inline-block;background:var(--color-blue);color:#000;padding:.5rem .875rem}
+.sheet .tok{display:block;margin-top:.75rem;font:400 .8125rem/1.25rem var(--font-ui);color:var(--color-blue)}
 
-.main{position:relative;display:grid;grid-template-rows:44px minmax(0,1fr);min-width:0}
-.head{display:flex;align-items:baseline;gap:.75rem;padding:0 1.5rem;border-bottom:1px solid var(--color-hair);line-height:43px;white-space:nowrap;overflow:hidden}
-.head b{font:300 19px/43px var(--font-ui)}
-.head code{font:400 11px/43px var(--font-terminal);color:var(--color-ink-dim)}
+.main{position:relative;display:grid;grid-template-rows:2.75rem minmax(0,1fr);min-width:0}
+.head{display:flex;align-items:baseline;gap:.75rem;padding:0 1.5rem;border-bottom:1px solid var(--color-hair);white-space:nowrap;overflow:hidden}
+.head b{font:300 1.1875rem/2.6875rem var(--font-ui)}
+.head code{font:400 .6875rem/2.6875rem var(--font-terminal);color:var(--color-ink-dim)}
 .body{position:relative;min-height:0;overflow:hidden}
 .conv{position:absolute;inset:0 21.5rem 0 0;display:flex;flex-direction:column;justify-content:flex-end;padding:0 1.5rem}
 .msgs{display:flex;flex-direction:column;justify-content:flex-end;min-height:0;overflow:hidden;padding-bottom:1rem}
 .msg{padding-top:.875rem;overflow:hidden;flex:none}
-.msg .who{font:600 11px/16px var(--font-ui);letter-spacing:var(--tracking-caps);text-transform:uppercase}
-.msg > p{margin:.375rem 0 0 30px;font:350 1.0625rem/1.5rem var(--font-human)}
-.msg > p b{font-weight:400;color:var(--c)}
-.asks{margin:.5rem 0 0 30px;background:var(--color-panel);border-left:2px solid var(--color-blue);padding:.75rem 1rem .875rem}
+.msg .who{font:600 .6875rem/1rem var(--font-ui);letter-spacing:var(--tracking-caps);text-transform:uppercase}
+.msg>p{margin:.375rem 0 0 1.875rem;font:350 1.0625rem/1.5rem var(--font-human)}
+.msg>p b{font-weight:400;color:var(--c)}
+.asks{margin:.5rem 0 0 1.875rem;background:var(--color-panel);border-left:2px solid var(--color-blue);padding:.75rem 1rem .875rem}
 .asks .q2{font:300 1.3125rem/1.75rem var(--font-ui)}
 .asks .opts{display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.625rem}
-.asks .opt{border:1px solid var(--color-edge);padding:4px 12px;font:400 13px/20px var(--font-ui)}
+.asks .opt{border:1px solid var(--color-edge);padding:4px 12px;font:400 .8125rem/1.25rem var(--font-ui)}
 .asks .opt.on{background:var(--color-surface-2);border-color:var(--color-ink-dim)}
-.asks .by{display:flex;align-items:center;gap:8px;margin-top:.625rem;font:400 13px/20px var(--font-ui);color:var(--color-ink-dim)}
-.asks .by .av{width:14px;height:14px}
+.asks .by{display:flex;align-items:center;gap:.5rem;margin-top:.625rem;font:400 .8125rem/1.25rem var(--font-ui);color:var(--color-ink-dim)}
+.asks .by .av{width:.875rem;height:.875rem}
 .session .draft{margin-inline:-1.5rem;padding:.75rem 1.5rem 1rem;position:relative;min-height:5.75rem}
 .session .draft .caps{color:var(--color-ink-dim)}
-.session .draft .text{font:350 1.0625rem/1.75rem var(--font-human);margin-top:.25rem}
-.session .draft .ph{display:none;color:var(--color-ink-faint)}
+.session .draft .text{display:none;font:350 1.0625rem/1.75rem var(--font-human);margin-top:.25rem}
+.session .draft .ph{display:block;font:350 1.0625rem/1.75rem var(--font-human);margin-top:.25rem;color:var(--color-ink-faint)}
+.session .draft .by0{display:none}
 .add{display:inline}
-.term{position:absolute;inset:0 0 0 auto;width:21.5rem;border-left:1px solid var(--color-hair);background:color-mix(in oklab,#fff 8%,#000);font:400 12px/18px var(--font-terminal)}
-.term .tab{height:40px;border-bottom:1px solid var(--color-hair);display:flex;align-items:center;gap:8px;padding:0 1rem;font:400 13px/20px var(--font-ui)}
+.nb{white-space:nowrap}
+.term{position:absolute;inset:0 0 0 auto;width:21.5rem;border-left:1px solid var(--color-hair);background:color-mix(in oklab,var(--color-panel) 50%,var(--color-surface));font:400 .75rem/1.125rem var(--font-terminal)}
+.term .tab{height:2.5rem;border-bottom:1px solid var(--color-hair);display:flex;align-items:center;gap:.5rem;padding:0 1rem;font:400 .8125rem/1.25rem var(--font-ui)}
 .term .tab::after{content:'';width:6px;height:6px;border-radius:50%;background:var(--color-green)}
 .blk{padding:.75rem 1rem 0}
-.blk .who{font:600 11px/16px var(--font-ui);letter-spacing:var(--tracking-caps);text-transform:uppercase;margin-bottom:.375rem}
+.blk .who{font:600 .6875rem/1rem var(--font-ui);letter-spacing:var(--tracking-caps);text-transform:uppercase;margin-bottom:.375rem}
 .blk .out{color:var(--color-ink-dim);white-space:pre}
 .blk .ok{color:var(--color-term-green)}
-.demo{margin-top:.75rem;color:var(--color-ink-faint);font:400 13px/20px var(--font-ui)}
+.demo{margin-top:.75rem;color:var(--color-ink-faint);font:400 .8125rem/1.5rem var(--font-ui)}
+
+/* Pieces only the moving page draws. */
+.frame,.rim,.sidebg,.only-moving{display:none}
 
 @media (max-width:47.5rem){
   .session{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);height:clamp(27rem,64vh,34rem)}
   .side{border-right:0;border-bottom:1px solid var(--color-hair);padding:.625rem 1rem}
   .side .caps{margin-bottom:.375rem}
   .people{display:flex;flex-wrap:wrap;gap:0 1rem}
-  .people li{min-height:28px;font-size:13px}
+  .people li{min-height:1.75rem;font-size:.8125rem}
   .people .st{display:none}
   .head{padding:0 1rem}.conv{inset:0;padding:0 1rem}
   .session .draft{margin-inline:-1rem;padding-inline:1rem}
@@ -186,29 +241,39 @@ html{scrollbar-color:var(--color-edge) var(--color-bg)}
 }
 
 /* --- The facts and the close ------------------------------------------------------------ */
-.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(16rem,1fr));gap:2.5rem var(--rail);padding-block:5rem;border-top:1px solid var(--color-hair)}
-.facts h3{font:600 11px/16px var(--font-ui);letter-spacing:var(--tracking-caps);text-transform:uppercase;color:var(--color-ink-dim);margin-bottom:.875rem}
-.facts li{display:flex;align-items:baseline;gap:1rem;min-height:32px;border-top:1px solid var(--color-hair);padding-block:4px}
-.facts li span:last-child{margin-left:auto;font:600 11px/16px var(--font-ui);letter-spacing:var(--tracking-caps);text-transform:uppercase;display:inline-flex;align-items:center;gap:6px;color:var(--color-ink-dim)}
-.facts li .live{color:var(--color-green)}
+.facts{row-gap:3rem;padding-block:5rem;border-top:1px solid var(--color-hair)}
+.facts>div{grid-column:span 3}
+.facts h3{font:600 .6875rem/1rem var(--font-ui);letter-spacing:var(--tracking-caps);text-transform:uppercase;color:var(--color-ink-dim);margin-bottom:1rem}
+.facts li{display:flex;align-items:baseline;gap:1rem;border-top:1px solid var(--color-hair);padding-block:calc(.25rem - .5px)}
+.facts li span:last-child{margin-left:auto;font:600 .6875rem/1.5rem var(--font-ui);letter-spacing:var(--tracking-caps);text-transform:uppercase;display:inline-flex;align-items:center;gap:6px;color:var(--color-ink-dim)}
+.facts li span.live{color:var(--color-green)}
 .facts li .live::before{content:'';width:6px;height:6px;border-radius:50%;background:currentColor}
-.facts p{color:var(--color-ink-dim);max-width:24rem}
+.facts p{color:var(--color-ink-dim);border-top:1px solid var(--color-hair);padding-top:calc(.25rem - 1px)}
+@media (max-width:60rem){.facts>div{grid-column:span 6}}
+@media (max-width:35rem){.facts>div{grid-column:1/-1}}
 .close{padding-block:clamp(4rem,12vh,8rem);border-top:1px solid var(--color-hair)}
-.close h2{font:200 var(--display-2)/1.1 var(--font-ui);letter-spacing:var(--tracking-wordmark);margin-bottom:1.75rem}
-.close .act{padding-left:0;margin-top:0;max-width:54rem}
-.foot{border-top:1px solid var(--color-hair);padding-block:1.5rem 3rem;color:var(--color-ink-faint);font:400 13px/20px var(--font-ui);display:flex;flex-wrap:wrap;gap:.5rem 2rem}
+.close h2{font:200 var(--display-2)/1.2 var(--font-ui);line-height:round(nearest,1.2em,var(--line));letter-spacing:var(--tracking-wordmark);margin-bottom:2rem}
+.close .act{margin-top:0}
+.foot{border-top:1px solid var(--color-hair);padding-block:1.5rem 3rem;color:var(--color-ink-faint);font:400 .8125rem/1.5rem var(--font-ui);display:flex;flex-wrap:wrap;align-items:baseline;gap:.5rem 2rem}
 .foot nav{margin-left:auto;display:flex;gap:1.5rem;color:var(--color-ink-dim)}
+.foot nav .wide{display:inline}
 
 /* ========================================================================================
    Motion. Everything above is the page at rest, and is the whole page where there is no
    script or the person asked for less motion. `html.moving` is set by the page's program
-   once it has measured where things fly from, and only then does anything below apply.
+   (`browser/Client.fs`), and only then does anything below apply.
 
    One number drives the story: `--p`, how far the reader has scrolled through it (0..1),
    which the program writes. `--b` is the same in beats (0..7). Each moving thing names the
-   beat it starts on (`--from`) and how long it takes (`--span`), and plays a paused
-   animation whose clock is that window: a negative delay is a position on the clock.
+   beat it starts on (`--from`) and how long it takes (`--span`), in `Page.fs`, and plays a
+   paused animation whose clock is that window: a negative delay is a position on the clock.
+   The hero has a number of its own, `--h`, how far it has left the screen, which turns the
+   mark behind it.
+
+   What moves is `translate`, `scale`, `rotate`, `opacity` and `filter`, and the clipped
+   height of a message as it comes. Nothing else lays out.
    ======================================================================================== */
+
 /* The hero. The question is written by the program, and what follows it arrives once it is
    written (`html.written`). Until the program has the page, a browser that runs scripts holds
    both back, so the finished sentence does not flash before it is typed. If the program never
@@ -223,21 +288,43 @@ html.written [data-arrive]{animation:arrive .7s var(--ease-out) both}
 html.written .lede[data-arrive]{animation-delay:.12s}
 html.written .act[data-arrive]{animation-delay:.24s}
 
+/* The mark comes together once, as the logo's intro does: the panels from a little way off,
+   the whole from a quarter turn round. Then the reader turns it by scrolling. */
+@keyframes laser-show{from{opacity:0}}
+@keyframes laser-in{from{rotate:y 26deg;scale:.94}}
+@keyframes laser-join{from{translate:calc(var(--u)*var(--ox,0)) 0 calc(var(--u)*var(--oz,0))}}
+/* While the page moves, the mark stays in the corner of the screen as the hero leaves, and
+   goes as it does: it is gone before the story begins. At rest it is part of the hero. */
+html.moving .laser{position:fixed;opacity:calc(.45*clamp(0,1 - var(--h,0)*1.6,1));animation:laser-show 1.8s ease-out both}
+html.moving .laser-turn{animation:laser-in 2.6s var(--ease-out) both}
+html.moving .laser-box{animation:laser-join 2.6s var(--ease-out) both}
+
 html.moving .story{height:760vh;padding-block:0;--p:0}
 html.moving .pin{position:sticky;top:0;height:100vh;height:100svh;display:flex;flex-direction:column;justify-content:center;gap:clamp(1rem,3vh,2rem);overflow:clip;padding-block:1.5rem}
+/* The words stay for a reader who hears the page. The captions are the same words, timed. */
 html.moving .intro,html.moving .steps{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 html.moving .captions{display:block;position:relative;height:clamp(5.5rem,14vh,7.5rem)}
 html.moving .cap{position:absolute;inset:auto 0 0 0}
-html.moving .cap h3{font:200 var(--display-3)/1.15 var(--font-ui);letter-spacing:var(--tracking-wordmark)}
-html.moving .cap p{color:var(--color-ink-dim);font:300 clamp(1rem,1.4vw,1.1875rem)/1.5 var(--font-ui);margin-top:.375rem;max-width:40rem}
 html.moving .before{position:absolute;inset:0;margin:0;z-index:2;background:none;border:0;gap:1rem;pointer-events:none;align-content:center}
 html.moving .card{border:1px solid transparent;background:none;position:relative;padding:1.25rem 1.5rem 1.5rem}
 html.moving .card .who{visibility:hidden}
-html.moving .sheet{display:block}
-html.moving .session .draft .ph{display:block;position:absolute;left:1.5rem;top:2.25rem;font:350 1.0625rem/1.75rem var(--font-human)}
+html.moving .frame{display:block;position:absolute;inset:0;border:1px solid var(--color-hair)}
+html.moving .rim{display:block;position:absolute;inset:0;border:1px solid var(--color-hair);pointer-events:none;z-index:4}
+html.moving .sidebg{display:block;position:absolute;inset:0;background:var(--color-panel);border-right:1px solid var(--color-hair);z-index:0}
+html.moving .only-moving{display:block}
+html.moving span.only-moving{display:inline-block}
+html.moving .session{border-color:transparent}
+html.moving .side{background:none;border-color:transparent}
+html.moving .side>*:not(.sidebg){position:relative;z-index:1}
+html.moving .side>.sheet{display:block;position:absolute;z-index:2;border-right:1px solid var(--color-hair)}
 html.moving .who[data-fly]{position:relative;z-index:3}
+html.moving .session .draft .text,html.moving .session .draft .by0{display:block}
+html.moving .session .draft .ph{position:absolute;left:1.5rem;top:2rem;margin:0}
+html.moving .add{display:inline-block;overflow:hidden;white-space:pre;vertical-align:bottom}
+html.moving .ease{animation-timing-function:var(--ease-in-out)}
 
 html.moving [data-m]{animation:var(--k) 1s linear both paused;animation-delay:calc(clamp(0,(var(--b) - var(--from))/var(--span),1)*-1s)}
+html.moving .term{animation-timing-function:var(--ease-out)}
 html.measuring [data-m]{animation:none!important}
 
 @keyframes out{to{opacity:0}}
@@ -246,47 +333,25 @@ html.measuring [data-m]{animation:none!important}
 @keyframes clear{from{opacity:0;filter:blur(6px)}}
 @keyframes fly{from{translate:var(--dx,0) var(--dy,0)}to{translate:0 0}}
 @keyframes gather{0%{translate:0 0;opacity:1;filter:blur(0)}60%{opacity:.7}100%{translate:var(--dx,0) var(--dy,0);opacity:0;filter:blur(5px);scale:.94}}
-@keyframes cap{0%{opacity:0;translate:0 12px;filter:blur(4px)}16%{opacity:1;translate:0 0;filter:blur(0)}84%{opacity:1;translate:0 0;filter:blur(0)}100%{opacity:0;translate:0 -10px;filter:blur(4px)}}
+@keyframes cap{0%{opacity:0;translate:0 12px;filter:blur(4px)}16%,84%{opacity:1;translate:0 0;filter:blur(0)}100%{opacity:0;translate:0 -10px;filter:blur(4px)}}
 @keyframes capfirst{0%,84%{opacity:1;translate:0 0;filter:blur(0)}100%{opacity:0;translate:0 -10px;filter:blur(4px)}}
 @keyframes caplast{0%{opacity:0;translate:0 12px;filter:blur(4px)}16%,100%{opacity:1;translate:0 0;filter:blur(0)}}
 @keyframes during{0%{opacity:0}12%,88%{opacity:1}100%{opacity:0}}
 @keyframes type{from{max-width:0}to{max-width:22em}}
 @keyframes enter{from{opacity:0;max-height:0;translate:0 10px}to{opacity:1;max-height:14rem}}
+@keyframes visit{0%{opacity:0;max-height:0;translate:0 10px}18%,82%{opacity:1;max-height:14rem;translate:0 0}100%{opacity:0;max-height:0}}
 @keyframes slidein{from{translate:100% 0}}
 @keyframes slideup{from{translate:0 100%}}
 @keyframes centre{from{translate:10.75rem 0}}
 @keyframes pick{to{background:var(--color-surface-2);border-color:var(--color-ink-dim)}}
 
-html.moving .add{display:inline-block;overflow:hidden;white-space:pre;vertical-align:bottom}
-.nb{white-space:nowrap}
-html.moving .term{animation-timing-function:var(--ease-out)}
 @media (max-width:47.5rem){
   html.moving .story{height:720vh}
   html.moving .before{gap:.5rem}
   html.moving .term{--k:slideup!important}
-  html.moving .people .st{display:none}
   html.moving .conv{--k:none!important}
+  html.moving .people .st{display:none}
   html.moving .session .draft .ph{left:1rem}
+  html.moving .sidebg{border-right:0;border-bottom:1px solid var(--color-hair)}
 }
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
-
-/* pieces that only the moving page draws */
-.frame,.rim,.sidebg{display:none}
-.only-moving{display:none}
-html.moving .only-moving{display:block}
-html.moving span.only-moving,html.moving .flag.only-moving{display:inline-block}
-html.moving .session{border-color:transparent}
-html.moving .side{background:none;border-color:transparent}
-html.moving .frame{display:block;position:absolute;inset:0;border:1px solid var(--color-hair)}
-html.moving .rim{display:block;position:absolute;inset:0;border:1px solid var(--color-hair);pointer-events:none;z-index:4}
-html.moving .sidebg{display:block;position:absolute;inset:0;background:color-mix(in oklab,#fff 6%,#000);border-right:1px solid var(--color-hair);z-index:0}
-html.moving .side > *:not(.sidebg){position:relative;z-index:1}
-html.moving .side > .sheet{position:absolute;z-index:2;border-right:1px solid var(--color-hair)}
-html.moving .ease{animation-timing-function:var(--ease-in-out)}
-html.moving .session .draft .text{display:block}
-.session .draft .text{display:none}
-.session .draft .ph{display:block;font:350 1.0625rem/1.75rem var(--font-human);margin-top:.25rem}
-.session .draft .by0{display:none}
-html.moving .session .draft .by0{display:block}
-@keyframes visit{0%{opacity:0;max-height:0;translate:0 10px}18%,82%{opacity:1;max-height:14rem;translate:0 0}100%{opacity:0;max-height:0}}
-@media (max-width:47.5rem){.side .sidebg{border-right:0!important;border-bottom:1px solid var(--color-hair)}}

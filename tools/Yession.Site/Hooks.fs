@@ -52,10 +52,13 @@ let selected = "data-selected"
 /// What arrives once the question is written.
 let arrive = "data-arrive"
 
+/// The hero: the element whose `--h` the program writes.
+let hero = "data-hero"
+
 /// Every hook, for the check that the page carries each one.
 let all =
     [ story; fly; slot; gather; draft; copy; prompt; copied; question; first
-      before; word; after; theirs; mine; selected; arrive ]
+      before; word; after; theirs; mine; selected; arrive; hero ]
 
 /// On the root while the page moves: the stylesheet's motion rules all start from it.
 let moving = "moving"
@@ -69,6 +72,9 @@ let measuring = "measuring"
 
 /// The custom property the program writes on the story: how far through it the reader is.
 let progress = "--p"
+
+/// The custom property the program writes on the hero: how far it has left the screen.
+let left = "--h"
 
 /// The custom properties the program writes on a thing that flies or gathers: how far it is
 /// from where it starts or ends.

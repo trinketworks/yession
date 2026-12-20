@@ -180,42 +180,58 @@ let private measure (story: Element) : unit =
 
 /// How far the reader is through the story: 0 when its top reaches the top of the screen, 1
 /// when its bottom reaches the bottom.
-let private scrolled (story: Element) : float =
+let private through (story: Element) : float =
     let box = story.getBoundingClientRect ()
     let room = box.height - window.innerHeight
     if room <= 0.0 then 0.0 else min 1.0 (max 0.0 (-box.top / room))
 
-/// How much of the way to where the reader is the story moves in one frame. Less than all of
+/// How far the hero has left the screen: 0 while its top is on it, 1 once its bottom is gone.
+let private gone (hero: Element) : float =
+    let box = hero.getBoundingClientRect ()
+    if box.height <= 0.0 then 0.0 else min 1.0 (max 0.0 (-box.top / box.height))
+
+/// A number the page follows the reader with: the element it is written on, the property it
+/// is written as, how to read where the reader is, and where the page has got to.
+type private Followed =
+    { On: Element
+      As: string
+      Read: Element -> float
+      mutable At: float }
+
+/// How much of the way to where the reader is a number moves in one frame. Less than all of
 /// it, so a wheel's steps read as one movement.
 let private ease = 0.2
 
-/// Below this the story is where the reader is, and the frames stop.
+/// Closer than this, a number is where the reader is, and its frames stop.
 let private settled = 0.0005
 
-/// Follow the reader through the story. A frame is asked for only while the number moves.
-let private follow (story: Element) : unit =
-    let mutable at = scrolled story
+/// Follow the reader. A frame is asked for only while some number still moves. `measured` is
+/// what to do again when the places things rest in may have changed.
+let private follow (numbers: Followed list) (measured: unit -> unit) : unit =
     let mutable running = false
-    let show () = setProperty story Hooks.progress (at.ToString "F4")
+    let show (number: Followed) = setProperty number.On number.As (number.At.ToString "F4")
     let rec frame (_: float) =
-        let target = scrolled story
-        at <- at + (target - at) * ease
-        if abs (target - at) < settled then at <- target
-        show ()
-        if at = target then running <- false else window.requestAnimationFrame frame |> ignore
+        let mutable moving = false
+        for number in numbers do
+            let target = number.Read number.On
+            number.At <- number.At + (target - number.At) * ease
+            if abs (target - number.At) < settled then number.At <- target else moving <- true
+            show number
+        if moving then window.requestAnimationFrame frame |> ignore else running <- false
     let wake () =
         if not running then
             running <- true
             window.requestAnimationFrame frame |> ignore
-    show ()
+    for number in numbers do
+        show number
     window.addEventListener ("scroll", fun _ -> wake ())
     // A new width moves every slot, and a face that has just loaded moves every word.
     let mutable pending = 0.0
     let again () =
         window.clearTimeout pending
-        pending <- window.setTimeout ((fun () -> measure story; wake ()), 120)
+        pending <- window.setTimeout ((fun () -> measured (); wake ()), 120)
     window.addEventListener ("resize", fun _ -> again ())
-    window.addEventListener ("load", fun _ -> measure story; wake ())
+    window.addEventListener ("load", fun _ -> measured (); wake ())
 
 // --- Start ------------------------------------------------------------------------------
 
@@ -227,11 +243,14 @@ for control in within (root ()) (has Hooks.copy) do
 
 if not (mediaMatches lessMotion) then
     (root ()).classList.add [| Hooks.moving |]
-    match first (root ()) (has Hooks.story) with
-    | Some story ->
-        measure story
-        follow story
-    | None -> ()
+    let story = first (root ()) (has Hooks.story)
+    let hero = first (root ()) (has Hooks.hero)
+    let measured () = story |> Option.iter measure
+    measured ()
+    follow
+        [ for element in Option.toList story -> { On = element; As = Hooks.progress; Read = through; At = through element }
+          for element in Option.toList hero -> { On = element; As = Hooks.left; Read = gone; At = gone element } ]
+        measured
     match question () with
     | Some q -> write q |> Promise.start
     | None -> (root ()).classList.add [| Hooks.written |]

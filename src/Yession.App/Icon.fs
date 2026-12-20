@@ -304,7 +304,7 @@ module Icon =
         | ContentKind.Markdown
         | ContentKind.Download -> fileSm
 
-    /// What a cube turns: the tip and its six faces (`.agent-think` in `app/tailwind.css` says
+    /// What a cube turns: the tip and its six faces (`.agent-think` in `app/agent-think.css` says
     /// how). The caller supplies the box it turns in and the motion it plays — the transcript's
     /// own (`Style.agentThinking`, `.agentThinkingStart`) or the attention mark's own
     /// (`Style.attentionCube`) — because what the mark is on is the caller's to say and so is
@@ -339,7 +339,7 @@ module Icon =
     /// (`rotate(-90 6 6)`), so drawing one round sets off from the top; Pending's arc and its
     /// track are the shared spin mark exactly as it is everywhere else, cap and all, so it
     /// keeps that mark's own rest position instead. Motion is `Style`'s (`statusSpinCw` for
-    /// Pending), and the cube's own (`app/tailwind.css`'s `think-*` keyframes) for Working.
+    /// Pending), and the cube's own (`app/agent-think.css`'s `think-*` keyframes) for Working.
     /// `data-attention` spells the level for a test (`Attention.name`). `aria-hidden`: the word
     /// beside it, or the name of the control it sits in, says the state.
     let attention (level: Yession.Domain.Standings.Attention) =

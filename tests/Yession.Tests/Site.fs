@@ -35,12 +35,19 @@ let private urls (sheet: string) : string list =
 let private own (address: string) : bool =
     not (address.Contains "://") && not (address.StartsWith "#") && not (address.StartsWith "mailto:")
 
-/// The path an address of the site's own names. `./` is the site's root, which is its index.
+/// The path an address of the site's own names. The site's root is its index, whether a page
+/// names it from where it is (`./`) or from the top (`/`, as the page for a missing address
+/// does: it is served at an address nobody chose).
 let private pathOf (address: string) : string =
     match address.Split('#').[0] with
     | ""
-    | "./" -> "index.html"
+    | "./"
+    | "/" -> "index.html"
     | path -> path
+
+/// The offenders, for a failure to name: a rule that says only that something is wrong sends
+/// its reader to find out what.
+let private listed (items: string list) : string = String.concat "; " items
 
 /// The stylesheet as it is written, which is where its addresses are: Tailwind passes a
 /// `url()` through as it finds it (`buildAssets` in tasks.fsx says the same of the app's).
@@ -61,7 +68,9 @@ let tests =
                         if not (List.contains (pathOf address) Output.paths) then name + " names " + address ]
             Expect.isEmpty
                 missing
-                "A page names an address that is not a path in `Output.paths`. Add the file to `Files.all`, or fix the address in `Page.fs`."
+                (sprintf
+                    "A page names an address that is not a path in `Output.paths` (%s). Add the file to `Files.all`, or fix the address in `Page.fs`."
+                    (listed missing))
 
         testCase "every address the stylesheet names is a file of the site" <| fun () ->
             let named = urls (TestFiles.read sheetSource)
@@ -70,7 +79,10 @@ let tests =
             let missing = named |> List.filter (fun address -> not (List.contains address Output.paths))
             Expect.isEmpty
                 missing
-                (sprintf "%s names a file that is not a path in `Output.paths`. A face it names has to be in `Files.fonts`." sheetSource)
+                (sprintf
+                    "%s names a file that is not a path in `Output.paths` (%s). A face it names has to be in `Files.fonts`."
+                    sheetSource
+                    (listed missing))
 
         testCase "every file the site copies is in the repository" <| fun () ->
             let missing =
@@ -78,7 +90,11 @@ let tests =
                     match source with
                     | Files.Source.Copied from when not (TestFiles.exists from) -> path + " from " + from
                     | _ -> () ]
-            Expect.isEmpty missing "The site copies a file that does not exist. `Files.all` names it by its path from the repository's root."
+            Expect.isEmpty
+                missing
+                (sprintf
+                    "The site copies a file that does not exist (%s). `Files.all` names it by its path from the repository's root."
+                    (listed missing))
 
         testCase "the prompt sends an agent to a file of the site" <| fun () ->
             let address = Content.origin + "/" + Content.tryFile
@@ -91,12 +107,16 @@ let tests =
             let missing = Hooks.all |> List.filter (fun hook -> not (document.Contains (" " + hook)))
             Expect.isEmpty
                 missing
-                "A hook in `Hooks.all` is on no element of the page. `Page.fs` spells each hook out as an attribute. Add it there, or remove the hook."
+                (sprintf
+                    "A hook in `Hooks.all` is on no element of the page (%s). `Page.fs` spells each hook out as an attribute. Add it there, or remove the hook."
+                    (listed missing))
 
         testCase "every page says its language and has a title" <| fun () ->
             let bare =
                 Output.pages
                 |> List.filter (fun (_, document) -> not (document.Contains "<html lang=\"") || not (document.Contains "<title>"))
                 |> List.map fst
-            Expect.isEmpty bare "A page has no `lang` on its root, or no `<title>`. Both come from `document` in `Page.fs`."
+            Expect.isEmpty
+                bare
+                (sprintf "A page has no `lang` on its root, or no `<title>` (%s). Both come from `document` in `Page.fs`." (listed bare))
     ]
