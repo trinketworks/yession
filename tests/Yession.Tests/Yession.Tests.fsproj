@@ -202,6 +202,9 @@
     <!-- The hook that keeps agents on the task verbs (.claude/direct-tool-hook.sh), spawned with
          payloads. Beside RepoLayout, whose allowlist it is the reason for. -->
     <Compile Include="DirectToolHook.fs" />
+    <!-- That the landing page names only files the site holds, and carries the hooks its
+         program reads. Rendered strings read against a declared list, so cheap. -->
+    <Compile Include="Site.fs" />
     <!-- Where each control call goes: the one spelling both ends of the channel read. -->
     <Compile Include="ControlRoutes.fs" />
     <!-- The setup this repository declares for its own work sandbox: a committed-file
@@ -249,6 +252,7 @@
     <ProjectReference Include="..\..\src\Yession.Session\Yession.Session.fsproj" />
     <ProjectReference Include="..\..\src\Yession.App\Yession.App.fsproj" />
     <ProjectReference Include="..\..\app\Yession.Host.fsproj" />
+    <ProjectReference Include="..\..\tools\Yession.Site\Yession.Site.fsproj" />
     <ProjectReference Include="..\..\src\Yession.Peer\Yession.Peer.fsproj" />
     <!-- The Node bindings, referenced HERE rather than from the product: nothing in
          app/ calls them yet — the call sites migrate one at a time — and a binding

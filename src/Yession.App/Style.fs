@@ -2809,7 +2809,7 @@ module Style =
     let agentCaret = agentMark + " ml-[0.35em]"
 
     /// Thinking — a turn accepted and nothing said yet, or what it said gone quiet: the cube
-    /// the diamond is the top of, turned in the hand (`.agent-think` in `app/tailwind.css`,
+    /// the diamond is the top of, turned in the hand (`.agent-think` in `app/agent-think.css`,
     /// which says how). Its box is the still caret's and every move ends on the still caret's
     /// picture, so thinking and writing differ only while it moves. No margin: alone in its
     /// body it stands on the content column, where the first word will. Without motion it is
@@ -2825,7 +2825,7 @@ module Style =
     let agentThinkingCube = "agent-think-cube"
 
     /// Working's attention mark (`Icon.attention`, `Icon.cube`): the very cube above, turning in
-    /// the attention mark's own 12px box (`.agent-think-mark` in app/tailwind.css) instead of
+    /// the attention mark's own 12px box (`.agent-think-mark` in app/agent-think.css) instead of
     /// the line of text a thought stands on — the agent at work is one claim whether it is read
     /// inline in the transcript or ranked beside a session's other standings, so it wears the
     /// one mark rather than a shape of its own (the running stroke round a diamond this mark
@@ -2834,12 +2834,12 @@ module Style =
     let attentionCube = agentThinking + " agent-think-mark block shrink-0"
 
     /// The same cube in the agent's picture (`agentAvatarWorking`): sized as the diamond the
-    /// still picture holds (`.agent-think-seat` in app/tailwind.css), so starting and stopping
+    /// still picture holds (`.agent-think-seat` in app/agent-think.css), so starting and stopping
     /// work turns the diamond into the cube and back without the mark changing size.
     let agentThinkingSeat = agentThinking + " agent-think-seat"
 
     /// How many slots the thinking series has and how long each lasts — `think-tip` in
-    /// `app/tailwind.css` is ten moves of two seconds. Kept beside `thinkFrom`, the one place
+    /// `app/agent-think.css` is ten moves of two seconds. Kept beside `thinkFrom`, the one place
     /// that steps through them.
     let private thinkSlots, thinkSlotSeconds = 10, 2
 

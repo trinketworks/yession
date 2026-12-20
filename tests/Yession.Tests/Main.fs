@@ -194,6 +194,9 @@ let all =
         // Where things live, read from the files git would commit: the root AGENTS.md within
         // what a session reads, the allowed helper scripts, no docs/plans, examples standalone.
         Tag.needs "Repo layout" [] (fun () -> RepoLayout.tests)
+        // That the landing page names only files the site holds, and carries every hook its
+        // program reads. Read from the rendered pages, so it needs no browser.
+        Tag.needs "The landing page" [] (fun () -> Site.tests)
         // That every browser case waits through `Wait`, which asks the case's refusal and keeps
         // its own deadline, and none through Playwright's own waits. Read from the source, so
         // it needs no browser.

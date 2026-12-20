@@ -1,0 +1,172 @@
+{
+  "version": 2,
+  "dependencies": {
+    "net10.0": {
+      "Fable.Browser.Dom": {
+        "type": "Direct",
+        "requested": "[2.20.0, )",
+        "resolved": "2.20.0",
+        "contentHash": "8MnTBQ3NtWABhT8KXJZ7dracK4La3LrX265eqRJiiXayU6acNvzjBltYsyMmarqUhRf723e3hyHTKNOLQITosQ==",
+        "dependencies": {
+          "FSharp.Core": "4.7.2",
+          "Fable.Browser.Blob": "1.4.0",
+          "Fable.Browser.Event": "1.7.0",
+          "Fable.Browser.WebStorage": "1.3.0",
+          "Fable.Core": "3.2.8"
+        }
+      },
+      "Fable.Browser.Navigator": {
+        "type": "Direct",
+        "requested": "[2.5.0, )",
+        "resolved": "2.5.0",
+        "contentHash": "ScyKYpmwYxmIvXAyf7GveVjbv5cP96hHsBNs0+OL9TT/uPLsL12z/j/PhMxKakfQn8dzQOryC5tPZOoExH9YVg==",
+        "dependencies": {
+          "FSharp.Core": "4.7.2",
+          "Fable.Browser.Gamepad": "1.3.0",
+          "Fable.Browser.Geolocation": "1.3.0",
+          "Fable.Browser.MediaStream": "3.3.0",
+          "Fable.Browser.Worker": "1.3.0",
+          "Fable.Core": "3.2.8"
+        }
+      },
+      "Fable.Core": {
+        "type": "Direct",
+        "requested": "[5.6.1, )",
+        "resolved": "5.6.1",
+        "contentHash": "c/lKM8ptY8havLmPWU4OuZcweTcwFnhqYHdWUXqDL0B9KURABQMpzfCjCsc+bJhJFTSw58ABT4o1UDODLSPBAA==",
+        "dependencies": {
+          "FSharp.Core": "4.7.2"
+        }
+      },
+      "Fable.Promise": {
+        "type": "Direct",
+        "requested": "[3.3.0, )",
+        "resolved": "3.3.0",
+        "contentHash": "Q8vEe+7uB3mnjcTQKf7Ve1eGo+SXMrhUU07pzM5eMWdK+KOz5J1jG990K1cFmGHu1glzZxTXhsJvopPDSQ0SxQ==",
+        "dependencies": {
+          "FSharp.Core": "4.7.2",
+          "Fable.Core": "5.2.0"
+        }
+      },
+      "Fable.Browser.Blob": {
+        "type": "Transitive",
+        "resolved": "1.4.0",
+        "contentHash": "UlaxrIXUfMmABjP+8a4XJp/Af+eCRKa8KJ57Olq4sqphmPLn/gNtp3sk5hRNBZ385lwUszbO5yd3Q/rrl9BdOQ==",
+        "dependencies": {
+          "FSharp.Core": "4.7.2",
+          "Fable.Core": "3.2.8"
+        }
+      },
+      "Fable.Browser.Event": {
+        "type": "Transitive",
+        "resolved": "1.7.0",
+        "contentHash": "x+wqXQK0l4VlCnELDp68GC/mZAx6NbicDxYPliyAoNq8RPNDeR3R782icNwI5YmA+ufq11XvG6w1JjsL/ldy7w==",
+        "dependencies": {
+          "FSharp.Core": "4.7.2",
+          "Fable.Browser.Gamepad": "1.3.0",
+          "Fable.Core": "3.2.8"
+        }
+      },
+      "Fable.Browser.Gamepad": {
+        "type": "Transitive",
+        "resolved": "1.3.0",
+        "contentHash": "C4HZDzCgff+U094QjpQlJh425W5j5/vojvOi2FV5UFS34l7TJ6YBgBPpKoro02QhAi/UF3AeocR+V2yiYxHb0A==",
+        "dependencies": {
+          "FSharp.Core": "4.7.2",
+          "Fable.Core": "3.2.8"
+        }
+      },
+      "Fable.Browser.Geolocation": {
+        "type": "Transitive",
+        "resolved": "1.3.0",
+        "contentHash": "31s3o/uL2lDS58EMh5Rvec/sHVQyKbSp+ibcs8URnXtnhGo+oA+uOAMxNlIIWIn0VmCaSSiCjGzkK9fOxK39Ow==",
+        "dependencies": {
+          "FSharp.Core": "4.7.2",
+          "Fable.Core": "3.2.8"
+        }
+      },
+      "Fable.Browser.MediaStream": {
+        "type": "Transitive",
+        "resolved": "3.4.0",
+        "contentHash": "m/qFWXZpfM/KzgyYdZcy5ye1Grkfh3ZF2uxazoTQiwf757ybCxm3UanUU8RcIQfyTu53LwhlQeWgj6A2tUX8kg==",
+        "dependencies": {
+          "FSharp.Core": "4.7.2",
+          "Fable.Browser.Dom": "2.16.0",
+          "Fable.Browser.Event": "1.6.0",
+          "Fable.Core": "3.2.8"
+        }
+      },
+      "Fable.Browser.Url": {
+        "type": "Transitive",
+        "resolved": "1.4.0",
+        "contentHash": "ET13CmcugtiNg4BKdOBwPmwN9W614vRJvtm49XSZac70hH+uUy1j7ILPfohe9i27AecJ7NU1cJGlqahzHf71rQ==",
+        "dependencies": {
+          "FSharp.Core": "4.7.2",
+          "Fable.Core": "3.2.8"
+        }
+      },
+      "FSharp.Core": {
+        "type": "Transitive",
+        "resolved": "4.7.2",
+        "contentHash": "w3XFVTnyZUbC8e2QT6a85ern6y7eQPPk+MYemz1FP0iBfgZcembL+wmo5cIZ1kxB8jfoXC8Q9KVkOMsGpkBKbA=="
+      },
+      "fable.browserextras": {
+        "type": "Project",
+        "dependencies": {
+          "Fable.Browser.Dom": "[2.20.0, )",
+          "Fable.Browser.WebRTC": "[1.6.0, )",
+          "Fable.Browser.Worker": "[1.4.0, )",
+          "Fable.Core": "[5.6.1, )",
+          "Fable.Fetch": "[2.7.0, )"
+        }
+      },
+      "Fable.Browser.WebRTC": {
+        "type": "CentralTransitive",
+        "requested": "[1.6.0, )",
+        "resolved": "1.6.0",
+        "contentHash": "CVe5Fm8lMluvdiARq/22vaj80DsEwV7i+HuKkv3SHm85qowe19Orpp/mQFfjlKUY8AB+AUsIjvVq2JVcBOGveQ==",
+        "dependencies": {
+          "FSharp.Core": "4.7.2",
+          "Fable.Browser.MediaStream": "3.4.0",
+          "Fable.Core": "3.2.8"
+        }
+      },
+      "Fable.Browser.WebStorage": {
+        "type": "CentralTransitive",
+        "requested": "[1.3.0, )",
+        "resolved": "1.3.0",
+        "contentHash": "x8JL9oEtPiK0JY4GrRTqhomiLxT6Jaiv5uu8VXiNeA78bFvUogZWxQeejsK83iNFGErK5wpdiPd0tsREZTRLeg==",
+        "dependencies": {
+          "FSharp.Core": "4.7.2",
+          "Fable.Browser.Event": "1.6.0",
+          "Fable.Core": "3.2.8"
+        }
+      },
+      "Fable.Browser.Worker": {
+        "type": "CentralTransitive",
+        "requested": "[1.4.0, )",
+        "resolved": "1.4.0",
+        "contentHash": "+YClodvDDH5pM1kGkKONRi6ezgDhktmVXW9k7GIoyQpt+UPX3Q1PRB/OCceeoEso9kFM7JhRTwj82Ckv29dUTQ==",
+        "dependencies": {
+          "FSharp.Core": "4.7.2",
+          "Fable.Browser.Event": "1.6.0",
+          "Fable.Browser.Url": "1.4.0",
+          "Fable.Core": "3.2.8"
+        }
+      },
+      "Fable.Fetch": {
+        "type": "CentralTransitive",
+        "requested": "[2.7.0, )",
+        "resolved": "2.7.0",
+        "contentHash": "2ndGZZTqpX9Hyso51tnIxWAskN2zrHX+7LeAwfG4zew+DtMMGa/3IyJGl2BOYUwweq2MhfuVqs1K3avgBFDq+Q==",
+        "dependencies": {
+          "FSharp.Core": "4.7.2",
+          "Fable.Browser.Blob": "1.2.0",
+          "Fable.Browser.Event": "1.5.0",
+          "Fable.Core": "3.7.1",
+          "Fable.Promise": "2.2.2"
+        }
+      }
+    }
+  }
+}

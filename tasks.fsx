@@ -763,6 +763,28 @@ let private assemble (version: string) =
 
 // --- the build: what a verb needs, made once, side by side where nothing orders it ------------
 
+/// The landing page at yession.dev (`tools/Yession.Site`), as the directory a host serves:
+/// `dist/site`. Three tools make it, in the order each reads the last one's output.
+///
+/// The pages are F# (`Page.fs`), rendered on Node by the entry in `main/`, which also copies
+/// the files that are copies and empties the directory first. The stylesheet goes through
+/// Tailwind for one thing: to resolve the product's tokens (`app/tokens.css`) into it. The
+/// page's program is F# too (`browser/Client.fs`), bundled as a module.
+///
+/// What goes in the directory is declared once, in `Files.fs`, and the suite checks the pages
+/// against it (`tests/Yession.Tests/Site.fs`). This says only HOW the two built files are made.
+let private buildSite () =
+    let site = "tools/Yession.Site"
+    let out = "dist/site"
+    fable (site + "/main/Yession.Site.Main.fsproj") (site + "/out")
+    fable (site + "/browser/Yession.Site.Browser.fsproj") (site + "/out/browser")
+    printf "%s" (run "node" [ site + "/out/Main.js"; repoRoot; Path.Combine (repoRoot, out) ])
+    run tailwind [ "-i"; site + "/site.css"; "-o"; out + "/site.css"; "--minify" ] |> ignore
+    run esbuild
+        [ site + "/out/browser/Client.js"; "--bundle"; "--format=esm"; "--minify"
+          "--outfile=" + out + "/client.js" ]
+    |> ignore
+
 /// Something the build leaves on disk. A verb names the targets it needs and `make` makes them —
 /// each once, after everything it stands on, and at the same time as anything nothing orders it
 /// against. So no verb can bundle before the compile under it or forget a restore, and a verb
@@ -804,6 +826,8 @@ type Target =
     /// The suite compiled for the .NET CLR, `tests/Yession.Tests/bin/Debug`: where the browser
     /// suites run, since Playwright is a .NET driver and Fable never sees them.
     | ClrSuite
+    /// The landing page, `dist/site`: the directory yession.dev serves.
+    | Site
 
 module private Target =
 
@@ -815,7 +839,8 @@ module private Target =
         | Target.Packages -> []
         | Target.Server
         | Target.Client
-        | Target.Suite -> [ Target.Tools; Target.Packages ]
+        | Target.Suite
+        | Target.Site -> [ Target.Tools; Target.Packages ]
         | Target.Assets
         | Target.Harness -> [ Target.Client ]
         | Target.Package _ -> [ Target.Server; Target.Assets ]
@@ -832,6 +857,7 @@ module private Target =
         | Target.Suite -> "the test suite"
         | Target.Harness -> "the browser harness"
         | Target.ClrSuite -> "the test suite (.NET CLR)"
+        | Target.Site -> "the landing page"
 
     /// How a target is made, given that everything it `needs` already has been.
     let produce (target: Target) =
@@ -876,6 +902,7 @@ module private Target =
         // reads. And Debug: Fable cracks every project in Release (its default outside watch
         // mode), so the two write disjoint `obj/<configuration>` directories.
         | Target.ClrSuite -> run "dotnet" [ "build"; "tests/Yession.Tests/Yession.Tests.fsproj"; "--no-restore"; "-c"; "Debug" ] |> ignore
+        | Target.Site -> buildSite ()
 
 /// What this process has made, or is making. Once per PROCESS rather than per `make`, because a
 /// verb that makes the tools before it probes the box and then makes what its suites need is
@@ -4208,6 +4235,9 @@ let rec private verbs () : Verb list =
         Summary = "photograph a page's frames (tools/Yession.Frames). [--boot] starts a scratch Manager. [--harness lines|replies[=<n>]|state=<name>] serves the harness"
         Run = frames }
       { Name = "brand"; Summary = "regenerate src/Yession.App/Brand.fs from assets/logo"; Run = fun _ -> brand () }
+      { Name = "site"
+        Summary = "render the landing page (tools/Yession.Site) into dist/site"
+        Run = fun _ -> withBuildSlot "site" (fun () -> make [ Target.Site ]) }
       { Name = "crash-repro"
         Summary = "run the Fable SIGSEGV until it happens. regex|fable [args]"
         Run = fun args -> withBuildSlot "crash-repro" (fun () -> crashRepro args) }

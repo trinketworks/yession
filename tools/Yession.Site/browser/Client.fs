@@ -1,0 +1,258 @@
+module Yession.Site.Browser.Client
+
+// The landing page's program. The page reads complete without it (`Page.fs` renders every
+// surface at rest), so this adds three things and takes nothing away:
+//
+//   * Copy: a control puts the prompt beside it on the clipboard and says so.
+//   * The question: two people write the hero's sentence, once, on load.
+//   * The story: the program writes one number on it, how far the reader has scrolled through
+//     it. The stylesheet plays every moving thing from that number (`site.css`, "Motion").
+//
+// It decides nothing about how anything looks. It finds things by the hooks `Hooks.fs` names,
+// measures where they are, and writes numbers and words. A reader who asked for less motion
+// gets copy and nothing else, because the page at rest is the whole page.
+//
+// The story's motion needs one thing only a script can know: where a person starts. Each of
+// the four chats holds a slot for its person, and the person drawn there is the roster's own
+// row, moved. How far it has to move depends on the width of the screen, so the program
+// measures it, and measures again when the screen changes.
+
+open Fable.Core
+open Fable.BrowserExtras
+open Browser.Types
+open Browser.Dom
+open Yession.Site
+
+/// `[name]`: the selector for an attribute's presence.
+let private has (name: string) = "[" + name + "]"
+
+let private root () : Element = document.documentElement
+
+let private within (scope: Element) (selector: string) : Element list =
+    let found = scope.querySelectorAll selector
+    [ for i in 0 .. found.length - 1 -> found.[i] ]
+
+let private first (scope: Element) (selector: string) : Element option =
+    match scope.querySelector selector with
+    | null -> None
+    | found -> Some found
+
+let private attribute (element: Element) (name: string) : string option =
+    match element.getAttribute name with
+    | null -> None
+    | value -> Some value
+
+/// Set a custom property on an element. Every element this page moves is an HTML element.
+let private setProperty (element: Element) (name: string) (value: string) : unit =
+    setStyleProperty (element :?> HTMLElement) name value
+
+let private pixels (value: float) : string = value.ToString "F1" + "px"
+
+// --- Copy -------------------------------------------------------------------------------
+
+/// How long a control says it has copied before it offers to copy again.
+let private saidForMs = 1600
+
+/// Put the prompt beside `control` on the clipboard. The control says so only once the
+/// browser has taken it, and a refusal leaves the control as it was: the prompt is selectable
+/// text on the page, so a person can still take it by hand.
+let private copy (control: Element) : unit =
+    let prompt =
+        Option.ofObj control.parentElement
+        |> Option.bind (fun cta -> first cta (has Hooks.prompt))
+        |> Option.map (fun box -> box.textContent.Trim ())
+    match prompt, attribute control Hooks.copied with
+    | Some text, Some said when hasClipboard () ->
+        promise {
+            try
+                do! writeClipboardText text
+                let offered = control.textContent
+                // The word changes and the control does not: it keeps the width of what it
+                // offered, so the prompt beside it does not move.
+                control.setAttribute ("style", sprintf "min-width:%.2fpx" (control.getBoundingClientRect ()).width)
+                control.textContent <- said
+                do! Promise.sleep saidForMs
+                control.textContent <- offered
+                control.removeAttribute "style"
+            with _ -> ()
+        }
+        |> Promise.start
+    | _ -> ()
+
+// --- The question -----------------------------------------------------------------------
+
+/// The pieces of the hero's question, as the page marks them.
+type private Question =
+    { Before: Element
+      Word: Element
+      After: Element
+      Theirs: HTMLElement
+      Mine: HTMLElement
+      /// The word the author types, before the editor replaces it.
+      First: string }
+
+let private question () : Question option =
+    first (root ()) (has Hooks.question)
+    |> Option.bind (fun host ->
+        match first host (has Hooks.before), first host (has Hooks.word), first host (has Hooks.after),
+              first host (has Hooks.theirs), first host (has Hooks.mine), attribute host Hooks.first with
+        | Some before, Some word, Some after, Some theirs, Some mine, Some firstWord ->
+            Some
+                { Before = before
+                  Word = word
+                  After = after
+                  Theirs = theirs :?> HTMLElement
+                  Mine = mine :?> HTMLElement
+                  First = firstWord }
+        | _ -> None)
+
+/// One frame of the question as it is written.
+type private Frame =
+    { Before: string
+      Word: string
+      Selected: bool
+      After: string
+      /// Whether the author's caret shows, and the editor's.
+      Mine: bool
+      Theirs: bool }
+
+let private draw (q: Question) (frame: Frame) : unit =
+    q.Before.textContent <- frame.Before
+    q.Word.textContent <- frame.Word
+    if frame.Selected then q.Word.setAttribute (Hooks.selected, "") else q.Word.removeAttribute Hooks.selected
+    q.After.textContent <- frame.After
+    q.Mine.hidden <- not frame.Mine
+    q.Theirs.hidden <- not frame.Theirs
+
+/// Write the question the way two people would: the author types it with their own word, the
+/// editor's caret comes, selects that word and types theirs over it. It ends on what the page
+/// showed at rest, and then says so on the root, which lets the rest of the hero arrive.
+let private write (q: Question) : JS.Promise<unit> =
+    promise {
+        let before = q.Before.textContent
+        let second = q.Word.textContent
+        let after = q.After.textContent
+        let typed = before + q.First + after
+        let resting = { Before = before; Word = q.First; Selected = false; After = after; Mine = true; Theirs = true }
+        for length in 1 .. typed.Length do
+            draw q { Before = typed.Substring (0, length); Word = ""; Selected = false; After = ""; Mine = true; Theirs = false }
+            do! Promise.sleep (if typed.[length - 1] = ' ' then 55 else 26)
+        do! Promise.sleep 280
+        draw q resting
+        do! Promise.sleep 260
+        draw q { resting with Selected = true }
+        do! Promise.sleep 380
+        draw q { resting with Word = "" }
+        do! Promise.sleep 120
+        for length in 1 .. second.Length do
+            draw q { resting with Word = second.Substring (0, length) }
+            do! Promise.sleep 75
+        do! Promise.sleep 180
+        draw q { resting with Word = second; Selected = true; Mine = false }
+        (root ()).classList.add [| Hooks.written |]
+    }
+
+// --- The story --------------------------------------------------------------------------
+
+/// Tell each thing that flies how far it starts from where it rests, and each prompt how far
+/// it is from the draft it gathers into. Measured with every animation stopped, so a place
+/// read here is where the element rests.
+let private measure (story: Element) : unit =
+    let classes = (root ()).classList
+    classes.add [| Hooks.measuring |]
+    let slots = within story (has Hooks.slot)
+    for flyer in within story (has Hooks.fly) do
+        let key = attribute flyer Hooks.fly
+        match slots |> List.tryFind (fun slot -> attribute slot Hooks.slot = key) with
+        | Some slot ->
+            let from = slot.getBoundingClientRect ()
+            let rest = flyer.getBoundingClientRect ()
+            setProperty flyer Hooks.dx (pixels (from.left - rest.left))
+            setProperty flyer Hooks.dy (pixels (from.top - rest.top))
+        | None -> ()
+    match first story (has Hooks.draft) with
+    | Some draft ->
+        let target = draft.getBoundingClientRect ()
+        for prompt in within story (has Hooks.gather) do
+            let rest = prompt.getBoundingClientRect ()
+            setProperty prompt Hooks.dx (pixels (target.left - rest.left))
+            setProperty prompt Hooks.dy (pixels (target.top - rest.top))
+    | None -> ()
+    classes.remove [| Hooks.measuring |]
+
+/// How far the reader is through the story: 0 when its top reaches the top of the screen, 1
+/// when its bottom reaches the bottom.
+let private through (story: Element) : float =
+    let box = story.getBoundingClientRect ()
+    let room = box.height - window.innerHeight
+    if room <= 0.0 then 0.0 else min 1.0 (max 0.0 (-box.top / room))
+
+/// How far the hero has left the screen: 0 while its top is on it, 1 once its bottom is gone.
+let private gone (hero: Element) : float =
+    let box = hero.getBoundingClientRect ()
+    if box.height <= 0.0 then 0.0 else min 1.0 (max 0.0 (-box.top / box.height))
+
+/// A number the page follows the reader with: the element it is written on, the property it
+/// is written as, how to read where the reader is, and where the page has got to.
+type private Followed =
+    { On: Element
+      As: string
+      Read: Element -> float
+      mutable At: float }
+
+/// How much of the way to where the reader is a number moves in one frame. Less than all of
+/// it, so a wheel's steps read as one movement.
+let private ease = 0.2
+
+/// Closer than this, a number is where the reader is, and its frames stop.
+let private settled = 0.0005
+
+/// Follow the reader. A frame is asked for only while some number still moves. `measured` is
+/// what to do again when the places things rest in may have changed.
+let private follow (numbers: Followed list) (measured: unit -> unit) : unit =
+    let mutable running = false
+    let show (number: Followed) = setProperty number.On number.As (number.At.ToString "F4")
+    let rec frame (_: float) =
+        let mutable moving = false
+        for number in numbers do
+            let target = number.Read number.On
+            number.At <- number.At + (target - number.At) * ease
+            if abs (target - number.At) < settled then number.At <- target else moving <- true
+            show number
+        if moving then window.requestAnimationFrame frame |> ignore else running <- false
+    let wake () =
+        if not running then
+            running <- true
+            window.requestAnimationFrame frame |> ignore
+    for number in numbers do
+        show number
+    window.addEventListener ("scroll", fun _ -> wake ())
+    // A new width moves every slot, and a face that has just loaded moves every word.
+    let mutable pending = 0.0
+    let again () =
+        window.clearTimeout pending
+        pending <- window.setTimeout ((fun () -> measured (); wake ()), 120)
+    window.addEventListener ("resize", fun _ -> again ())
+    window.addEventListener ("load", fun _ -> measured (); wake ())
+
+// --- Start ------------------------------------------------------------------------------
+
+/// The stylesheet's own question, asked of the browser rather than decided again here.
+let private lessMotion = "(prefers-reduced-motion: reduce)"
+
+for control in within (root ()) (has Hooks.copy) do
+    control.addEventListener ("click", fun _ -> copy control)
+
+if not (mediaMatches lessMotion) then
+    (root ()).classList.add [| Hooks.moving |]
+    let story = first (root ()) (has Hooks.story)
+    let hero = first (root ()) (has Hooks.hero)
+    let measured () = story |> Option.iter measure
+    measured ()
+    follow
+        [ for element in Option.toList story -> { On = element; As = Hooks.progress; Read = through; At = through element }
+          for element in Option.toList hero -> { On = element; As = Hooks.left; Read = gone; At = gone element } ]
+        measured
+    match question () with
+    | Some q -> write q |> Promise.start
+    | None -> (root ()).classList.add [| Hooks.written |]

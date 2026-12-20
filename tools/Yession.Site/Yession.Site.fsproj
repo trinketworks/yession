@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The landing page at yession.dev, as a library: what it says (`Content`), the files it is
+       made of (`Files`), and the pages rendered to strings (`Page`). NOT shipped: no bin
+       references it, so the package never reaches it. `main/` is the entry that writes the
+       site, apart from this for the reason `app/main` is apart from `app`: the suite
+       references this project, and an entry's work runs when its module loads.
+
+       It references the Host for one thing, `Ssr`: the renderer that turns a Lit template
+       into a string, with the escapers every string on a page goes through. A second
+       renderer here would be a second answer to what a hole is escaped for. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Hooks.fs" />
+    <Compile Include="Content.fs" />
+    <Compile Include="Files.fs" />
+    <Compile Include="Page.fs" />
+    <Compile Include="Output.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Fable.Core" />
+    <PackageReference Include="Fable.Lit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../app/Yession.Host.fsproj" />
+  </ItemGroup>
+
+</Project>

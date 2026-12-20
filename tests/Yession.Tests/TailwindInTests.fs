@@ -118,7 +118,9 @@ let private declaredProperties (css: string) : Set<string> =
 /// the stylesheets declare as properties.
 let private vocabulary : Lazy<Set<string>> =
     lazy
-        (let properties = declaredProperties (TestFiles.read "app/tailwind.css" + "\n" + TestFiles.read "app/tokens.css")
+        (let properties =
+            declaredProperties (
+                TestFiles.read "app/tailwind.css" + "\n" + TestFiles.read "app/agent-think.css" + "\n" + TestFiles.read "app/tokens.css")
          literalsIn (TestFiles.read "src/Yession.App/Style.fs")
          |> List.collect (fun (_, body) -> body.Split ([| ' '; '\n'; '\t' |], StringSplitOptions.RemoveEmptyEntries) |> List.ofArray)
          |> Set.ofList

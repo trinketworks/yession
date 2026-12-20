@@ -1,0 +1,427 @@
+/* The landing page's stylesheet (yession.dev).
+
+   Every colour, face and tracking here is a token of the product: `app/tokens.css`, imported
+   below, which docs/visual-design.md governs. The agent's cube is the product's own too
+   (`app/agent-think.css`). This file adds what a page that persuades needs and a working room
+   does not: a layout of its own, three display steps above the product's type ramp, a picture
+   of the mark drawn in lines, and the motion of the story.
+
+   Tailwind compiles it for one reason, to resolve the tokens: the `@theme` block becomes
+   custom properties. No utility is used, so no class in `Page.fs` is a Tailwind class, and
+   every rule a reader needs is in this file or in one of the two it imports.
+
+   The page reads complete at rest. "Motion", at the end, is everything that moves, and
+   applies only once the page's program says the page moves (`html.moving`). */
+
+@import "../../app/tokens.css" theme(static);
+@import "../../app/agent-think.css";
+
+/* The product's faces, from the files the product vendors (`app/fonts`), which the site
+   serves beside this sheet. Only the weights this page sets. */
+@font-face{font-family:'Noto Sans';font-style:normal;font-weight:200;font-display:swap;src:url('fonts/noto-sans-latin-200-normal.woff2') format('woff2')}
+@font-face{font-family:'Noto Sans';font-style:normal;font-weight:300;font-display:swap;src:url('fonts/noto-sans-latin-300-normal.woff2') format('woff2')}
+@font-face{font-family:'Noto Sans';font-style:normal;font-weight:400;font-display:swap;src:url('fonts/noto-sans-latin-400-normal.woff2') format('woff2')}
+@font-face{font-family:'Noto Sans';font-style:normal;font-weight:600;font-display:swap;src:url('fonts/noto-sans-latin-600-normal.woff2') format('woff2')}
+@font-face{font-family:'Source Serif 4';font-style:normal;font-weight:350;font-display:swap;src:url('fonts/source-serif-4-latin-350-normal.woff2') format('woff2')}
+@font-face{font-family:'Source Serif 4';font-style:normal;font-weight:400;font-display:swap;src:url('fonts/source-serif-4-latin-400-normal.woff2') format('woff2')}
+@font-face{font-family:'Monaspace Neon';font-style:normal;font-weight:400;font-display:swap;src:url('fonts/monaspace-neon-latin-400-normal.woff2') format('woff2')}
+@font-face{font-family:'Monaspace Neon';font-style:normal;font-weight:600;font-display:swap;src:url('fonts/monaspace-neon-latin-600-normal.woff2') format('woff2')}
+
+*,*::before,*::after{box-sizing:border-box}
+html{background:var(--color-bg);color:var(--color-ink);-webkit-text-size-adjust:100%;scrollbar-color:var(--color-edge) var(--color-bg)}
+body{margin:0;font:400 1rem/1.5rem var(--font-ui);-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;overflow-x:clip}
+h1,h2,h3,p,ul,ol,figure{margin:0;padding:0}
+ul,ol{list-style:none}
+a{color:inherit;text-decoration:none}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+img{display:block}
+::selection{background:color-mix(in oklab,var(--color-blue) 45%,transparent);color:var(--color-ink)}
+:focus-visible{outline:2px solid var(--color-blue);outline-offset:2px}
+
+/* --- The grid ---------------------------------------------------------------------------
+   One rail for the whole page: every line of text starts on it, from the wordmark to the
+   footer. Left of the rail is the gutter, where a mark that leads a line hangs (the logo, the
+   agent's cube), so that a mark never pushes the words in. A surface (a draft, the prompt,
+   the session) starts at the gutter's edge and pads its text back to the rail.
+
+   Right of the rail are twelve columns. Line boxes are multiples of `--line`, so two columns
+   of text side by side keep their baselines together. */
+:root{
+  --rail:2rem;                 /* the page's inset from the screen's edge */
+  --gutter:3.5rem;             /* left of the rail: where a leading mark hangs */
+  --column:65rem;              /* the text column, from the rail */
+  --gap:1.5rem;                /* between two of the twelve columns */
+  --line:.5rem;                /* the rhythm every line box is a multiple of */
+  --av:1.25rem;                /* an avatar */
+  --hang:1.875rem;             /* an avatar and the space after it: how far a mark hangs left of its line */
+  --ease-out:cubic-bezier(.16,1,.3,1);
+  --ease-in-out:cubic-bezier(.65,0,.35,1);
+  /* How wide the text column is on this screen, one of its twelve columns, and one column
+     with the gap after it: the step from one column line to the next. */
+  --measure:min(var(--column),100vw - var(--rail)*2 - var(--gutter));
+  --col:calc((var(--measure) - 11*var(--gap))/12);
+  --step:calc(var(--col) + var(--gap));
+  /* Display steps: above the product's ramp, for this page only. The first is a share of the
+     measure, so a line of the question ends on the eighth column at any width. The second is
+     set from the first so that the answer is as wide as that line: three lines, one measure,
+     which the sentence and the prompt under them keep. On a short screen the height caps it,
+     so the prompt and its control stay in the first screen: that matters more than where a
+     line ends. On a phone the floor is the size at which the question's longer line still
+     fits the draft, so the question stays on its two lines. */
+  --display-1:max(min(2.5rem,(100vw - 5rem)/7.7),min(var(--measure)*.0892,11.5vh));
+  --display-2:calc(var(--display-1)*.7);
+  --display-3:clamp(1.625rem,3vw,2.5rem);
+}
+@media (max-width:47.5rem){:root{--rail:1rem;--gutter:2rem;--gap:1rem;--hang:1.5rem}}
+
+.wrap{width:min(calc(var(--column) + var(--gutter)),100% - var(--rail)*2);margin-inline:auto;padding-left:var(--gutter)}
+.cols{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));column-gap:var(--gap)}
+/* A surface: from the gutter's edge, with its text back on the rail. */
+.bleed{margin-left:calc(var(--gutter)*-1);padding-left:var(--gutter)}
+/* A mark in the gutter. It sits in a line of its own text, so it stands on that line's
+   baseline whatever the size. */
+.hang{position:absolute;left:calc(var(--gutter)*-1)}
+
+.caps{font:600 .6875rem/1rem var(--font-ui);letter-spacing:var(--tracking-caps);text-transform:uppercase}
+.dim{color:var(--color-ink-dim)}
+.link,.note a{color:var(--color-blue);text-decoration:underline;text-underline-offset:3px;text-decoration-thickness:1px}
+
+/* --- The band -------------------------------------------------------------------------- */
+.band{border-bottom:1px solid var(--color-hair)}
+.band .wrap{position:relative;display:flex;align-items:baseline;padding-block:.5rem}
+.band .hang{left:0;top:50%;translate:0 -46%}
+.word{font:200 1.625rem/2rem var(--font-ui);letter-spacing:var(--tracking-wordmark)}
+.band nav{margin-left:auto;display:flex;gap:1.75rem;color:var(--color-ink-dim)}
+.band nav a:hover{color:var(--color-ink)}
+/* A bare link grows its hit area to the touch target and nothing else: the band keeps its height. */
+.band nav a,.foot nav a{padding-block:.625rem;margin-block:-.625rem}
+@media (max-width:47.5rem){.band nav{gap:1.25rem}.band nav .wide{display:none}.band .hang{width:1.5rem;height:1.5rem}}
+
+/* --- People and the agent --------------------------------------------------------------- */
+.av{width:var(--av);height:var(--av);display:grid;grid-template-columns:1fr 1fr;flex:none;--c:var(--color-person-1)}
+.av i{display:block;background:var(--c)}
+.av i:nth-child(1){background:color-mix(in oklab,var(--c),#000 55%)}
+.av i:nth-child(4){background:color-mix(in oklab,var(--c),#000 30%)}
+.ag{width:var(--av);height:var(--av);background:var(--color-agent-ground);display:grid;place-items:center;flex:none}
+.ag i{width:calc(var(--av)*.4);height:calc(var(--av)*.4);background:var(--color-agent);rotate:45deg}
+.p1{--c:var(--color-person-1)}.p2{--c:var(--color-person-2)}.p3{--c:var(--color-person-3)}.p4{--c:var(--color-person-4)}
+.who{display:flex;align-items:center;gap:calc(var(--hang) - var(--av));white-space:nowrap}
+
+/* Somebody else's caret in a draft, with their name on it. It takes no room in the line. */
+.flag{position:relative;display:inline-block;width:0;height:1.05em;vertical-align:-.16em}
+.flag::before{content:'';position:absolute;inset:0 auto 0 0;width:2px;background:var(--c)}
+.flag[hidden]{display:none}
+/* The name stands a little way down its caret, clear of the feet of the line above. */
+.flag b{position:absolute;left:0;bottom:calc(100% - .35em);background:var(--c);color:#000;font:400 max(.6875rem,.19em)/1.35 var(--font-human);padding:0 .45em;white-space:nowrap}
+.sel,[data-selected]{background:color-mix(in oklab,var(--c) 32%,transparent);color:inherit}
+
+/* --- The hero -------------------------------------------------------------------------- */
+.hero{position:relative;overflow:clip;min-height:calc(100svh - 3rem - 1px);display:flex;flex-direction:column;justify-content:center;padding-block:clamp(1rem,16vh - 4.5rem,5rem)}
+.hero>.wrap{position:relative}
+.draft{background:var(--color-panel);border-top:2px solid var(--color-edge)}
+.draft.meet{border-image:linear-gradient(90deg,var(--color-blue),var(--color-green)) 1}
+.hero .draft{padding-block:clamp(1rem,min(max(3.4vw,1.5rem),4.5vh),2.5rem);padding-right:clamp(1rem,3vw,2.5rem)}
+/* The question keeps the line break its copy gives it (`Content.question`). */
+.q{font:350 var(--display-1)/1.1 var(--font-human);line-height:round(nearest,1.1em,var(--line));letter-spacing:var(--tracking-display);white-space:pre-line;min-height:2lh}
+.answer{position:relative;margin-top:clamp(1.5rem,4vh,2.5rem);font:200 var(--display-2)/1.2 var(--font-ui);line-height:round(nearest,1.2em,var(--line));letter-spacing:var(--tracking-wordmark)}
+.answer h2{font:inherit;letter-spacing:inherit}
+/* A light sans sets a stem or a bowl in from the edge of its box, and at display size that
+   reads as an indent. These pull a line's first letter back onto the rail (`Page.optical`). */
+.o-stem{text-indent:-.085em}
+.o-bowl{text-indent:-.055em}
+.lede{grid-column:1/span 8;font:300 clamp(1.0625rem,1.5vw,1.3125rem)/2rem var(--font-ui);color:var(--color-ink-dim);margin-top:1rem;text-wrap:pretty}
+.act{grid-column:1/span 8;margin-top:clamp(1.5rem,4vh,2.5rem)}
+.cta{display:flex;align-items:stretch;margin-left:calc(var(--gutter)*-1)}
+.prompt{flex:1;min-width:0;border:1px solid var(--color-edge);border-right:0;background:var(--color-panel);padding:.75rem 1.25rem .75rem calc(var(--gutter) - 1px);font:400 .8125rem/1.5rem var(--font-terminal);color:var(--color-ink);user-select:all;overflow-wrap:anywhere}
+.prompt span{color:var(--color-ink-faint)}
+/* The label stands on the prompt's first line, so the two share a baseline. */
+.copy{flex:none;display:flex;align-items:flex-start;background:var(--color-blue);color:#000;padding:.75rem 1.75rem;line-height:1.5rem;min-height:3rem;transition:background-color .15s,rotate .12s var(--ease-out)}
+.copy:hover{background:color-mix(in oklab,var(--color-blue),#fff 15%)}
+.copy:active{rotate:-1deg}
+.note{font:400 .8125rem/1.5rem var(--font-ui);color:var(--color-ink-dim);margin-top:.5rem}
+/* Its link grows to the touch target, and the line it is in does not. */
+.note a{padding-block:.8125rem}
+@media (max-width:60rem){.lede,.act{grid-column:1/-1}}
+/* A short phone sets the sentence tighter, to keep the control in the first screen. */
+@media (max-width:35rem) and (max-height:36rem){.lede{line-height:1.5rem}}
+@media (max-width:35rem){.cta{flex-direction:column}.prompt{border-right:1px solid var(--color-edge);border-bottom:0}.copy{padding-left:var(--gutter)}}
+
+/* The mark, drawn in lines: the cube that is the agent, and the two panels that are the
+   people, as docs/brand/README.md builds them (a block 1 wide and 1.3 tall, panels half as
+   deep, a kerf of 0.11 between the pieces), seen from where the logo is seen from (45 degrees
+   round, 46 up). Three boxes of six faces each, in the browser's own 3D, so the page can turn
+   it. Only a face toward the reader draws its edges, so it reads as the mark and not as a
+   cage. Lines and nothing else: no fill, and no glow, which would be a shadow by another
+   name. It is a picture and it is behind the words: faint, and no part of it is a control. */
+.laser{--u:clamp(9rem,18vw,17rem);position:absolute;z-index:0;width:0;height:0;right:calc(max(var(--rail),(100vw - var(--column) - var(--gutter))/2) - var(--u)*.1);bottom:calc(var(--u)*.5);perspective:calc(var(--u)*11);pointer-events:none;opacity:.45}
+.laser div{position:absolute;left:0;top:0;width:0;height:0;transform-style:preserve-3d}
+/* The reader turns it a little by scrolling: less than the eighth of a turn at which a face
+   would come round into view, so no line appears from nowhere. */
+.laser-view{transform:rotateX(calc(-46deg + var(--h,0)*10deg)) rotateY(calc(-45deg + var(--h,0)*-28deg))}
+.laser-box{--w:1;--h3:1.3;--d:1;--lit:var(--color-green);transform:translate3d(calc(var(--u)*var(--x)),calc(var(--u)*-.65),calc(var(--u)*var(--z)))}
+.laser-box.cube{--lit:var(--color-blue);--x:-.305;--z:-.305}
+/* The two panels lie against the cube's two near faces. Each comes in along its own axis. */
+.laser-box.panel-z{--d:.5;--x:-.305;--z:.555;--oz:.6}
+.laser-box.panel-x{--w:.5;--x:.555;--z:-.305;--ox:.6}
+.laser-box i{position:absolute;backface-visibility:hidden;border:1px solid var(--lit)}
+.laser-box i:nth-child(-n+2){width:calc(var(--u)*var(--w));height:calc(var(--u)*var(--h3));margin:calc(var(--u)*var(--h3)/-2) 0 0 calc(var(--u)*var(--w)/-2)}
+.laser-box i:nth-child(1){transform:translateZ(calc(var(--u)*var(--d)/2))}
+.laser-box i:nth-child(2){transform:rotateY(180deg) translateZ(calc(var(--u)*var(--d)/2))}
+.laser-box i:nth-child(n+3):nth-child(-n+4){width:calc(var(--u)*var(--d));height:calc(var(--u)*var(--h3));margin:calc(var(--u)*var(--h3)/-2) 0 0 calc(var(--u)*var(--d)/-2)}
+.laser-box i:nth-child(3){transform:rotateY(90deg) translateZ(calc(var(--u)*var(--w)/2))}
+.laser-box i:nth-child(4){transform:rotateY(-90deg) translateZ(calc(var(--u)*var(--w)/2))}
+.laser-box i:nth-child(n+5){width:calc(var(--u)*var(--w));height:calc(var(--u)*var(--d));margin:calc(var(--u)*var(--d)/-2) 0 0 calc(var(--u)*var(--w)/-2)}
+.laser-box i:nth-child(5){transform:rotateX(90deg) translateZ(calc(var(--u)*var(--h3)/2))}
+.laser-box i:nth-child(6){transform:rotateX(-90deg) translateZ(calc(var(--u)*var(--h3)/2))}
+/* On a narrow screen the words take every column, and a line of the mark would cross them:
+   it is not drawn. */
+@media (max-width:60rem){.laser{display:none}}
+@media (max-height:32rem){.laser{--u:7rem}}
+
+/* --- The story: four chats become one session, then the session shows what it does ----
+   The stage is a picture of the product, and the page's grid runs through it: a name, a
+   message and a command each start on a column line, and an avatar hangs left of its line as
+   the logo hangs left of the rail. So a caption, the roster under it and the first chat all
+   share the rail, and the terminal opens on the ninth column. */
+.story{--p:1;--b:calc(var(--p)*6);padding-block:4rem}
+.captions{display:none}
+.steps{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:2rem var(--gap);margin-top:3rem}
+.steps li{grid-column:span 6}
+.steps h3{font:300 1.1875rem/1.5rem var(--font-ui)}
+.steps p{color:var(--color-ink-dim);margin-top:.5rem}
+.intro h2,.cap h3{font:200 var(--display-3)/1.2 var(--font-ui);line-height:round(nearest,1.2em,var(--line));letter-spacing:var(--tracking-wordmark);text-wrap:balance}
+.intro p,.cap p{color:var(--color-ink-dim);font:300 clamp(1rem,1.4vw,1.1875rem)/1.5rem var(--font-ui);margin-top:.5rem;max-width:calc(10*var(--step) - var(--gap));text-wrap:pretty}
+.intro{margin-bottom:2rem}
+@media (max-width:47.5rem){.intro p,.cap p{max-width:none}}
+@media (max-width:35rem){.steps li{grid-column:1/-1}}
+
+.stage{position:relative}
+/* Nothing in the picture answers a pointer or can be selected. */
+.box{position:relative;margin-left:calc(var(--gutter)*-1);pointer-events:none;user-select:none}
+.box .who{margin-left:calc(var(--hang)*-1)}
+
+/* The four chats: two columns, each chat's words on a column line (the rail, and the seventh). */
+.before{display:grid;grid-template-columns:calc(6*var(--step) - 1rem) minmax(0,1fr);gap:1rem;margin-bottom:2.5rem}
+.card{position:relative;border:1px solid var(--color-hair);padding:1.25rem var(--gap) 1.5rem calc(var(--gutter) - 1px);min-width:0}
+.card .who{font:400 .9375rem/1.5rem var(--font-ui)}
+.ask{font:350 clamp(1rem,1.7vw,1.3125rem)/1.75rem var(--font-human);margin:.5rem 0 1rem}
+.reply{display:flex;gap:calc(var(--hang) - var(--av));align-items:flex-start;margin-left:calc(var(--hang)*-1);font:400 .8125rem/1.25rem var(--font-ui);color:var(--color-ink-dim)}
+.reply code{display:block;font:400 .75rem/1.25rem var(--font-terminal);color:var(--color-ink-faint)}
+.reply code b{font-weight:400;color:var(--color-term-green)}
+
+/* The session. Its roster ends on the second column, its conversation on the eighth. */
+.session{position:relative;display:grid;grid-template-columns:calc(var(--gutter) + 2*var(--step) - var(--gap) - 1px) minmax(0,1fr);border:1px solid var(--color-hair);height:clamp(26rem,65vh,37rem);overflow:hidden}
+.session>.side{grid-column:1;grid-row:1}
+.session>.main{grid-column:2;grid-row:1}
+.side{background:var(--color-panel);border-right:1px solid var(--color-hair);padding:1rem var(--gap) 1rem calc(var(--gutter) - 1px);position:relative;min-width:0}
+.side .caps{color:var(--color-ink-dim);display:block;margin-bottom:.75rem;white-space:nowrap}
+.people li{display:flex;align-items:center;min-height:2rem;font:400 .9375rem/1.5rem var(--font-ui)}
+.people .st{margin-left:auto;padding-left:.5rem;color:var(--color-ink-dim);font:400 .75rem/1rem var(--font-ui)}
+.people .agentrow{color:var(--color-ink-dim)}
+
+/* Its title and its words start on the fourth column, with room left of them for an avatar to
+   hang. `--aside` is the room the terminal takes: the words end before it, and the draft's
+   surface runs on under it. */
+.main{--inset:calc(var(--gap) + var(--step));--aside:calc(4*var(--step));position:relative;display:grid;grid-template-rows:2.75rem minmax(0,1fr);min-width:0}
+.head{display:flex;align-items:baseline;gap:.75rem;padding:calc(.5rem - 1px) var(--gap) .5rem var(--inset);border-bottom:1px solid var(--color-hair);white-space:nowrap;overflow:hidden}
+.head b{font:300 1.1875rem/1.75rem var(--font-ui)}
+.head code{font:400 .6875rem/1rem var(--font-terminal);color:var(--color-ink-dim)}
+.body{position:relative;min-height:0;overflow:hidden}
+.conv{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:flex-end;padding:0 calc(var(--aside) + var(--gap)) 0 var(--inset)}
+/* The pane shows whole messages. They stack up from the newest, at the bottom, and one that
+   does not fit above the rest goes to a column of its own beside them, which the pane does
+   not show. So the pane's top edge is always above a name and never through a line. A
+   message is clipped as it comes, so its box reaches left to take in the avatar that hangs. */
+.msgs{display:flex;flex-flow:column-reverse wrap;align-content:flex-start;flex:1;min-height:0;overflow:hidden;margin-left:calc(var(--hang)*-1);padding-bottom:1rem}
+.msg{width:100%;padding:1rem 0 0 var(--hang);overflow:hidden;flex:none}
+.msg:nth-last-child(1){order:1}.msg:nth-last-child(2){order:2}.msg:nth-last-child(3){order:3}.msg:nth-last-child(4){order:4}.msg:nth-last-child(5){order:5}.msg:nth-last-child(6){order:6}
+.msg .who{font:600 .6875rem/1rem var(--font-ui);letter-spacing:var(--tracking-caps);text-transform:uppercase}
+.msg>p{margin-top:.5rem;font:350 1.0625rem/1.5rem var(--font-human)}
+.msg>p b{font-weight:400;color:var(--c)}
+/* A question is a surface: it starts where the avatar hangs, and its words are on the line. */
+.asks{margin:.5rem 0 0 calc(var(--hang)*-1);background:var(--color-panel);border-left:2px solid var(--color-blue);padding:.75rem 1rem 1rem calc(var(--hang) - 2px)}
+.asks .q2{font:300 1.3125rem/1.75rem var(--font-ui)}
+.asks .opts{display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.5rem}
+.asks .opt{border:1px solid var(--color-edge);padding:calc(.25rem - 1px) .75rem;font:400 .8125rem/1.5rem var(--font-ui)}
+.asks .opt.on{background:var(--color-surface-2);border-color:var(--color-ink-dim)}
+.asks .by{display:flex;align-items:center;gap:.5rem;margin-top:.5rem;font:400 .8125rem/1.5rem var(--font-ui);color:var(--color-ink-dim)}
+.asks .by .av{width:.875rem;height:.875rem}
+.session .draft{margin-inline:calc(var(--inset)*-1) calc(var(--aside)*-1 - var(--gap));padding:.75rem calc(var(--aside) + var(--gap)) 1rem var(--inset);position:relative;min-height:5.75rem}
+.session .draft .caps{color:var(--color-ink-dim)}
+.session .flag b{bottom:calc(100% - .55em)}
+.session .draft .text{display:none;font:350 1.0625rem/1.75rem var(--font-human);margin-top:.25rem}
+.session .draft .ph{display:block;font:350 1.0625rem/1.75rem var(--font-human);margin-top:.25rem;color:var(--color-ink-faint)}
+.session .draft .by0{display:none}
+.add{display:inline}
+.nb{white-space:nowrap}
+/* The terminal takes the last four columns, and its lines start on the ninth. */
+.term{position:absolute;inset:0 0 0 auto;width:var(--aside);border-left:1px solid var(--color-hair);background:color-mix(in oklab,var(--color-panel) 50%,var(--color-surface));font:400 .75rem/1.25rem var(--font-terminal)}
+.term .tab{height:2.5rem;border-bottom:1px solid var(--color-hair);display:flex;align-items:center;gap:.5rem;padding:0 var(--gap);font:400 .8125rem/1.25rem var(--font-ui)}
+.term .tab::after{content:'';width:6px;height:6px;border-radius:50%;background:var(--color-green)}
+/* Its margin is one gap wide, so the mark that hangs in it is a small one. */
+.blk{--av:.75rem;--hang:1.125rem;padding:.75rem var(--gap) 0}
+.blk .who{font:600 .6875rem/1rem var(--font-ui);letter-spacing:var(--tracking-caps);text-transform:uppercase;margin-bottom:.5rem}
+.blk .out{color:var(--color-ink-dim);white-space:pre}
+.blk .ok{color:var(--color-term-green)}
+
+/* Pieces only the moving page draws. */
+.frame,.rim,.sidebg,.only-moving{display:none}
+
+/* A screen too narrow for the session's three parts side by side stacks them: the roster, the
+   conversation, then the terminal under it. At rest the session is as tall as what it holds. */
+@media (max-width:47.5rem){.box{--av:1rem}}
+@media (max-width:64rem){
+  .before{grid-template-columns:1fr 1fr;gap:.5rem}
+  .card{padding:.75rem .75rem .875rem calc(var(--gutter) - 1px)}
+  .reply code{display:none}
+  .session{grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto;height:auto}
+  .session>.main{grid-column:1;grid-row:2;grid-template-rows:2.75rem auto}
+  .side{border-right:0;border-bottom:1px solid var(--color-hair);padding-block:.625rem}
+  .side .caps{margin-bottom:.375rem}
+  .people{display:flex;flex-wrap:wrap;gap:0 calc(.75rem + var(--hang))}
+  .people li{min-height:1.75rem;font-size:.8125rem}
+  .people .st{display:none}
+  .main{--inset:calc(var(--gutter) - 1px);--aside:0px}
+  .body{overflow:visible}
+  .conv{position:static}
+  .session .draft{min-height:4.5rem}
+  .term{position:static;width:auto;border-left:0;border-top:1px solid var(--color-hair);padding-bottom:1rem}
+  .term .tab,.blk{padding-left:calc(var(--gutter) - 1px)}
+}
+
+/* --- What it runs on, the facts and the close ------------------------------------------- */
+.claim{padding-block:clamp(4rem,12vh,8rem) clamp(3rem,8vh,5rem)}
+.claim h2{grid-column:1/-1;font:200 var(--display-3)/1.2 var(--font-ui);line-height:round(nearest,1.2em,var(--line));letter-spacing:var(--tracking-wordmark)}
+.claim p{grid-column:1/span 8;font:300 clamp(1.0625rem,1.5vw,1.3125rem)/2rem var(--font-ui);color:var(--color-ink-dim);margin-top:1rem;text-wrap:pretty}
+@media (max-width:60rem){.claim p{grid-column:1/-1}}
+.facts{row-gap:3rem;padding-block:5rem;border-top:1px solid var(--color-hair)}
+.facts>div{grid-column:span 3}
+.facts h3{font:600 .6875rem/1rem var(--font-ui);letter-spacing:var(--tracking-caps);text-transform:uppercase;color:var(--color-ink-dim);margin-bottom:1rem}
+.facts li{display:flex;align-items:baseline;gap:1rem;border-top:1px solid var(--color-hair);padding-block:calc(.25rem - .5px)}
+.facts li span:last-child{margin-left:auto;font:600 .6875rem/1.5rem var(--font-ui);letter-spacing:var(--tracking-caps);text-transform:uppercase;display:inline-flex;align-items:center;gap:6px;color:var(--color-ink-dim)}
+/* A status leads with a mark: a dot for what is here, an empty ring for what is not yet. */
+.facts li span:last-child::before{content:'';width:6px;height:6px;border-radius:50%;border:1px solid currentColor}
+.facts li span.live{color:var(--color-green)}
+.facts li .live::before{background:currentColor}
+.facts p{color:var(--color-ink-dim);border-top:1px solid var(--color-hair);padding-top:calc(.25rem - 1px)}
+@media (max-width:60rem){.facts>div{grid-column:span 6}}
+@media (max-width:35rem){.facts>div{grid-column:1/-1}}
+.close{padding-block:clamp(4rem,12vh,8rem);border-top:1px solid var(--color-hair)}
+.close h2{font:200 var(--display-2)/1.2 var(--font-ui);line-height:round(nearest,1.2em,var(--line));letter-spacing:var(--tracking-wordmark);margin-bottom:2rem}
+.close .act{margin-top:0}
+.foot{border-top:1px solid var(--color-hair);padding-block:1.5rem 3rem;color:var(--color-ink-faint);font:400 .8125rem/1.5rem var(--font-ui);display:flex;flex-wrap:wrap;align-items:baseline;gap:.5rem 2rem}
+.foot nav{margin-left:auto;display:flex;gap:1.5rem;color:var(--color-ink-dim)}
+.foot nav .wide{display:inline}
+
+/* ========================================================================================
+   Motion. Everything above is the page at rest, and is the whole page where there is no
+   script or the person asked for less motion. `html.moving` is set by the page's program
+   (`browser/Client.fs`), and only then does anything below apply.
+
+   One number drives the story: `--p`, how far the reader has scrolled through it (0..1),
+   which the program writes. `--b` is the same in beats (0..6). Each moving thing names the
+   beat it starts on (`--from`) and how long it takes (`--span`), in `Page.fs`, and plays a
+   paused animation whose clock is that window: a negative delay is a position on the clock.
+   The hero has a number of its own, `--h`, how far it has left the screen, which turns the
+   mark behind it.
+
+   What moves is `translate`, `scale`, `rotate`, `opacity` and `filter`, and the clipped
+   height of a message as it comes. Nothing else lays out.
+   ======================================================================================== */
+
+/* The hero. The question is written by the program, and what follows it arrives once it is
+   written (`html.written`). Until the program has the page, a browser that runs scripts holds
+   both back, so the finished sentence does not flash before it is typed. If the program never
+   comes, the `late` animation shows them anyway. */
+@keyframes late{from{visibility:hidden}to{visibility:visible}}
+@keyframes arrive{from{opacity:0;translate:0 14px}}
+@media (scripting:enabled) and (prefers-reduced-motion:no-preference){
+  html:not(.moving) [data-question]{animation:late 0s 1.5s both}
+  html:not(.written) [data-arrive]{animation:late 0s 5s both}
+}
+html.written [data-arrive]{animation:arrive .7s var(--ease-out) both}
+html.written .lede[data-arrive]{animation-delay:.12s}
+
+/* The mark comes together once, as the logo's intro does: the panels from a little way off,
+   the whole from a quarter turn round. Then the reader turns it by scrolling. */
+@keyframes laser-show{from{opacity:0}}
+@keyframes laser-in{from{rotate:y 26deg;scale:.94}}
+@keyframes laser-join{from{translate:calc(var(--u)*var(--ox,0)) 0 calc(var(--u)*var(--oz,0))}}
+/* While the page moves, the mark stays in the corner of the screen as the hero leaves, and
+   goes as it does: it is gone before the story begins. At rest it is part of the hero. */
+html.moving .laser{position:fixed;opacity:calc(.45*clamp(0,1 - var(--h,0)*1.6,1));animation:laser-show 1.8s ease-out both}
+html.moving .laser-turn{animation:laser-in 2.6s var(--ease-out) both}
+html.moving .laser-box{animation:laser-join 2.6s var(--ease-out) both}
+
+html.moving .story{height:660vh;padding-block:0;--p:0}
+html.moving .pin{position:sticky;top:0;height:100vh;height:100svh;display:flex;flex-direction:column;justify-content:center;gap:clamp(1rem,3vh,2rem);overflow:clip;padding-block:1.5rem}
+/* The words stay for a reader who hears the page. The captions are the same words, timed. */
+html.moving .intro,html.moving .steps{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+/* Every caption starts on one line, and the line under it grows down into room kept for
+   it, so the stage and the heading stay where they are from beat to beat. */
+html.moving .captions{display:block;position:relative;height:6.5rem}
+html.moving .cap{position:absolute;inset:0 0 auto 0}
+html.moving .before{position:absolute;inset:0;margin:0;z-index:2;align-content:center;align-content:safe center}
+html.moving .card{border-color:transparent}
+html.moving .card .who{visibility:hidden}
+html.moving .frame{display:block;position:absolute;inset:-1px;border:1px solid var(--color-hair)}
+html.moving .rim{display:block;position:absolute;inset:0;border:1px solid var(--color-hair);pointer-events:none;z-index:4}
+html.moving .sidebg{display:block;position:absolute;inset:0;background:var(--color-panel);border-right:1px solid var(--color-hair);z-index:0}
+html.moving .only-moving{display:block}
+html.moving span.only-moving{display:inline-block}
+html.moving .session{border-color:transparent}
+html.moving .side{background:none;border-color:transparent}
+html.moving .side>*:not(.sidebg){position:relative;z-index:1}
+html.moving .who[data-fly]{position:relative;z-index:3}
+html.moving .session .draft .text,html.moving .session .draft .by0{display:block}
+html.moving .session .draft .ph{position:absolute;left:var(--inset);top:2rem;margin:0}
+html.moving .add{display:inline-block;overflow:hidden;white-space:pre;vertical-align:bottom}
+html.moving .ease{animation-timing-function:var(--ease-in-out)}
+
+html.moving [data-m]{animation:var(--k) 1s linear both paused;animation-delay:calc(clamp(0,(var(--b) - var(--from))/var(--span),1)*-1s)}
+html.moving .term{animation-timing-function:var(--ease-out)}
+html.measuring [data-m]{animation:none!important}
+
+@keyframes out{to{opacity:0}}
+/* A sent draft gives back its lines: the composer's least height is what is left. */
+@keyframes sent{to{opacity:0;margin-bottom:-3.5rem}}
+@keyframes in{from{opacity:0}}
+@keyframes rise{from{opacity:0;translate:0 14px}}
+@keyframes clear{from{opacity:0;filter:blur(6px)}}
+@keyframes fly{from{translate:var(--dx,0) var(--dy,0)}to{translate:0 0}}
+@keyframes gather{0%{translate:0 0;opacity:1;filter:blur(0)}60%{opacity:.7}100%{translate:var(--dx,0) var(--dy,0);opacity:0;filter:blur(5px);scale:.94}}
+@keyframes cap{0%{opacity:0;translate:0 12px;filter:blur(4px)}16%,84%{opacity:1;translate:0 0;filter:blur(0)}100%{opacity:0;translate:0 -10px;filter:blur(4px)}}
+@keyframes capfirst{0%,84%{opacity:1;translate:0 0;filter:blur(0)}100%{opacity:0;translate:0 -10px;filter:blur(4px)}}
+@keyframes caplast{0%{opacity:0;translate:0 12px;filter:blur(4px)}16%,100%{opacity:1;translate:0 0;filter:blur(0)}}
+@keyframes during{0%{opacity:0}12%,88%{opacity:1}100%{opacity:0}}
+@keyframes type{from{max-width:0}to{max-width:22em}}
+/* A message that has not come takes no room, so it pushes no other out of the pane. */
+@keyframes enter{from{opacity:0;max-height:0;padding-top:0;translate:0 10px}to{opacity:1;max-height:14rem}}
+@keyframes slidein{from{translate:100% 0}}
+@keyframes slideup{from{translate:0 100%}}
+@keyframes pick{to{background:var(--color-surface-2);border-color:var(--color-ink-dim)}}
+
+/* Between the stacked stage and the full measure the roster has no room for a status. */
+@media (max-width:72.5rem){html.moving .people .st{display:none}}
+@media (max-width:64rem){
+  html.moving .story{height:620vh}
+  html.moving .pin{gap:1rem;padding-block:1rem}
+  html.moving .captions{height:9rem}
+  html.moving .side .caps{display:none}
+  html.moving .before{gap:.5rem}
+  /* What is left of the screen under the caption. */
+  html.moving .session{grid-template-rows:auto minmax(0,1fr);height:clamp(22rem,100svh - 12rem,36rem)}
+  html.moving .session>.main{grid-template-rows:2.75rem minmax(0,1fr)}
+  html.moving .body{overflow:hidden}
+  html.moving .conv{position:absolute;inset:0}
+  /* On a phone the terminal is the whole pane, as it is in the product. */
+  html.moving .term{position:absolute;inset:0;border-top:0;padding-bottom:0;--k:slideup!important}
+  html.moving .sidebg{border-right:0;border-bottom:1px solid var(--color-hair)}
+}
+/* A short phone has room for the four asks and not for what each agent did with its own,
+   and for the terminal's lines and not for its tab. Its composer goes once the draft is
+   sent, so the question the agent asks is whole. */
+@keyframes compose{0%{opacity:0;translate:0 14px}8%{opacity:1;translate:0 0}94%{opacity:1;max-height:14rem;min-height:4.5rem;padding-block:.75rem 1rem;border-top-width:2px}100%{opacity:0;max-height:0;min-height:0;padding-block:0;border-top-width:0}}
+@media (max-width:64rem) and (max-height:40rem){html.moving .reply,html.moving .term .tab{display:none}}
+@media (max-width:64rem) and (max-height:44rem){html.moving .session .draft{--k:compose!important;--from:1.1!important;--span:3.15!important;overflow:hidden}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}

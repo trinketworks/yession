@@ -85,6 +85,9 @@ tests/browser/.data*
 dist/
 tools/Yession.Probe/out/
 tools/Yession.Frames/out/
+tools/Yession.Site/out/
+# Fable writes a referenced project's JavaScript beside its sources (as it does under app/).
+tools/Yession.Site/**/*.js
 
 # Scratch git worktrees a Claude Code session creates when it runs work in parallel. One per
 # agent, each a full checkout on its own branch, removed when the agent finishes. Transient by
