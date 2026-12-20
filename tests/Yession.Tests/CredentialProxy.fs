@@ -127,16 +127,28 @@ let private carryTests =
         // The session's `default` is srt, and it takes a connection by git alone: the API is
         // a container's. Refused rather than given nothing, so a `uses:` of it says why.
         testCase "an srt sandbox is refused the api route, pointed at a container" <| fun () ->
-            match forwardApi SrtBackend with
+            match forwardApi true SrtBackend with
             | WorkSandboxes.CredentialForwarding.Unforwardable reason ->
                 Expect.stringContains reason "container" "says where the API is had instead"
             | WorkSandboxes.CredentialForwarding.Forwarded _ -> failwith "srt was given the api route"
 
         testCase "a container is given the api route, with nothing set up on its behalf" <| fun () ->
-            match forwardApi DockerBackend with
+            match forwardApi false DockerBackend with
             | WorkSandboxes.CredentialForwarding.Forwarded provision ->
                 Expect.equal provision WorkSandboxes.Provision.empty "what it reaches the proxy by is what it declared"
             | WorkSandboxes.CredentialForwarding.Unforwardable reason -> failwithf "a container was refused: %s" reason
+
+        testCase "a seatbelt sandbox is given the api route when the credential proxy is its egress" <| fun () ->
+            match forwardApi true SeatbeltBackend with
+            | WorkSandboxes.CredentialForwarding.Forwarded provision ->
+                Expect.equal provision WorkSandboxes.Provision.empty "its egress is the door already"
+            | WorkSandboxes.CredentialForwarding.Unforwardable reason -> failwithf "seatbelt was refused: %s" reason
+
+        testCase "a seatbelt sandbox behind srt's proxy is refused the api route, naming the setting" <| fun () ->
+            match forwardApi false SeatbeltBackend with
+            | WorkSandboxes.CredentialForwarding.Unforwardable reason ->
+                Expect.stringContains reason "YESSION_SESSION_SEATBELT_EGRESS=yession" "says what gives it the route"
+            | WorkSandboxes.CredentialForwarding.Forwarded _ -> failwith "seatbelt behind srt was given the api route"
     ]
 
 // --- where a tunnel may go -----------------------------------------------------------------
@@ -906,6 +918,40 @@ let private portsTests =
                         match answer with
                         | Error e -> failwithf "the door did not answer: %s" e
                         | Ok text -> Expect.isTrue (text.StartsWith "HTTP/1.1 405") (sprintf "refused as before: %s" text)
+                        Expect.isEmpty upstream.Authorizations "nothing went up"
+                    })
+        }
+
+        // A seatbelt sandbox that asked for `${proxy.ca-file}` trusts the authority, so the door
+        // can terminate a route's host for it (`Proxy.Intercept`), as for a container.
+        testCaseAsync "a confined sandbox that trusts the authority has its stand-in swapped on a route's host" <| async {
+            let! upstream = startUpstream ()
+            let lend = { Token = Some "ghu_real"; Refusals = 0 }
+            do!
+                withProxy upstream (fun proxy ->
+                    async {
+                        let capability = proxy.Confine admitted (policyOf [])
+                        proxy.Intercept admitted
+                        let standIn = proxy.Lend route terminal (lenderOf lend)
+                        let! answered = requestThrough proxy (Some capability) "api.example.test" (Some ("token " + standIn))
+                        Expect.equal (reply answered).Status 200 "answered by the provider"
+                        Expect.equal (List.ofSeq upstream.Authorizations) [ Some "token ghu_real" ] "the lender's credential, not the stand-in"
+                    })
+        }
+
+        // A client that does not trust the authority would fail its handshake if the door
+        // terminated the host. So the door treats the host as each other host, by the policy.
+        testCaseAsync "a confined sandbox that does not trust the authority goes to a route's host by its policy" <| async {
+            let! upstream = startUpstream ()
+            do!
+                withProxy upstream (fun proxy ->
+                    async {
+                        let capability = proxy.Confine admitted (policyOf [ "docs.rs" ])
+                        match! connectThrough proxy (Some capability) "api.example.test:443" with
+                        | Error e -> failwithf "the door did not answer: %s" e
+                        | Ok (status, raw) ->
+                            raw.destroy ()
+                            Expect.stringContains status "403" "the policy names no such host"
                         Expect.isEmpty upstream.Authorizations "nothing went up"
                     })
         }
