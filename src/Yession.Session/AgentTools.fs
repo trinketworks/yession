@@ -63,6 +63,44 @@ module AgentTools =
         /// and the tool cannot spell it two ways.
         [<Literal>]
         let AskOfflineAccess = "ask_offline_access"
+        [<Literal>]
+        let EnterPlanMode = "enter_plan_mode"
+        [<Literal>]
+        let ExitPlanMode = "exit_plan_mode"
+        /// Contributed by `app/GitHubPrs.fs`, and named here because plan mode refuses them
+        /// (`PlanGate`).
+        [<Literal>]
+        let CreatePr = "create_pr"
+        [<Literal>]
+        let MergePr = "merge_pr"
+
+    /// What plan mode refuses: the tools that change a file or a pull request. A command
+    /// stays open, because only its words say if it changes anything. The text of plan mode
+    /// tells the agent not to change things with one.
+    module PlanGate =
+
+        let refuses : string list = [ ToolName.EditFile; ToolName.WriteFile; ToolName.CreatePr; ToolName.MergePr ]
+
+        /// The refused tools, as the texts say them.
+        let named : string = refuses |> String.concat ", "
+
+        /// What a refused call answers. `Ok`, as every tool that ran answers: the model is meant
+        /// to read it and choose differently.
+        let refusal (tool: string) : string =
+            sprintf
+                "REFUSED: plan mode is on, so %s did not run. In plan mode, you do not change files or pull requests. Put this change in the plan. Use %s first when the work starts."
+                tool
+                ToolName.ExitPlanMode
+
+        /// What the agent is told when plan mode starts.
+        let workflow : string =
+            $"""Plan mode is on. You plan the work. You do not do it.
+- Do not change anything. {named} refuse while plan mode is on. Do not change files, commit, push or start long work with {ToolName.ExecuteCommand}. Use it only to read and to look.
+- Read the code that the work touches. Find the functions and the patterns that you can use again.
+- If the request has more than one meaning, ask a person with {ToolName.ShowSurface}. Do not guess.
+- Give the plan in your message. Say why the change is necessary, the approach that you recommend, the files that it changes, the code that it uses again and how you will check it. Give one approach, not a list of options.
+- Then end your turn. A person can change the plan in their reply. Change the plan to agree with it.
+- When a person agrees to the plan or tells you to do the work, use {ToolName.ExitPlanMode}. Then do the work."""
 
     /// What a command's `description` is, said once. The `description` parameter of
     /// execute_command reads it, and the tool's own description and the system prompt point
@@ -1210,7 +1248,39 @@ module AgentTools =
                   and! sandbox = ToolArgs.textOption "sandbox" "the work sandbox this is about. Omit it for the default sandbox"
                   return cwd, sandbox
                })
-              (fun (cwd, sandbox) -> ok (setShellProfile capabilities sandbox cwd)) ]
+              (fun (cwd, sandbox) -> ok (setShellProfile capabilities sandbox cwd))
+
+          // Plan mode is the agent's own switch: it enters and leaves without asking, and a
+          // person sees each switch as the call in the timeline.
+          tool
+              ToolName.EnterPlanMode
+              $"Start plan mode. Use it when a person asks you for a plan, or asks you to plan the work before you change anything. Do not use it for a clear task that a person told you to do. In plan mode, you read and you look, and you change nothing: {PlanGate.named} refuse. You give the plan in your message and end your turn. Plan mode stays on across turns until you use {ToolName.ExitPlanMode}."
+              ToolArgs.none
+              (fun () ->
+                  async {
+                      let! planning = capabilities.Planning.IsOn ()
+                      if planning then
+                          return Ok (ToolAnswer.text ("Plan mode was already on.\n" + PlanGate.workflow))
+                      else
+                          match! capabilities.Planning.Set true with
+                          | Ok () -> return Ok (ToolAnswer.text PlanGate.workflow)
+                          | Error reason -> return Ok (ToolAnswer.text (sprintf "could not start plan mode: %s" reason))
+                  })
+
+          tool
+              ToolName.ExitPlanMode
+              $"End plan mode. Use it when a person agrees to the plan or tells you to do the work. Then {PlanGate.named} work again."
+              ToolArgs.none
+              (fun () ->
+                  async {
+                      let! planning = capabilities.Planning.IsOn ()
+                      if not planning then
+                          return Ok (ToolAnswer.text "Plan mode was not on. Nothing changed.")
+                      else
+                          match! capabilities.Planning.Set false with
+                          | Ok () -> return Ok (ToolAnswer.text "Plan mode is off. You can change files and pull requests again. Do the work that the plan says.")
+                          | Error reason -> return Ok (ToolAnswer.text (sprintf "could not end plan mode: %s" reason))
+                  }) ]
 
     /// The session's QUERIES (Plan 15), generated from the registry rather than written out
     /// one by one: declaring a query is what puts it in front of the agent, and in front of
@@ -1247,5 +1317,11 @@ module AgentTools =
             (declared |> List.map fst)
             (fun call ->
                 match declared |> List.tryFind (fun (descriptor, _) -> descriptor.Name = call.Name) with
+                | Some (_, body) when List.contains call.Name PlanGate.refuses ->
+                    async {
+                        let! planning = capabilities.Planning.IsOn ()
+                        if planning then return Ok (ToolAnswer.text (PlanGate.refusal call.Name))
+                        else return! body call
+                    }
                 | Some (_, body) -> body call
                 | None -> async { return Error (sprintf "no tool '%s/%s'" call.Namespace call.Name) })

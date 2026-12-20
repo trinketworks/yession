@@ -1012,6 +1012,27 @@ type QueryCapabilities =
     { Declared : QueryDef list
       Read : ReadQuery }
 
+/// Whether the agent is planning (`PlanningChanged`), folded from the log: the last change wins,
+/// and a session that never changed it is not planning.
+module Planning =
+
+    let ofEvents (events: SessionEvent list) : bool =
+        events
+        |> List.fold
+            (fun planning event ->
+                match event with
+                | SessionEvent.PlanningChanged changed -> changed.Planning
+                | _ -> planning)
+            false
+
+/// What a turn may do about plan mode: switch it, and ask whether it is on. Not gated: it
+/// changes nothing but what the agent itself may do next, and the agent alone switches it.
+/// The ask reads the log at the call, so a switch earlier in the same turn holds for the call.
+[<RequireQualifiedAccess>]
+type PlanningCapabilities =
+    { Set : bool -> Async<Result<unit, string>>
+      IsOn : unit -> Async<bool> }
+
 /// where a turn's tool calls are recorded, and whose tools it also has.
 type ToolCapabilities =
       /// Where every tool call this turn makes is recorded (Plan 16, part C). ONE seam,
@@ -1053,6 +1074,7 @@ type AgentCapabilities =
       Files : FileCapabilities
       Artifacts : ArtifactCapabilities
       Tabs : TabCapabilities
+      Planning : PlanningCapabilities
       Queries : QueryCapabilities
       Tools : ToolCapabilities
       RunGated : RunGatedCommand }
@@ -1107,6 +1129,9 @@ module AgentCapabilities =
           Tabs =
             { TabCapabilities.Open = fun _ _ -> async { return Error "no pane capability" }
               TabCapabilities.Close = fun _ -> async { return Error "no pane capability" } }
+          Planning =
+            { PlanningCapabilities.Set = fun _ -> async { return Error "no planning capability" }
+              PlanningCapabilities.IsOn = fun () -> async { return false } }
           Queries =
             { Declared = []
               Read = fun _ -> async { return Error "no query capability" } }

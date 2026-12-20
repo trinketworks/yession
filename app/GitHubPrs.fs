@@ -1326,7 +1326,7 @@ let providerTools (capabilities: AgentCapabilities) : (ToolDescriptor * (string 
            })
           (AgentTools.whenValid (fun (repo, query) -> ok (listPrs capabilities repo query)))
       tool
-          "create_pr"
+          AgentTools.ToolName.CreatePr
           "Open a pull request on GitHub from a branch that is already pushed. The commits must be on GitHub first. Push them from a terminal with execute_command. This tool opens the pull request and does nothing else. It answers with the number as `owner/repo#n`. watch_pr takes the number in this form. This session says nothing more about a pull request that nobody watches. If one is already open from the same branch onto the same base, this tool changes nothing and reports that one. So it is safe to call it twice. It spends the GitHub credential of the person whose turn this is. A \"cannot see it\" on a repo that exists means that their credential cannot reach that repo. Say so, and do not retry. Everyone in the session sees the pull request open in the timeline. When GitHub will not open it, GitHub says why in its own words, and that sentence comes back. Examples: no commits between the two branches, or a head branch that GitHub cannot find."
           (toolArgs {
               let! repo = ToolArgs.text "repo" "owner/name"
@@ -1357,7 +1357,7 @@ let providerTools (capabilities: AgentCapabilities) : (ToolDescriptor * (string 
           repoNumber
           (fun (repo, number) -> ok (draftPr capabilities repo number))
       tool
-          "merge_pr"
+          AgentTools.ToolName.MergePr
           "Merge a pull request on GitHub by the route that its state allows. If its checks are still running, it is set to merge automatically when they pass. This is auto merge, and watch_pr then reports it as armed. If it is mergeable now and the base branch has a merge queue, it goes into the queue. That is reported as queued. An armed one is also reported as queued after its checks pass and GitHub enqueues it. If it is mergeable now and there is no queue, it merges at once. The answer says which route happened. The session then starts to watch it (as watch_pr would), so the timeline says when it lands. The timeline also says when a merge queue ejects it, which reads as stalled. If it is already armed, queued or merged, the answer says so and nothing changes. So it is safe to call it twice. A draft does not merge. Undraft it with ready_pr first. It spends the GitHub credential of the person whose turn this is. What lands on the base branch is theirs. Everyone in the session sees the act in the timeline. When GitHub will not do it, GitHub says why in its own words, and that sentence comes back. Examples: auto merge is not allowed on the repository, a review is still required, or the method is not allowed."
           (toolArgs {
               let! repo, number = repoNumber

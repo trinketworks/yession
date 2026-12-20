@@ -1603,6 +1603,10 @@ module Events =
                   // did not take it, which is the answer that leaves a reader where they are.
                   TabOpened.Focus = get.Optional.Field "focus" Decode.bool |> Option.defaultValue false }) }
 
+    let private planningChanged : Codec<PlanningChanged> =
+        { Encode = fun (p: PlanningChanged) -> Encode.object [ "planning", Encode.bool p.Planning ]
+          Decode = Decode.object (fun get -> { PlanningChanged.Planning = get.Required.Field "planning" Decode.bool }) }
+
     let private tabClosed : Codec<TabClosed> =
         { Encode = fun (t: TabClosed) -> Encode.object [ "ref", Codec.viewRef.Encode t.Ref ]
           Decode = Decode.object (fun get -> { TabClosed.Ref = get.Required.Field "ref" Codec.viewRef.Decode }) }
@@ -2004,6 +2008,8 @@ module Events =
                     Encode.object [ "type", Encode.string "tabOpened"; "payload", tabOpened.Encode p ]
                 | SessionEvent.TabClosed p ->
                     Encode.object [ "type", Encode.string "tabClosed"; "payload", tabClosed.Encode p ]
+                | SessionEvent.PlanningChanged p ->
+                    Encode.object [ "type", Encode.string "planningChanged"; "payload", planningChanged.Encode p ]
                 | SessionEvent.SurfaceActionTaken p ->
                     Encode.object [ "type", Encode.string "surfaceActionTaken"; "payload", surfaceActionTaken.Encode p ]
                 | SessionEvent.SurfaceDismissed p ->
@@ -2113,6 +2119,8 @@ module Events =
                 | "galleryEdited" -> Decode.field "payload" galleryEdited.Decode |> Decode.map SessionEvent.GalleryEdited
                 | "tabOpened" -> Decode.field "payload" tabOpened.Decode |> Decode.map SessionEvent.TabOpened
                 | "tabClosed" -> Decode.field "payload" tabClosed.Decode |> Decode.map SessionEvent.TabClosed
+                | "planningChanged" ->
+                    Decode.field "payload" planningChanged.Decode |> Decode.map SessionEvent.PlanningChanged
                 | "artifactShared" ->
                     Decode.field "payload" artifactShared.Decode |> Decode.map SessionEvent.ArtifactShared
                 | "surfaceActionTaken" ->
