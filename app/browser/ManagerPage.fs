@@ -344,6 +344,40 @@ document.addEventListener (
                 clearAriaBusyWhenAway link)
 )
 
+// The first `RTCPeerConnection` that a browser makes after it starts is slow, and its
+// constructor blocks the main thread for all of that time. The session page makes its first one
+// as it opens (`openDataChannel`, Browser.fs), so the wait landed in the middle of the open, on
+// a page with work of its own to do. A later one is cheap, also in the next document of the
+// same renderer. So in an installed app, this page makes one and closes it, once, in a task of
+// its own after the page has loaded: the cost moves to a Manager that is waiting for a tap.
+//
+// Measured in Edge 160 on Windows, headed, with a fresh launch and profile for each sample. The
+// number is the constructor's own time:
+//
+//   the session page's first, opened in place from here       507ms median (209-585, 3 opens)
+//   the same, after this page made and closed one              2.6ms median (1.9-3.7, 3 opens)
+//   this page's own one, where the cost goes instead           230ms median (189-305)
+//
+// At 4x CPU slowdown the session page's first took 350ms (253-446) and 4ms after the warm-up.
+// Headless Edge at 4x: 414ms (232-596) and 3ms (2 opens each). In every sample, the Manager
+// and the session page committed in one renderer process. Two more, measured with a second
+// Manager page in place of the session page (3 samples each): the constructor alone is what
+// warms, because one made and closed with no channel and no offer left the next page's first
+// at 2.6ms; and the cost is per launch, not per profile, because with a reused profile the
+// first took 197ms (191-291). WebKit is not measured.
+//
+// Only in an installed app, where a row is followed in place (above), which is the path
+// measured. A tab opens a session in a new tab. Where there is no WebRTC, the constructor
+// throws, and the page goes on as it did before: nothing here may throw into it.
+let private warmUpWebRtc () =
+    try
+        let peer = Browser.WebRTC.RTCPeerConnection.Create (Browser.WebRTC.RTCConfiguration.Create [||])
+        peer.close ()
+    with _ -> ()
+
+if mediaMatches Dom.Manager.installedApp then
+    window.addEventListener ("load", fun _ -> Fable.Core.JS.setTimeout warmUpWebRtc 0 |> ignore)
+
 // Creating is deliberately NOT intercepted here (the reasoning is on the form itself) — but it
 // is MARKED. Between the push and the new page there is nothing on this one to show for it, so
 // the button stays down (`aria-busy`: held, filled, and saying what it is doing) until the
