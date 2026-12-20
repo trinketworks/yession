@@ -1315,6 +1315,16 @@ let private start () =
         // implementation in `Client.connect` (capture markdown, enqueue, seed the queue fragment).
         let actions : ViewActions =
             { SendDraft = fun peer -> connectionRef |> Option.iter (fun c -> c.SendDraft peer)
+              Quote =
+                fun peer words ->
+                    // Markdown at the end of the body, as a paste is: the body is read out,
+                    // the quote added after it and the whole written back in the one
+                    // transaction, so the composer sees one edit.
+                    let body = registry.Fragment (BodyKey.draft peer)
+                    let quoted = words.Trim().Split('\n') |> Array.map (fun line -> "> " + line.TrimEnd()) |> String.concat "\n"
+                    let existing = (Markdown.ofFragment body).TrimEnd()
+                    let next = if existing = "" then quoted + "\n\n" else existing + "\n\n" + quoted + "\n\n"
+                    doc.transact ((fun _ -> Markdown.intoFragment next body), null)
               ReportFieldSelection =
                 fun field sel ->
                     // A collaborative input's caret, turned into relative positions over the
@@ -1356,6 +1366,30 @@ let private start () =
                         | Error e, _ | _, Error e -> failwithf "upload id invariant violated: %s" e
               Preview = previewOf
               Morph = PaneShell.morph }
+
+        // Words selected in a message body are offered back as a quote (`ClientModel.Quote`).
+        // `selectionchange` is the trigger rather than `copy`: the offer has to stand while the
+        // reader is still deciding, and a callout's Copy is too late for one who only meant
+        // to select. It fires on every handle drag on a phone, so it is told once the
+        // selection has sat still for a moment. Both ends have to be inside a message body, so
+        // a selection in the composer, the chrome or the side pane offers nothing.
+        let selectionSettle : int option ref = ref None
+        let insideBody (node: Browser.Types.Node) =
+            let host = if node.nodeType = 1.0 then node :?> Browser.Types.Element else node.parentElement :> Browser.Types.Element
+            not (isNull host) && (host.closest ("[" + Dom.Hooks.messageBody + "]")).IsSome
+        let selectedWords () : string option =
+            let selection = Browser.Dom.window.getSelection ()
+            if selection.rangeCount = 0 || selection.isCollapsed || not (insideBody selection.anchorNode && insideBody selection.focusNode)
+            then None
+            else
+                match selection.toString().Trim () with
+                | "" -> None
+                | words -> Some words
+        Browser.Dom.document.addEventListener (
+            "selectionchange",
+            fun _ ->
+                selectionSettle.Value |> Option.iter JS.clearTimeout
+                selectionSettle.Value <- Some (JS.setTimeout (fun () -> dispatchRef (SelectionChangedMsg (selectedWords ()))) 300))
 
         let el = appRoot ()
         // Take over the server-rendered shell: from here Lit owns it. lit-html's `render`

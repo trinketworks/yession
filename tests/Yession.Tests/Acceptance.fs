@@ -89,6 +89,7 @@ let private representativeModel : ClientModel =
       OfflineAsks = Yession.Domain.Away.OfflineAsks.empty
       OfflineHeld = Map.empty
       FoldedSurfaces = Set.empty
+      Quote = None
       Launch = Launch.empty
       Repos = ReposProjection.empty
       // Connected, so the reconnect offer (Plan 11) is not showing — but the origin is
@@ -1639,6 +1640,27 @@ let private uiChecklistTests =
             // Availability from the other side: a reader at the end has nowhere to jump to.
             let html = Support.render { representativeModel with Readers = Map.empty }
             Expect.isFalse (html.Contains Dom.Text.jumpToLatest) "no jump while the reader is at the end"
+
+        testCase "words selected in a message are offered as a quote, with one ×, in place of the strip's verbs" <| fun () ->
+            let jumping = { representativeModel with Readers = Map.ofList [ TailSurface.Conversation, Behind.Far ] }
+            let offered = Support.render { jumping with Quote = Some "some words" }
+            Expect.isTrue (offered.Contains Dom.Hooks.quote) "the offer stands"
+            let dismissals = offered.Split(Dom.Hooks.quoteDismiss).Length - 1
+            Expect.equal dismissals 1 "one ×, on the avatars' column"
+            Expect.isFalse (offered.Contains Dom.Text.jumpToLatest) "it hides what the strip held"
+            let plain = Support.render jumping
+            Expect.isFalse (plain.Contains Dom.Hooks.quote) "no selection, no offer"
+            Expect.isTrue (plain.Contains Dom.Text.jumpToLatest) "and the strip's own verbs stand"
+
+        testCase "the quote offer is the model's: a selection sets it, either × or taking it clears it" <| fun () ->
+            let update msg model = ClientModel.update msg model |> fst
+            let selected = update (SelectionChangedMsg (Some "words")) representativeModel
+            Expect.equal selected.Quote (Some "words") "the selection is kept as text"
+            Expect.isNone (update QuoteDismissedMsg selected).Quote "dismissed"
+            let taken = update QuoteTakenMsg selected
+            Expect.isNone taken.Quote "taken"
+            Expect.equal taken.Composer Own "and the composer opens on the reader's own draft"
+            Expect.isNone (update (SelectionChangedMsg None) selected).Quote "a collapsed selection withdraws it"
 
         testCase "a client that cannot keep history says so; one that can says nothing" <| fun () ->
             // The availability invariant, not the wording: a client whose context denies it a

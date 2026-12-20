@@ -2417,6 +2417,11 @@ type ClientModel =
       /// One reader's, like `AskFront`: putting a question aside is not answering it, and the
       /// others still have it in front of them.
       FoldedSurfaces : Set<string>
+      /// The words this reader has selected in a message body, offered back as a quote
+      /// (`SelectionChangedMsg`). Kept as text rather than read from the document when the
+      /// button is pressed, because a press on mobile collapses the selection before the
+      /// click lands. View state: one reader's, nobody else sees it.
+      Quote : string option
       /// The launch surface's state — choosing the session's first repo. View state, local
       /// to this client: choosing is one person's act on one screen, and what it produces
       /// reaches everyone through the log.
@@ -2903,6 +2908,16 @@ type ClientMsg =
     /// Put `text` on the clipboard and, if the platform lets it, say so on the box whose hook is
     /// `box` (`CopiedMsg`). How long it says so is the model's (`ClientModel.timers`).
     | CopyMsg of box: string * text: string
+    /// What this reader has selected inside the message bodies changed (settled, not every
+    /// handle drag): the text, or `None` when nothing there is selected. Offers the quote
+    /// strip (`ClientModel.Quote`).
+    | SelectionChangedMsg of string option
+    /// The quote strip put away with its ×, either side.
+    | QuoteDismissedMsg
+    /// The quote strip pressed: the words go into this reader's own draft (the view's
+    /// `ViewActions.Quote`, imperative for the reason `SendDraft` is), and the model opens
+    /// the composer on it and puts the strip away.
+    | QuoteTakenMsg
     /// Try the session again NOW, rather than when the supervised loop next would. A trigger,
     /// never a second schedule (Plan 20): it shortens the wait the lifecycle is already in, and
     /// it asks again for history whose reads gave up, which nothing else re-arms until the
@@ -3532,6 +3547,7 @@ module ClientModel =
           OfflineAsks = Yession.Domain.Away.OfflineAsks.empty
           OfflineHeld = Map.empty
           FoldedSurfaces = Set.empty
+          Quote = None
           Launch = Launch.empty
           Repos = Repos.ReposProjection.empty
           Timeline = TimelineProjection.empty
@@ -6864,6 +6880,9 @@ module ClientModel =
         | HoldOfflineMsg (connection, allowance) ->
             { model with OfflineHeld = Map.add (Yession.Domain.Access.ConnectedService.word connection) allowance model.OfflineHeld }
         | FoldSurfaceMsg surfaceId -> { model with FoldedSurfaces = Set.add surfaceId model.FoldedSurfaces }
+        | SelectionChangedMsg selected -> if model.Quote = selected then model else { model with Quote = selected }
+        | QuoteDismissedMsg -> { model with Quote = None }
+        | QuoteTakenMsg -> { model with Quote = None; Composer = Own; EditingQueue = None }
         | UnfoldSurfaceMsg surfaceId ->
             { model with
                 FoldedSurfaces = Set.remove surfaceId model.FoldedSurfaces

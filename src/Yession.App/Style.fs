@@ -3927,6 +3927,11 @@ module Style =
     /// height is the same either way, so the strip's content arriving moves nothing.
     let composerTrayFilled = "bg-panel"
 
+    /// One step up from `composerTrayFilled`, for a strip that is itself the offer rather
+    /// than a pair of controls beside the timeline (the quote offer today). Same height, so
+    /// it too moves nothing; use it in place of `composerTrayFilled`, never with it.
+    let composerTrayProminent = "bg-surface"
+
     /// The label voice (`caps`), not Send's step up: these are controls for the timeline
     /// above, and at Send's size they stood level with the verb the composer is for.
     let private trayVerb =
@@ -3963,6 +3968,13 @@ module Style =
     /// its leading one. Its word ends in the glyph, so no caps tracking trails past the ink.
     let trayJumpSlot = "ml-auto h-full flex"
     let trayJump = cls [ trayVerb; "gap-1.5 justify-end hover:text-ink" ]
+
+    /// The quote offer, which takes the whole strip while a selection stands. It keeps the
+    /// strip's two edges: the one × on the leading edge in interrupt's own cell (`trayMark`),
+    /// on the avatars' column, and the verb on the trailing edge in the jump's own slot
+    /// (`trayJumpSlot`), its glyph ending where Send's arrow does.
+    let trayQuote = cls [ trayVerb; "gap-1.5 justify-end text-ink hover:text-ink" ]
+    let trayQuoteDismiss = cls [ trayVerb; "gap-3 hover:text-ink" ]
 
     /// The leading edge's glyph cell, interrupt's and running's alike: a mark hanging in the
     /// gutter left of the rail, the avatar's width, centred, so it stands on the column the
