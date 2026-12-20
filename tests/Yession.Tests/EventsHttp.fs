@@ -408,6 +408,8 @@ let private storeTests =
                     fun _ -> async { return Ok { Url = "events/0-41"; Body = snd (answerOf 0L 2) } }
                 let storing = Client.EventFetch.storing store answering
                 let! _ = storing "events/after/99"
+                // The answer comes back before it is kept, so the case waits for the store.
+                let! _ = settledWithinAsync 5_000 (fun () -> async { let! kept = store.Stored () in return not (List.isEmpty kept) })
                 let! kept = store.Stored ()
                 Expect.equal kept [ "events/0-41" ] "the resolved range is the key"
             }
@@ -486,7 +488,8 @@ let private localOpenTests =
         testCaseAsync "a store whose replay hangs is not asked again" <|
             async {
                 // A network read keeps its answer in the store it was given. A store that hung
-                // once would hang that read too, so the page goes on with one that keeps nothing.
+                // once would hang every write into it too, so the page goes on with one that
+                // keeps nothing.
                 let wedged =
                     { storeOf [ answerOf 0L 3 ] with Client.HistoryCache.Read = fun _ -> never () }
                 let! opened = openLocal elapsed (stepsOver wedged) ignore
@@ -752,6 +755,31 @@ let private feedTests =
                     Expect.isTrue (List.isEmpty page.Events) "no events"
                     Expect.isTrue page.IsEnd "and the loop is told to stop asking"
                 | Error e -> failwithf "the feed faulted: %A" e
+            }
+
+        testCaseAsync "a page is served while the store is still keeping it" <|
+            async {
+                answers.Clear ()
+                let ranges = [ for first in 0L .. 3L .. 9L -> answerOf first 3 ]
+                for (address, body) in ranges do answers.["/" + address] <- body
+                answers.["/events/ahead"] <- planFor [ for (a, _) in ranges -> "/" + a ]
+                let get : Client.HttpGet = fun url -> async { return Ok { Url = url; Body = answers.[url] } }
+                // A store with every write still in flight, as a phone's Cache API was for
+                // seconds at a time on a cold open. Keeping is for the next open, so this one
+                // folds what it fetched without waiting for any of it to be kept.
+                let keeping = { Client.HistoryCache.none with Client.HistoryCache.Write = fun _ _ -> never () }
+                let feed = Client.EventFetch.aheadOf keeping get (fun r -> RelativeUrl.under "" (SessionRoute.relative r)) None
+                let served = ref None
+                let! _ = Async.StartChild (async { let! page = feed None in served.Value <- Some page })
+                do! waitUntil "the first page, with every write still in flight" (fun () -> served.Value.IsSome)
+                match served.Value with
+                | Some (Ok page) ->
+                    Expect.equal
+                        (page.Events |> List.map (fun e -> EventOffset.value e.Offset))
+                        [ 0L; 1L; 2L ]
+                        "the first range, as it was fetched"
+                | Some (Error e) -> failwithf "the feed faulted: %A" e
+                | None -> failwith "the wait above held, so a page is here"
             }
 
         testCaseAsync "one bad answer fails the whole refill rather than leaving a hole" <|

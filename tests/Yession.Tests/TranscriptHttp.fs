@@ -362,10 +362,35 @@ let private storeTests =
                 let feed = Client.TranscriptFetch.overHttp store answering (RelativeUrl.under "" << SessionRoute.relative) None
                 let! _ = feed terminal 5
                 let! cache = store.For terminal
+                // The answer comes back before it is kept, so the case waits for the store.
+                let! _ = settledWithinAsync 5_000 (fun () -> async { let! kept = cache.Stored () in return not (List.isEmpty kept) })
                 let! kept = cache.Stored ()
                 Expect.equal kept [ sprintf "terminals/%s/5-6" (TerminalId.value terminal) ] "the resolved range is the key"
                 let! entry = cache.Read (List.head kept)
                 Expect.equal (entry |> Option.map fst) (Some 5) "with the line it starts on beside it"
+            }
+
+        testCaseAsync "an answer is served while its terminal's store has not opened" <|
+            async {
+                // Opening a terminal's store queued behind the event history's writes on a
+                // phone, for seconds. Keeping is for the next open, so a read hands its answer
+                // back without waiting for the store to open, let alone to write.
+                let unopened =
+                    { Client.TranscriptCaches.none with Client.For = fun _ -> Async.FromContinuations (fun _ -> ()) }
+                let answering : Client.HttpGet =
+                    fun _ ->
+                        async {
+                            let url, _, body = answerOf 5 2
+                            return Ok { Url = url; Body = body }
+                        }
+                let feed = Client.TranscriptFetch.overHttp unopened answering (RelativeUrl.under "" << SessionRoute.relative) None
+                let served = ref None
+                let! _ = Async.StartChild (async { let! page = feed terminal 5 in served.Value <- Some page })
+                do! waitUntil "the answer, with the store still unopened" (fun () -> served.Value.IsSome)
+                match served.Value with
+                | Some (Ok page) -> Expect.equal (page.Records |> List.map fst) [ 5; 6 ] "the lines it was asked for"
+                | Some (Error e) -> failwithf "the feed faulted: %A" e
+                | None -> failwith "the wait above held, so an answer is here"
             }
 
         testCaseAsync "a client told it is current keeps nothing" <|
