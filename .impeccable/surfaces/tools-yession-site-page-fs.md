@@ -41,7 +41,8 @@ line of text, with marks hung in the gutter left of it.
 **STORY:** The visitor recognises the question and reads the answer. They copy the prompt, or
 they scroll: four chats with four plans become one session with one shared draft, and the
 session then shows four things it does, one at a time. What is said in the session stays in
-it: the conversation grows, and the oldest message goes up under the head. A sentence says
+it: the conversation grows, and its pane shows whole messages only, so a message that no
+longer fits above the newer ones leaves whole and no line is ever cut or faded. A sentence says
 whose plan pays for it. A band of facts says what works today and what does not yet: the
 agent, where it runs, what it is, where it is at (the owner's words: "you can make 'claude
 code' as the supported agent, and 'tailscale' the supported hosting with things like codex
