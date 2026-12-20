@@ -3913,6 +3913,11 @@ module Style =
     /// height is the same either way, so the strip's content arriving moves nothing.
     let composerTrayFilled = "bg-panel"
 
+    /// One step up from `composerTrayFilled`, for a strip that is itself the offer rather
+    /// than a pair of controls beside the timeline (the quote offer today). Same height, so
+    /// it too moves nothing; use it in place of `composerTrayFilled`, never with it.
+    let composerTrayProminent = "bg-surface"
+
     /// The label voice (`caps`), not Send's step up: these are controls for the timeline
     /// above, and at Send's size they stood level with the verb the composer is for.
     let private trayVerb =

@@ -2433,7 +2433,7 @@ module View =
         // collapses the selection on a phone.
         | _, Some words ->
             html $"""
-                <div class="{Style.cls [ Style.composerTray; Style.composerTrayFilled ]}" data-composer-tray data-quote-offer>
+                <div class="{Style.cls [ Style.composerTray; Style.composerTrayProminent ]}" data-composer-tray data-quote-offer>
                   <button type="button" class="{Style.trayQuoteDismiss}" aria-label="{Dom.Text.dismissQuote}"
                           data-quote-dismiss
                           @click={Ev(fun _ -> dispatch QuoteDismissedMsg)}><span class="{Style.trayMark}">{Icon.close}</span></button>
