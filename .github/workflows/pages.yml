@@ -1,0 +1,94 @@
+name: pages
+
+# The landing page at yession.dev, published from master.
+#
+# A thin wrapper over the `site` verb (`Target.Site` in tasks.fsx), which writes the whole site
+# into `dist/site`: the page, its stylesheet and its program, and `try.md` copied from docs/.
+# This file adds nothing to that build. It uploads the directory and asks Pages to serve it.
+#
+# In its own file, and not a job of release.yml, because the page is not part of a release. A
+# release publishes what the gate passed, and release.yml is written so that nothing in it can be
+# skipped or cancelled. The page promises none of that: it is words about the product, and the
+# `try.md` it serves sends an agent to the newest published release whatever master holds. So a
+# red gate does not hold the page back, and a failed deploy does not stop a release.
+#
+# Pages has to be on for the repository, with "GitHub Actions" as its source (Settings, Pages).
+# Until it is, `deploy` fails and says so. The custom domain is a setting on that same page, not
+# a CNAME file in the site: with this source Pages reads the domain from the setting alone.
+
+on:
+  push:
+    branches: [master]
+  # By hand, from the Actions tab or `gh workflow run pages.yml`: once after Pages is first
+  # turned on, or to publish again without a push. The `github-pages` environment takes
+  # deployments from the default branch only, unless somebody changes its rule, so a dispatch
+  # against any other ref builds and then is refused at `deploy`.
+  workflow_dispatch:
+
+# One deploy at a time, and one in flight finishes, as GitHub's own Pages workflows do: a
+# deployment to production is let complete. Of the runs that queue behind it GitHub keeps the
+# newest, which publishes the newest commit, so the page still ends at master's head.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+# Read by default. `deploy` asks for the two writes it spends, on itself.
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    # Above the cold dev shell and the build together, as verify.yml's `verify` job says a bound
+    # is measured: a cold dev shell is 15.3 minutes (pr.yaml's `test`), and `site` is three Fable
+    # compiles, a restore and two bundles, under a minute on a warm tree and a few on a clean
+    # one. No run of this job exists yet to measure. When some do, set this from the slowest.
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31.11.3
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      # The dev shell's derivations, read from our cache and devenv's. READ-ONLY, as every job
+      # outside release.yml is: pr.yaml's `test` job says why one file owns the substituters and
+      # why only release.yml's jobs push. This job runs master's code, but it publishes a page,
+      # not the cache, and holds no token.
+      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+        continue-on-error: true
+        with:
+          name: yession
+          extraPullNames: devenv
+          skipPush: true
+      # The devenv CLI from the nixpkgs devenv.lock names, as pr.yaml installs it and for the
+      # reason it gives there: one pin, and a CLI that cannot disagree with the shell it evaluates.
+      - name: Install devenv
+        run: |
+          set -euo pipefail
+          rev="$(jq -er '.nodes.nixpkgs.locked.rev' devenv.lock)"
+          nix profile install "github:NixOS/nixpkgs/$rev#devenv"
+      - name: Warm the devenv shell
+        uses: ./.github/actions/devenv-warm
+      - name: Render the site
+        run: devenv shell -- site
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: dist/site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    # The action waits ten minutes for Pages to report the deployment and then gives up on its
+    # own. This sits above that, so its error is the one a failed run shows.
+    timeout-minutes: 15
+    # What a Pages deployment spends, and nothing else: `pages` to create it, and an identity
+    # token that Pages checks to know the artifact came from this workflow on this repository.
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
