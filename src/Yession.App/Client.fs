@@ -1172,10 +1172,11 @@ module Client =
         ///
         /// Every step reads this device's own storage, which answers in milliseconds or not
         /// at all: an IndexedDB open that fails never settles y-indexeddb's `synced`, and
-        /// iOS can leave a store wedged after the page was suspended. Nothing past the open
-        /// asks the session (`/me` comes after it), so a step that never settled was a page
-        /// at "Connecting" for good, with nothing on the wire to say why. Five seconds is
-        /// past a long replay on a phone and short of a person giving up on the page.
+        /// iOS can leave a store wedged after the page was suspended. The probe goes while
+        /// the open runs, but the transport is opened only once the open has settled
+        /// (`SessionLifecycle.Ports.Ready`), so a step that never settled was a page at
+        /// "Connecting" for good. Five seconds is past a long replay on a phone and short
+        /// of a person giving up on the page.
         let limit = System.TimeSpan.FromSeconds 5.0
 
         /// The steps of the local open, as the platform performs them. A browser opens
@@ -1238,8 +1239,9 @@ module Client =
         /// store throws (`expected`), is not retried: a store that did not answer once will
         /// not answer sooner for being asked again. The page goes on without that store,
         /// says why (`LocalStoreFaultMsg`), and returns to what it does with or without one:
-        /// asking the session. A step that throws anything else is a defect in the page, not
-        /// a fault in the store, and is raised on, to whatever reports errors nothing handled.
+        /// connecting to the session it has been asking meanwhile. A step that throws
+        /// anything else is a defect in the page, not a fault in the store, and is raised on,
+        /// to whatever reports errors nothing handled.
         let run
             (sleep: System.TimeSpan -> Async<unit>)
             (limit: System.TimeSpan)
@@ -1553,19 +1555,36 @@ module Client =
     /// can drive.
     module SessionLifecycle =
 
-        /// Everything the lifecycle needs from outside itself. Four functions and no state of
-        /// its own — deliberately NOT the model: reading `Connection` the instant `Serve`
-        /// returns races the driver's own `DisconnectedMsg`, so the lifecycle watches the
-        /// messages it routes instead of the state they will eventually produce.
-        type Ports<'channel> =
+        /// Everything the lifecycle needs from outside itself. Functions, the page's own open,
+        /// and no state of its own — deliberately NOT the model: reading `Connection` the
+        /// instant `Serve` returns races the driver's own `DisconnectedMsg`, so the lifecycle
+        /// watches the messages it routes instead of the state they will eventually produce.
+        type Ports<'ready, 'channel> =
             { /// Acquire a transport. Already wrapped in a resilience policy at the composition
               /// site, so an `Error` here is SETTLED — the lifecycle's job is to report it,
               /// never to try again in a little while.
               Open : unit -> Async<Result<'channel, ChannelFault>>
+              /// What the first transport waits for: the page's own open (`LocalOpen.run`),
+              /// which loads the saved doc, folds the kept history and settles the stores the
+              /// feed keeps its answers in. Awaited once, before anything is opened, and what
+              /// it answers is handed to every `Serve`.
+              ///
+              /// A handshake is round trips on the network and could run beside the replay.
+              /// It waits because of what opening one costs on this device: the first peer
+              /// connection a browser process makes blocks its main thread (0.3 to 1.1 s
+              /// measured at phone pace). Opened during the replay, it would land before the
+              /// kept copy paints, and the kept copy on the screen is what ends the wait a
+              /// person sees. Serving needs the open in any case: a channel served before it
+              /// would push a doc still loading, and read events from a position the replay
+              /// has not reached.
+              ///
+              /// The probe does not wait (`reach`). It is the page's to ask while its open
+              /// runs: one round trip, and little work on this device.
+              Ready : Async<'ready>
               /// Run one session to completion over the channel, routing every message
               /// through the supplied dispatch. Returns when the channel closes. Where event
               /// consumption resumes is the model's to say (`connect`), not the lifecycle's.
-              Serve : (ClientMsg -> unit) -> 'channel -> Async<unit>
+              Serve : 'ready -> (ClientMsg -> unit) -> 'channel -> Async<unit>
               /// Wait before the next attempt, and say whether to make one.
               ///
               /// `Some delay` is the supervised schedule. `None` is "wait to be asked" — the
@@ -1628,7 +1647,8 @@ module Client =
                 }
             attempt 0
 
-        /// Drive the session leg to a settled state and keep it there.
+        /// Drive the session leg to a settled state and keep it there. Nothing is opened before
+        /// the page's own open has settled (`Ready` says why).
         ///
         /// Three outcomes, and each earns a different next move:
         ///
@@ -1653,8 +1673,8 @@ module Client =
         ///
         /// That is also why this cannot spin. Every path either succeeds, backs off, or waits
         /// for a human, and the only unbounded one is bounded by a minute.
-        let run (supervision: Resilience.Schedule) (ports: Ports<'channel>) : Async<unit> =
-            let rec attempt (announce: bool) (failures: int) =
+        let run (supervision: Resilience.Schedule) (ports: Ports<'ready, 'channel>) : Async<unit> =
+            let rec attempt (ready: 'ready) (announce: bool) (failures: int) =
                 async {
                     // Announce an attempt that follows a park: until a channel exists the model
                     // would read `Disconnected`, and opening one costs a handshake. Neither a
@@ -1663,7 +1683,7 @@ module Client =
                     // the driver says `Connecting` itself the moment a channel is up.
                     if announce then ports.Dispatch ConnectingMsg
                     match! ports.Open () with
-                    | Error fault -> return! retry fault failures
+                    | Error fault -> return! retry ready fault failures
                     | Ok channel ->
                         // The session's answer is learned from the message that carries it, as
                         // it passes.
@@ -1675,23 +1695,26 @@ module Client =
                             | RejectedMsg _ -> refused <- true
                             | _ -> ()
                             ports.Dispatch msg
-                        do! ports.Serve observing channel
+                        do! ports.Serve ready observing channel
                         if accepted then
                             // A session that worked resets the backoff: the next failure is
                             // this client's first, not the continuation of an old streak.
-                            return! attempt false 0
+                            return! attempt ready false 0
                         elif refused then
                             match! ports.WaitBeforeRetry None with
-                            | true -> return! attempt true 0
+                            | true -> return! attempt ready true 0
                             | false -> return ()
-                        else return! retry ChannelLostUnanswered failures
+                        else return! retry ready ChannelLostUnanswered failures
                 }
-            and retry (fault: ChannelFault) (failures: int) =
+            and retry (ready: 'ready) (fault: ChannelFault) (failures: int) =
                 async {
                     let attempts = failures + 1
                     ports.Dispatch (RetryingMsg (ChannelFault.describe fault, attempts))
                     match! ports.WaitBeforeRetry (supervision attempts) with
-                    | true -> return! attempt false attempts
+                    | true -> return! attempt ready false attempts
                     | false -> return ()
                 }
-            attempt true 0
+            async {
+                let! ready = ports.Ready
+                return! attempt ready true 0
+            }

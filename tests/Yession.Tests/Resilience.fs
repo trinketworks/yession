@@ -1145,8 +1145,10 @@ let private startLifecycle (host: Host.SessionHost) (token: string) (id: string)
                         silence.Value <- gag
                         return Ok (Link.supervise (linkPolicy clock (ResizeArray ())) carrier)
                     }
+              // This client has no store of its own to open.
+              Ready = async { return () }
               Serve =
-                fun dispatch channel ->
+                fun () dispatch channel ->
                     async {
                         let asked = ref false
                         let reading =
@@ -1317,7 +1319,8 @@ let private lifecycleTests =
                                     opens.Value <- opens.Value + 1
                                     return Error Client.ChannelTimedOut
                                 }
-                          Serve = fun _ _ -> async { failwith "must not serve a channel it never opened" }
+                          Ready = async { return () }
+                          Serve = fun () _ _ -> async { failwith "must not serve a channel it never opened" }
                           // Three failures is enough to show it keeps going and to read the
                           // schedule off; a real client stops when the page does.
                           WaitBeforeRetry =
@@ -1393,8 +1396,9 @@ let private lifecycleTests =
                     Client.SessionLifecycle.run
                         (Client.SessionLifecycle.supervision (fun () -> 0.0))
                         { Open = fun () -> async { return Ok () }
+                          Ready = async { return () }
                           Serve =
-                            fun dispatch _ ->
+                            fun () dispatch _ ->
                                 async {
                                     serves.Value <- serves.Value + 1
                                     if serves.Value = 1 then
@@ -1423,6 +1427,50 @@ let private lifecycleTests =
                     "announced once, on the first attempt — a reconnect keeps `Reconnecting`"
             }
 
+        testCaseAsync "a transport is opened only once the page's own open has settled" <|
+            async {
+                // The first peer connection a browser process makes blocks its main thread for
+                // up to a second at phone pace. Opened while the page's own open replays what it
+                // kept, it lands before the kept copy paints, and the kept copy on the screen is
+                // what ends the wait a person sees. So the transport waits for the open, and is
+                // served once it is there. The probe is what goes while the open runs.
+                let story = ResizeArray<string> ()
+                let armed = ref false
+                let release : (unit -> unit) ref = ref ignore
+                let pageOpen =
+                    Async.FromContinuations (fun (resume, _, _) ->
+                        armed.Value <- true
+                        release.Value <-
+                            fun () ->
+                                story.Add "the page's own open settled"
+                                resume ())
+                let finished = ref false
+                Async.StartImmediate (
+                    async {
+                        do!
+                            Client.SessionLifecycle.run
+                                (Client.SessionLifecycle.supervision (fun () -> 0.0))
+                                { Open =
+                                    fun () ->
+                                        async {
+                                            story.Add "a transport opened"
+                                            return Ok ()
+                                        }
+                                  Ready = pageOpen
+                                  Serve = fun () _ _ -> async { story.Add "the transport was served" }
+                                  WaitBeforeRetry = fun _ -> async { return false }
+                                  Dispatch = ignore }
+                        finished.Value <- true
+                    })
+                do! waitUntil "the lifecycle to wait on the page's own open" (fun () -> armed.Value)
+                release.Value ()
+                do! waitUntil "the lifecycle to end" (fun () -> finished.Value)
+                Expect.equal
+                    (List.ofSeq story)
+                    [ "the page's own open settled"; "a transport opened"; "the transport was served" ]
+                    "the transport waited for the page's own open"
+            }
+
         testCaseAsync "a link that closes before the session answers is tried again on the schedule" <|
             async {
                 // A refusal is a frame the session sends. A channel that closes with neither an
@@ -1435,7 +1483,8 @@ let private lifecycleTests =
                     Client.SessionLifecycle.run
                         supervision
                         { Open = fun () -> async { return Ok () }
-                          Serve = fun dispatch _ -> async { dispatch DisconnectedMsg }
+                          Ready = async { return () }
+                          Serve = fun () dispatch _ -> async { dispatch DisconnectedMsg }
                           WaitBeforeRetry =
                             fun delay ->
                                 async {
