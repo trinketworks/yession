@@ -273,13 +273,37 @@ let private storeTests =
         testCase "pending logins are single-use and expire at 5 minutes" <| fun () ->
             let mutable now = 0L
             let logins = Yession.Session.PendingLogins (fun () -> now)
-            logins.Add "state-1" "verifier-1"
-            Expect.equal (logins.Take "state-1") (Some "verifier-1") "takes once"
+            let login verifier : Yession.Session.PendingLogin = { Verifier = verifier; By = Yession.Session.SignInBy.Navigation }
+            logins.Add "state-1" (login "verifier-1")
+            Expect.equal (logins.Take "state-1") (Some (login "verifier-1")) "takes once"
             Expect.equal (logins.Take "state-1") None "single use"
-            logins.Add "state-2" "verifier-2"
+            logins.Add "state-2" (login "verifier-2")
             now <- 301L
             Expect.equal (logins.Take "state-2") None "expired logins do not take"
             Expect.equal (logins.Take "never-added") None "unknown states do not take"
+
+        // A login is begun for every browser that asks `/me` with no sign-in, and one nobody
+        // calls back is never taken. What is pinned is that such logins do not pile up for the
+        // life of the process: a login added forgets every one that has expired.
+        testCase "a pending login added forgets the logins that have expired" <| fun () ->
+            let mutable now = 0L
+            let logins = Yession.Session.PendingLogins (fun () -> now)
+            let login : Yession.Session.PendingLogin = { Verifier = "v"; By = Yession.Session.SignInBy.Background }
+            for i in 1 .. 50 do logins.Add (sprintf "abandoned-%d" i) login
+            now <- 301L
+            logins.Add "fresh" login
+            Expect.equal logins.Count 1 "only the login that has not expired is held"
+
+        // The callback answers a navigation with a redirect and a page in the background with
+        // none, and the query of the callback is the same for both. So it is the pending login
+        // that says which.
+        testCase "a pending login keeps how its sign-in was begun" <| fun () ->
+            let logins = Yession.Session.PendingLogins (fun () -> 0L)
+            logins.Add "state" { Verifier = "v"; By = Yession.Session.SignInBy.Background }
+            Expect.equal
+                (logins.Take "state" |> Option.map (fun login -> login.By))
+                (Some Yession.Session.SignInBy.Background)
+                "begun in the background"
 
         testCase "cookie sessions map minted values to identities; peer tokens carry their minted attribution" <| fun () ->
             let mutable counter = 0
@@ -596,6 +620,24 @@ let private backgroundHost (name: string) =
         return pm, sprintf "http://127.0.0.1:%d" (launched |> expect)
     }
 
+/// The sign-in a page does in the background, as the page does it: the address from the 401
+/// of `/me`, the Manager's answer from the session's origin, and the callback with that answer.
+/// Fails loudly where `/me` names no address.
+let private signInFromMe (sessionUrl: string) =
+    async {
+        let! refused = TestHttp.get (sessionUrl + "/me")
+        if refused.Status <> 401 then failwithf "/me with no cookie answered %d: %s" refused.Status refused.Body
+        let authorize =
+            match Yession.App.Codecs.MeRefusal.ofJson refused.Body with
+            | Ok refusal -> refusal.Authorize
+            | Error e -> failwithf "the 401 of /me names no authorize address: %s (%s)" e refused.Body
+        let! granted = TestHttp.getNoStore [ "origin", sessionUrl ] authorize
+        if granted.Status <> 200 then failwithf "the Manager answered the background sign-in %d: %s" granted.Status granted.Body
+        let jar = OidcHttp.newJar ()
+        let! callback = OidcHttp.getWithJar jar (sessionUrl + "/callback?" + granted.Body)
+        return {| Jar = jar; Callback = callback |}
+    }
+
 let private flowTests =
     testList "Composed authorization flow" [
         testCaseAsync "a real child session gates its data surfaces behind the manager's OIDC bounce; the shell stays ungated, revalidated, and names immutable assets" <|
@@ -730,38 +772,38 @@ let private flowTests =
                 do! pm.StopAll ()
             }
 
-        // The sign-in a page does with no navigation (`BackgroundSignIn`): three requests
-        // that a page can read, and no redirect between two origins.
-        testCaseAsync "a browser that signs in in the background holds a good cookie, and followed no redirect to get it" <|
+        // The sign-in a page does with no navigation (`BackgroundSignIn`): the 401 of `/me`
+        // names where to sign in, and two requests that a page can read follow it, with no
+        // redirect between two origins and no `/login` in front of them.
+        testCaseAsync "the address a 401 from /me names completes a sign-in" <|
             async {
                 let! pm, sessionUrl = backgroundHost "oidc-behind"
-                let! begun = TestHttp.get (sessionUrl + "/login?" + BackgroundSignIn.loginQuery)
-                let! granted = TestHttp.getNoStore [ "origin", sessionUrl ] begun.Body
-                let jar = OidcHttp.newJar ()
-                let! _ = OidcHttp.getWithJar jar (sessionUrl + "/callback?" + granted.Body)
-                let! me = OidcHttp.getWithJar jar (sessionUrl + "/me")
+                let! signedIn = signInFromMe sessionUrl
+                let! me = OidcHttp.getWithJar signedIn.Jar (sessionUrl + "/me")
                 Expect.equal me.Status 200 "the cookie from the callback is good"
+                do! pm.StopAll ()
+            }
+
+        // A fetch follows a redirect, so the callback's `./` made a page that signed in in the
+        // background fetch its whole shell again before it could ask `/me`.
+        testCaseAsync "a callback of a sign-in in the background answers 204, and sends the page nowhere" <|
+            async {
+                let! pm, sessionUrl = backgroundHost "oidc-behind-callback"
+                let! signedIn = signInFromMe sessionUrl
+                Expect.equal (signedIn.Callback.Status, signedIn.Callback.Location) (204, "") "no content, and no redirect"
                 do! pm.StopAll ()
             }
 
         testCaseAsync "the Manager lets the origin of the session read a background sign-in, and names no other origin" <|
             async {
                 let! pm, sessionUrl = backgroundHost "oidc-behind-origin"
-                let! begun = TestHttp.get (sessionUrl + "/login?" + BackgroundSignIn.loginQuery)
-                let! granted = TestHttp.getNoStore [ "origin", "https://elsewhere.example" ] begun.Body
+                let! refused = TestHttp.get (sessionUrl + "/me")
+                let authorize = Yession.App.Codecs.MeRefusal.ofJson refused.Body |> expect
+                let! granted = TestHttp.getNoStore [ "origin", "https://elsewhere.example" ] authorize.Authorize
                 Expect.equal
                     (TestHttp.header "access-control-allow-origin" granted)
                     (Some sessionUrl)
                     "a page of a different origin cannot read the code"
-                do! pm.StopAll ()
-            }
-
-        testCaseAsync "a browser that is signed in already is told so when it asks to sign in in the background" <|
-            async {
-                let! pm, sessionUrl = backgroundHost "oidc-behind-held"
-                let! opened = OidcHttp.openSession sessionUrl
-                let! again = OidcHttp.getWithJar opened.Jar (sessionUrl + "/login?" + BackgroundSignIn.loginQuery)
-                Expect.equal again.Status 204 "nothing to do, and no address to ask"
                 do! pm.StopAll ()
             }
     ]

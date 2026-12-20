@@ -21,19 +21,20 @@ type CookieScheme =
 /// from the browser's own copy and finds itself signed out. A navigation to the sign-in loads
 /// the page a second time. In the background the page asks three times and stays where it is:
 ///
-/// 1. The session, for the address of the Manager's authorize endpoint (`loginQuery`).
+/// 1. The session's `/me`, which it asks anyway. Its 401 begins the sign-in and names the
+///    address of the Manager's authorize endpoint for it.
 /// 2. The Manager, at that address. The address asks for the code in the body of the answer
 ///    and not in a redirect (`responseMode`), so the page can read it. This request goes from
 ///    the session's origin to the Manager's, and the Manager answers it with the CORS headers
 ///    for the one origin it registered for that session.
-/// 3. The session's callback, with that body as its query. The session sets the cookie.
+/// 3. The session's callback, with that body as its query. The session sets the cookie and
+///    answers 204, because the page is on the shell already.
+///
+/// Then `/me` again, which now answers who the page is.
 ///
 /// A redirect chain cannot do this across origins: after a second cross-origin hop the
 /// browser sends `Origin: null`, and no honest CORS answer exists for that.
 module BackgroundSignIn =
-
-    /// The query that asks the session's login route for the authorize address as text.
-    let loginQuery = "mode=background"
 
     /// The name and the value of the authorize parameter that asks for the code in the body.
     let responseModeName = "response_mode"

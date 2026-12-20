@@ -759,12 +759,13 @@ let private problem (res: ServerResponse) (status: int) (title: string) (detail:
 /// while the Manager's page sits frozen, which an installed app on a phone over a tailnet
 /// shows as a stall before anything paints.
 ///
-/// The cost is a browser with no cookie for this launch of the session, which is every
+/// What changes is a browser with no cookie for this launch of the session, which is every
 /// browser after a launch, since a session keeps its sign-ins for one launch. It paints
 /// three hops sooner (the shell comes at once, not after `/login`, `/authorize` and
-/// `/callback`) and is signed in a round trip or two later: its first `/me` answers 401,
-/// and the sign-in's three requests and a second `/me` follow. A browser that keeps nothing
-/// of the session shows an empty shell, connecting, for that time. Where the background
+/// `/callback`) and is signed in after as many round trips as the bounce took, now behind the
+/// paint and not in front of it: its first `/me` answers 401 with the authorize address, and
+/// `/authorize`, the callback and a second `/me` follow. A browser that keeps nothing of the
+/// session shows an empty shell, connecting, for that time. Where the background
 /// sign-in cannot finish (a proxy in front of the Manager refuses the page's request, or
 /// wants a person to do something), the shell leaves for `/login` and loads twice, which is
 /// what entering through `/login` avoided. That trade is accepted. Neither of this

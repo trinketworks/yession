@@ -23,13 +23,10 @@ open Fable.OpenIdClient
 open Yession.Oidc
 open Yession.Host.Interop
 
-/// How the browser carries a sign-in to the Manager and back.
-[<RequireQualifiedAccess>]
-type SignInBy =
-    /// The browser navigates, and each step is a redirect.
-    | Navigation
-    /// The page asks in the background and stays where it is (`BackgroundSignIn`).
-    | Background
+/// A callback that signed the browser in: the `Set-Cookie` value to answer with, and how
+/// the browser carried the sign-in (`SignInBy`, which the pending login kept), because that
+/// decides the answer.
+type SignedIn = { SetCookie : string; By : SignInBy }
 
 type Auth =
     { /// Complete the RP configuration after dynamic client registration: run OIDC
@@ -40,12 +37,12 @@ type Auth =
       /// The authenticated identity behind the request's cookie, when any: the subject
       /// plus the attribution the validated ID token carried.
       IdentityOf : IncomingMessage -> CookieIdentity option
-      /// Start a login: mint state + PKCE verifier, return the authorize URL.
-      /// None until `Configure` has completed.
+      /// Start a login: mint state + PKCE verifier, keep them with how the browser carries
+      /// the sign-in, and return the authorize URL. None until `Configure` has completed.
       BeginLogin : SignInBy -> Async<string option>
-      /// Handle the callback request URL. Ok = the `Set-Cookie` value to send with the
-      /// redirect back to `/`; Error = (status, message).
-      HandleCallback : string -> Async<Result<string, int * string>>
+      /// Handle the callback request URL. Ok = the cookie to set and how the sign-in was
+      /// begun; Error = (status, message).
+      HandleCallback : string -> Async<Result<SignedIn, int * string>>
       /// The issuer this session signs people in at: the Manager's public address. `None`
       /// until `Configure` has completed.
       Provider : unit -> string option
@@ -96,7 +93,7 @@ let create (sessionId: SessionId) (mount: string) (scheme: CookieScheme) : Auth 
                     let verifier = randomPKCECodeVerifier ()
                     let! challenge = calculatePKCECodeChallenge verifier |> Interop.awaitPromise
                     let state = randomState ()
-                    pendingLogins.Add state verifier
+                    pendingLogins.Add state { Verifier = verifier; By = by }
                     let url =
                         buildAuthorizationUrl
                             config
@@ -122,7 +119,7 @@ let create (sessionId: SessionId) (mount: string) (scheme: CookieScheme) : Auth 
                     | Some state ->
                       match pendingLogins.Take state with
                       | None -> return Error (400, "unknown or expired login. Reopen the session URL.")
-                      | Some verifier ->
+                      | Some login ->
                         try
                             // The certified client redeems the code AND validates the ID
                             // token (signature via the discovered JWKS, iss, aud, exp)
@@ -132,7 +129,7 @@ let create (sessionId: SessionId) (mount: string) (scheme: CookieScheme) : Auth 
                                     config
                                     (newUrlWithBase requestUrl redirectUri)
                                     (jsOptions<AuthorizationChecks> (fun c ->
-                                        c.pkceCodeVerifier <- verifier
+                                        c.pkceCodeVerifier <- login.Verifier
                                         c.expectedState <- state))
                                 |> Interop.awaitPromise
                             let claims = tokens.claims ()
@@ -153,7 +150,7 @@ let create (sessionId: SessionId) (mount: string) (scheme: CookieScheme) : Auth 
                                         { Subject = claims.sub
                                           DisplayName = displayName
                                           Attribution = attribution }
-                                return Ok (Cookies.set scheme cookieName mount cookieValue)
+                                return Ok { SetCookie = Cookies.set scheme cookieName mount cookieValue; By = login.By }
                         with e ->
                             return Error (401, sprintf "authorization failed: %s" e.Message)
             }

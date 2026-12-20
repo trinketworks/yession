@@ -172,6 +172,13 @@ let start
         res.writeHead (404, [ ResponseHeader.ContentType "text/plain"; ResponseHeader.CacheControl "no-store" ])
         res.``end`` "not found"
 
+    /// A sign-in asked for before the session has registered with its Manager, which has no
+    /// address to send it to (`SessionAuth.Auth.BeginLogin`). Unreachable in practice: the
+    /// session registers before it prints its readiness line.
+    let stillRegistering (res: ServerResponse) =
+        res.writeHead (503, [ ResponseHeader.ContentType "text/plain"; ResponseHeader.CacheControl "no-store" ])
+        res.``end`` "session is still registering with its manager"
+
     /// A request this route cannot act on, said in the answer rather than by failing inside
     /// the handler. The signalling POST is the one route whose body is a peer's, so it is
     /// the one that has to refuse.
@@ -461,13 +468,12 @@ let start
             | None -> notFound res
         | Some Login ->
             // Begin the authorization-code + PKCE dance: 302 to the Manager's authorize
-            // endpoint. A shell told 401 by `/me` asks here in the background first
-            // (`BackgroundSignIn`, below), and the Manager's `/open` sends a browser to the
-            // shell rather than here, so the shell is painted once. The BROWSER navigates
-            // here only where the background sign-in cannot finish, by renavigation from the
-            // shell. The cached shell itself never redirects, preserving offline reopen.
-            let inBackground =
-                (requestUrl req.url).search = "?" + Access.BackgroundSignIn.loginQuery
+            // endpoint. The Manager's `/open` sends a browser to the shell rather than here,
+            // and a shell told 401 by `/me` signs in in the background from the address that
+            // answer names (`BackgroundSignIn`), so the shell is painted once. The BROWSER
+            // navigates here only where the background sign-in cannot finish, by renavigation
+            // from the shell. The cached shell itself never redirects, preserving offline
+            // reopen.
             match auth with
             | None ->
                 res.writeHead (404, [ ResponseHeader.ContentType "text/plain"; ResponseHeader.CacheControl "no-store" ])
@@ -476,34 +482,17 @@ let start
             // restarted — the bounce would only mint the cookie it already carries, three
             // redirects later. `./` relative to `<mount>/login` is the shell, as `/callback`
             // spells it below.
-            //
-            // A page that signs in in the background asks for the same two answers as text
-            // (`BackgroundSignIn`): 204 where a redirect to the shell goes, and the authorize
-            // address in the body where a redirect to it goes. A page cannot read a redirect.
             | Some a when (a.IdentityOf req).IsSome ->
-                if inBackground then
-                    res.writeHead (204, [ ResponseHeader.CacheControl "no-store" ])
-                else
-                    res.writeHead (302, [ ResponseHeader.Location "./"; ResponseHeader.CacheControl "no-store" ])
+                res.writeHead (302, [ ResponseHeader.Location "./"; ResponseHeader.CacheControl "no-store" ])
                 res.``end`` ""
             | Some a ->
                 Async.StartImmediate (
                     async {
-                        match! a.BeginLogin (if inBackground then SessionAuth.SignInBy.Background else SessionAuth.SignInBy.Navigation) with
-                        | Some url when inBackground ->
-                            res.writeHead (
-                                200,
-                                [ ResponseHeader.ContentType "text/plain"; ResponseHeader.CacheControl "no-store" ])
-                            res.``end`` url
+                        match! a.BeginLogin SignInBy.Navigation with
                         | Some url ->
                             res.writeHead (302, [ ResponseHeader.Location url; ResponseHeader.CacheControl "no-store" ])
                             res.``end`` ""
-                        | None ->
-                            res.writeHead (
-                                503,
-                                [ ResponseHeader.ContentType "text/plain"
-                                  ResponseHeader.CacheControl "no-store" ])
-                            res.``end`` "session is still registering with its manager"
+                        | None -> stillRegistering res
                     })
         | Some Callback ->
             match auth with
@@ -514,14 +503,25 @@ let start
                 Async.StartImmediate (
                     async {
                         match! a.HandleCallback req.url with
-                        | Ok setCookie ->
+                        | Ok signedIn ->
+                            match signedIn.By with
                             // `./` relative to `<mount>/callback` is `<mount>/` — the shell,
                             // wherever this session is mounted, with no prefix to know.
-                            res.writeHead (
-                                302,
-                                [ ResponseHeader.Location "./"
-                                  ResponseHeader.SetCookie setCookie
-                                  ResponseHeader.CacheControl "no-store" ])
+                            | SignInBy.Navigation ->
+                                res.writeHead (
+                                    302,
+                                    [ ResponseHeader.Location "./"
+                                      ResponseHeader.SetCookie signedIn.SetCookie
+                                      ResponseHeader.CacheControl "no-store" ])
+                            // A page that signs in in the background is on the shell already,
+                            // and a fetch follows a redirect: `./` made it fetch the whole shell
+                            // again, for nothing, before it could ask `/me`. The cookie is the
+                            // answer.
+                            | SignInBy.Background ->
+                                res.writeHead (
+                                    204,
+                                    [ ResponseHeader.SetCookie signedIn.SetCookie
+                                      ResponseHeader.CacheControl "no-store" ])
                             res.``end`` ""
                         | Error (status, message) ->
                             res.writeHead (
@@ -535,8 +535,9 @@ let start
             // a peer token for the WebRTC `PeerHello` — cookies cannot ride the data
             // channel. The minted token CARRIES the cookie's attribution,
             // so the Manager-verified user reaches the event log without riding any
-            // peer-controlled frame. 401 tells the client to renavigate to `/login`; a
-            // network error (offline) tells it to stay on the cached shell and stores.
+            // peer-controlled frame. 401 tells the client to sign in, and names where
+            // (below); a network error (offline) tells it to stay on the cached shell and
+            // stores.
             //
             // `displayName` is the attributed user's real name (minted into the cookie
             // from the ID token's `name` claim — see `SessionAuth.create`), carried
@@ -560,9 +561,23 @@ let start
             | Some a ->
                 match a.IdentityOf req with
                 | Some identity -> respondMe identity.Subject identity.DisplayName identity.Attribution
+                // No sign-in for this launch. The answer begins one in the background and
+                // names the Manager's address for it (`MeRefusal`), because that is what the
+                // page asks next: asking `/login` for it cost the page one more round trip
+                // before the Manager's. A sign-in begun here and never finished is forgotten
+                // when it expires (`PendingLogins`).
                 | None ->
-                    res.writeHead (401, [ ResponseHeader.ContentType "text/plain"; ResponseHeader.CacheControl "no-store" ])
-                    res.``end`` "unauthorized"
+                    Async.StartImmediate (
+                        async {
+                            match! a.BeginLogin SignInBy.Background with
+                            | Some url ->
+                                res.writeHead (
+                                    401,
+                                    [ ResponseHeader.ContentType "application/json"
+                                      ResponseHeader.CacheControl "no-store" ])
+                                res.``end`` (MeRefusal.toJson { MeRefusal.Authorize = url })
+                            | None -> stillRegistering res
+                        })
         | Some (Claude _)
         | Some (GitHub _)
         | Some (Mcp _)

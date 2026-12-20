@@ -274,6 +274,13 @@ let private meProbeTests =
                 { PeerToken = "token"; Sub = "user-1"; Attributed = true; DisplayName = Some "Grace" }
             Expect.equal (MeProbe.ofJson (MeProbe.toJson answer)) (Ok answer) "the same answer"
 
+        // The 401's answer is the address a page signs in at in the background, so what is
+        // pinned is that the address arrives as it was sent, query and all.
+        testCase "a refusal reads back as the authorize address it named" <| fun () ->
+            let refusal : MeRefusal.Response =
+                { Authorize = "http://127.0.0.1:8321/authorize?client_id=c&state=s%2B1&response_mode=body" }
+            Expect.equal (MeRefusal.ofJson (MeRefusal.toJson refusal)) (Ok refusal) "the same address"
+
         // Unattributed access has no name to give, and saying so must not read back as a name
         // that is empty.
         testCase "an answer with no name reads back as no name" <| fun () ->
