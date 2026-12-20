@@ -184,6 +184,74 @@ let private egressTests =
             Expect.isSome (refusedTunnel "target.test" [] []) "nothing to dial"
     ]
 
+
+// --- cheap: the policy of a confined sandbox ------------------------------------------------
+
+let private policyOf (entries: string list) : EgressPolicy = EgressPolicy.ofEntries entries |> expect
+
+/// What the policy says of one address that `host` resolved to, with `own` as this host's.
+let private deniedTo (entries: string list) (host: string) (port: int) (own: string list) (address: string) =
+    EgressPolicy.denial (policyOf entries) host port own address
+
+let private policyTests =
+    testList "the policy of a confined sandbox" [
+        testCase "an entry is a name, a name under '*.', or an address, with an optional port" <| fun () ->
+            Expect.equal (EgressPolicy.entry "Docs.RS") (Ok (EgressEntry.Named ("docs.rs", None))) "a name, lower-cased"
+            Expect.equal (EgressPolicy.entry "*.python.org:443") (Ok (EgressEntry.Below ("python.org", Some 443))) "a name under '*.', at a port"
+            Expect.equal (EgressPolicy.entry "localhost:3000") (Ok (EgressEntry.Named ("localhost", Some 3000))) "localhost is a name"
+            Expect.isOk (EgressPolicy.entry "10.1.2.3:9418") "an IPv4 address"
+            Expect.isOk (EgressPolicy.entry "[::1]:8080") "an IPv6 address in brackets"
+        testCase "an entry that srt would refuse is refused" <| fun () ->
+            for raw in [ "*"; "*.com"; "https://docs.rs"; "docs.rs/path"; "nodot"; "docs.rs:0"; "docs.rs:65536"; "docs.rs:080"; "::1"; "*.*.example.com"; "a*.example.com" ] do
+                Expect.isError (EgressPolicy.entry raw) (sprintf "'%s' is refused" raw)
+        testCase "a name is allowed by its own entry, in any case, and at the port of the entry" <| fun () ->
+            let policy = policyOf [ "docs.rs"; "crates.io:443" ]
+            Expect.isTrue (EgressPolicy.admits policy "DOCS.rs" 8443) "a name with no port, at any port"
+            Expect.isTrue (EgressPolicy.admits policy "crates.io" 443) "a name at its port"
+            Expect.isFalse (EgressPolicy.admits policy "crates.io" 80) "and not at another port"
+            Expect.isFalse (EgressPolicy.admits policy "static.crates.io" 443) "a name allows no name below it"
+        testCase "an entry under '*.' allows each name below its name, and not its name" <| fun () ->
+            let policy = policyOf [ "*.python.org" ]
+            Expect.isTrue (EgressPolicy.admits policy "pypi.python.org" 443) "one label below"
+            Expect.isTrue (EgressPolicy.admits policy "a.b.python.org" 443) "two labels below"
+            Expect.isFalse (EgressPolicy.admits policy "python.org" 443) "the name itself"
+            Expect.isFalse (EgressPolicy.admits policy "notpython.org" 443) "a name that only ends with the same letters"
+        testCase "an address is allowed by an entry for that address and by nothing else" <| fun () ->
+            let policy = policyOf [ "*.example.com"; "127.0.0.1:9000"; "[::1]" ]
+            Expect.isTrue (EgressPolicy.admits policy "127.0.0.1" 9000) "the address at its port"
+            Expect.isFalse (EgressPolicy.admits policy "127.0.0.1" 9001) "not at another port"
+            Expect.isTrue (EgressPolicy.admits policy "[::1]" 22) "an IPv6 address, in brackets as a CONNECT names it"
+            Expect.isFalse (EgressPolicy.admits policy "10.0.0.1" 443) "no name entry allows an address"
+        testCase "an empty policy allows nothing" <| fun () ->
+            Expect.isFalse (EgressPolicy.admits (policyOf []) "docs.rs" 443) "nothing"
+        testCase "an allowed name may not resolve to loopback, link-local or a metadata address" <| fun () ->
+            let entries = [ "docs.rs" ]
+            Expect.equal (deniedTo entries "docs.rs" 443 [] "127.0.0.1") (Some "a loopback address") "loopback"
+            Expect.equal (deniedTo entries "docs.rs" 443 [] "::ffff:127.0.0.1") (Some "a loopback address") "loopback, in an IPv6 address"
+            Expect.equal (deniedTo entries "docs.rs" 443 [] "169.254.169.254") (Some "a link-local address") "the metadata address of most clouds"
+            Expect.equal (deniedTo entries "docs.rs" 443 [] "168.63.129.16") (Some "a cloud metadata address") "Azure's"
+            Expect.equal (deniedTo entries "docs.rs" 443 [] "0.0.0.0") (Some "an unspecified address") "unspecified"
+            Expect.equal (deniedTo entries "docs.rs" 443 [] "ff02::1") (Some "a multicast address") "multicast"
+        // srt lets a name of an intranet resolve to a private range. A policy that this proxy
+        // holds keeps that meaning.
+        testCase "an allowed name may resolve to a private range" <| fun () ->
+            Expect.isNone (deniedTo [ "cache.lan.example" ] "cache.lan.example" 443 [] "192.168.1.20") "RFC 1918"
+            Expect.isNone (deniedTo [ "home.tailnet.example" ] "home.tailnet.example" 443 [] "100.101.102.103") "CGNAT"
+        testCase "an allowed name may not resolve to an address of this host" <| fun () ->
+            Expect.equal (deniedTo [ "box.example" ] "box.example" 443 [ "203.0.113.7" ] "203.0.113.7") (Some "one of this host's addresses") "this host"
+        testCase "an address that an entry lists at the port is let, as the name's answer too" <| fun () ->
+            let entries = [ "box.example"; "203.0.113.7:9418" ]
+            Expect.isNone (deniedTo entries "box.example" 9418 [ "203.0.113.7" ] "203.0.113.7") "the listed address at its port"
+            Expect.isSome (deniedTo entries "box.example" 22 [ "203.0.113.7" ] "203.0.113.7") "and not at another port"
+        testCase "localhost resolves to loopback and to nothing else" <| fun () ->
+            Expect.isNone (deniedTo [ "localhost" ] "localhost" 3000 [] "127.0.0.1") "loopback"
+            Expect.equal (deniedTo [ "localhost" ] "localhost" 3000 [] "93.184.215.14") (Some "a non-loopback address") "an address on the internet"
+        testCase "a name is dialled at an address it may resolve to, and the others are said once each" <| fun () ->
+            let kept, whys = EgressPolicy.judge (policyOf [ "docs.rs" ]) "docs.rs" 443 [] [ "127.0.0.2"; "93.184.215.14"; "127.0.0.1"; "fe80::1" ]
+            Expect.equal kept [ "93.184.215.14" ] "the one address it may resolve to"
+            Expect.equal whys [ "a loopback address"; "a link-local address" ] "each reason once, in a fixed order"
+    ]
+
 // --- [Ports]: a real client, through a real proxy -------------------------------------------
 
 /// A stand-in for a provider's API: records the `authorization` of every request that
@@ -440,7 +508,8 @@ let private portsTests =
             let port = upstream.Origin.Substring (upstream.Origin.LastIndexOf ':' + 1)
             let judged : Egress =
                 { Resolve = fun _ -> async { return Ok [ "127.0.0.1" ] }
-                  Refuse = fun _ _ -> None }
+                  Refuse = fun _ _ -> None
+                  Own = fun () -> [] }
             do!
                 withProxyTo judged upstream (fun proxy ->
                     async {
@@ -721,6 +790,140 @@ let private portsTests =
                     })
         }
 
+        // A confined sandbox reaches what its policy allows through the door, and nothing else.
+        // The suite's upstream is on loopback, so its entry is the address at its port: srt's
+        // way to allow an address that a name could not resolve to.
+        testCaseAsync "a confined sandbox is tunnelled to a host its policy allows" <| async {
+            let! upstream = startUpstream ()
+            let port = upstream.Origin.Substring (upstream.Origin.LastIndexOf ':' + 1)
+            do!
+                withProxyTo Egress.internet upstream (fun proxy ->
+                    async {
+                        let capability = proxy.Confine admitted (policyOf [ sprintf "127.0.0.1:%s" port ])
+                        match! connectThrough proxy (Some capability) (sprintf "127.0.0.1:%s" port) with
+                        | Error e -> failwithf "the door did not answer: %s" e
+                        | Ok (status, raw) ->
+                            raw.destroy ()
+                            Expect.stringContains status "200" "tunnelled"
+                    })
+        }
+
+        testCaseAsync "a confined sandbox is refused a host its policy does not allow, in words" <| async {
+            let! upstream = startUpstream ()
+            do!
+                withProxy upstream (fun proxy ->
+                    async {
+                        let capability = proxy.Confine admitted (policyOf [ "docs.rs" ])
+                        match! connectThrough proxy (Some capability) "example.com:443" with
+                        | Error e -> failwithf "the door did not answer: %s" e
+                        | Ok (status, raw) ->
+                            raw.destroy ()
+                            Expect.stringContains status "403" "refused"
+                    })
+        }
+
+        // The name answers an address of this host and the suite's loopback upstream. The
+        // policy lists the loopback address at its port, so the door drops the first answer
+        // and dials the second.
+        testCaseAsync "a confined sandbox's allowed name is dialled at the address that was judged" <| async {
+            let! upstream = startUpstream ()
+            let port = upstream.Origin.Substring (upstream.Origin.LastIndexOf ':' + 1)
+            let judged : Egress =
+                { Resolve = fun _ -> async { return Ok [ "203.0.113.9"; "127.0.0.1" ] }
+                  Refuse = fun _ _ -> Some "a confined sandbox is judged by its policy alone"
+                  Own = fun () -> [ "203.0.113.9" ] }
+            do!
+                withProxyTo judged upstream (fun proxy ->
+                    async {
+                        let capability = proxy.Confine admitted (policyOf [ "box.example"; sprintf "127.0.0.1:%s" port ])
+                        match! connectThrough proxy (Some capability) (sprintf "box.example:%s" port) with
+                        | Error e -> failwithf "the door did not answer: %s" e
+                        | Ok (status, raw) ->
+                            raw.destroy ()
+                            Expect.stringContains status "200" "this host's address was dropped, and the listed one dialled"
+                    })
+        }
+
+        testCaseAsync "a confined sandbox's name that resolves only to this host is refused, saying why" <| async {
+            let! upstream = startUpstream ()
+            let judged : Egress =
+                { Resolve = fun _ -> async { return Ok [ "203.0.113.9" ] }
+                  Refuse = fun _ _ -> None
+                  Own = fun () -> [ "203.0.113.9" ] }
+            do!
+                withProxyTo judged upstream (fun proxy ->
+                    async {
+                        let capability = proxy.Confine admitted (policyOf [ "box.example" ])
+                        match! connectThrough proxy (Some capability) "box.example:443" with
+                        | Error e -> failwithf "the door did not answer: %s" e
+                        | Ok (status, raw) ->
+                            raw.destroy ()
+                            Expect.stringContains status "403" "refused"
+                    })
+        }
+
+        // A client sends plain HTTP to its proxy in absolute form. The door carries it for a
+        // confined sandbox, by its policy, and for no other sandbox.
+        testCaseAsync "a confined sandbox's plain HTTP is carried to a host its policy allows" <| async {
+            let! upstream = startUpstream ()
+            let target = upstream.Origin.Substring "http://".Length
+            do!
+                withProxyTo Egress.internet upstream (fun proxy ->
+                    async {
+                        let capability = proxy.Confine admitted (policyOf [ target ])
+                        let raw, credentials = dial proxy (Some capability)
+                        let! answer =
+                            Async.FromContinuations (fun (cont, _, _) ->
+                                let said = Text.StringBuilder ()
+                                raw.onError (fun error -> cont (Error (StreamError.describe error)))
+                                Readables.text raw (fun text -> said.Append text |> ignore)
+                                raw.onEnd (fun () -> cont (Ok (said.ToString ())))
+                                raw.writeText (
+                                    sprintf "GET %s/user HTTP/1.1\r\nHost: %s\r\n%sAuthorization: token own\r\nConnection: close\r\n\r\n" upstream.Origin target credentials
+                                ))
+                        match answer with
+                        | Error e -> failwithf "the door did not answer: %s" e
+                        | Ok text ->
+                            Expect.isTrue (text.StartsWith "HTTP/1.1 200") (sprintf "carried and answered: %s" text)
+                            Expect.equal (List.ofSeq upstream.Authorizations) [ Some "token own" ] "the client's own authorization, as it came"
+                    })
+        }
+
+        testCaseAsync "a container's plain HTTP is still refused" <| async {
+            let! upstream = startUpstream ()
+            do!
+                withProxy upstream (fun proxy ->
+                    async {
+                        let capability = proxy.Admit DockerBackend admitted |> expect
+                        let raw, credentials = dial proxy (Some capability)
+                        let! answer =
+                            Async.FromContinuations (fun (cont, _, _) ->
+                                let said = Text.StringBuilder ()
+                                raw.onError (fun error -> cont (Error (StreamError.describe error)))
+                                Readables.text raw (fun text -> said.Append text |> ignore)
+                                raw.onEnd (fun () -> cont (Ok (said.ToString ())))
+                                raw.writeText (sprintf "GET %s/user HTTP/1.1\r\nHost: x\r\n%sConnection: close\r\n\r\n" upstream.Origin credentials))
+                        match answer with
+                        | Error e -> failwithf "the door did not answer: %s" e
+                        | Ok text -> Expect.isTrue (text.StartsWith "HTTP/1.1 405") (sprintf "refused as before: %s" text)
+                        Expect.isEmpty upstream.Authorizations "nothing went up"
+                    })
+        }
+
+        // `Confine` makes the door the sandbox's way out. A sandbox that the door admitted
+        // first keeps its capability, so the proxy URL that the session gave it still works.
+        testCaseAsync "a sandbox the door admitted keeps its capability when it is confined" <| async {
+            let! upstream = startUpstream ()
+            do!
+                withProxy upstream (fun proxy ->
+                    async {
+                        let first = proxy.Admit SeatbeltBackend admitted |> expect
+                        let confined = proxy.Confine admitted (policyOf [ "docs.rs" ])
+                        Expect.equal confined first "the same capability"
+                        Expect.equal (proxy.Admit SeatbeltBackend admitted) (Ok first) "and asked again, the same"
+                    })
+        }
+
         // Whichever variable a tool reads its token from, it holds the same loan — and that
         // loan is what spends.
         testCaseAsync "every variable a block is lent holds one stand-in, and it spends as the lender" <| async {
@@ -742,5 +945,6 @@ let tests =
     testList "The credential proxy" [
         carryTests
         egressTests
+        policyTests
         Tag.needs "The credential proxy, driven by a client" [ Tag.Ports ] (fun () -> portsTests)
     ]
