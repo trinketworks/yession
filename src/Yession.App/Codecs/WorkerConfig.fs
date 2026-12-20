@@ -20,8 +20,8 @@ open Fable.BrowserExtras
 ///   arrived over the network after start-up would be a config the first event did not have.
 ///
 /// And it keeps the property the browser's update check depends on: `Build` is in the bytes, so
-/// a new build is a byte-different worker — the browser installs it, and `activate` drops every
-/// cache that is not this build's.
+/// a new build is a byte-different worker — the browser installs it, and `activate` lets go of
+/// what this worker's scope kept under any other build (`store`).
 module WorkerConfig =
 
     /// One build's worth of what the worker keeps. Every address is relative to the worker's
@@ -29,7 +29,7 @@ module WorkerConfig =
     /// them against `self.registration.scope`, so a path-mounted session keeps its own.
     [<RequireQualifiedAccess>]
     type Config =
-        { /// The asset set's digest. Names the cache, so one build's keep is one store.
+        { /// The asset set's digest. Names the store (`store`), so one build's keep is one store.
           Build: string
           /// The shell document's address.
           Shell: string
@@ -72,3 +72,35 @@ module WorkerConfig =
         match PageGlobal.tryGet carried with
         | Some json -> ofJson json
         | None -> Error "served without a config (the server puts one in front of the program)"
+
+    /// How a build from before stores were swept by entry named its store. Its worker, when it
+    /// starts, drops every store under this prefix but its own, and such a build still runs
+    /// wherever a session was started from one.
+    let private olderPrefix = "yession/shell/"
+
+    /// What every store `store` names starts with. Not `olderPrefix`, because an older build's
+    /// worker drops whatever is under that one. The space keeps it apart from the page's own
+    /// stores, which are `yession/` and then a session id or a host (`Yession.Browser.Browser`),
+    /// and neither of those can hold one.
+    let private storePrefix = "yession/service worker/"
+
+    /// The store a worker on `build` keeps in: what it precaches, and what it keeps on the way
+    /// past.
+    ///
+    /// One per BUILD, and shared by every scope on that build. Cache Storage belongs to the
+    /// origin, and a path-mounted deployment serves every session from one origin, each session
+    /// with a worker scoped to its own mount and on its own build. So no store belongs to one
+    /// worker. A worker that starts lets go of the ENTRIES it answers for in another build's
+    /// store, and drops a store only when nothing is left in it
+    /// (`Yession.Browser.ServiceWorker`). A worker that dropped every store but its own took the
+    /// offline open of every other session on the origin with it.
+    let store (build: string) : string = storePrefix + build
+
+    /// The store a worker on `build` keeps in, where that build is from before stores were swept
+    /// by entry.
+    let olderStore (build: string) : string = olderPrefix + build
+
+    /// Whether `name` is a store that some build's worker keeps in, this design's or the older one.
+    let isStore (name: string) : bool =
+        name.StartsWith (storePrefix, System.StringComparison.Ordinal)
+        || name.StartsWith (olderPrefix, System.StringComparison.Ordinal)

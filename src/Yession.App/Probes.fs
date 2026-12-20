@@ -780,7 +780,24 @@ module Probes =
           EncodeAnswer = Encode.bool
           DecodeAnswer = Decode.bool }
 
-    /// Whether the page has a service worker registration with an ACTIVE worker. Asked of
+    /// Keep a stand-in answer with this body at this address, in the store with this name. It is
+    /// what a worker on another build, or for another scope, would have left in a store on this
+    /// origin, laid down without running that worker. Answers whether it was kept.
+    let keepIn : Probe<(string * string) * string, bool> =
+        { Name = "__probeKeepIn"
+          EncodeAsk =
+            fun ((store, address), body) ->
+                Encode.list [ Encode.string store; Encode.string address; Encode.string body ]
+          DecodeAsk =
+            Decode.tuple3 Decode.string Decode.string Decode.string
+            |> Decode.map (fun (store, address, body) -> (store, address), body)
+          EncodeAnswer = Encode.bool
+          DecodeAnswer = Decode.bool }
+
+    /// Whether the page has a service worker registration with an ACTIVE worker that has
+    /// FINISHED activating. A registration's `active` is set when activation starts, before
+    /// the worker's `activate` handler has let go of other builds' stores, so a case that reads
+    /// the stores after `active` alone reads them in the middle of that. Asked of
     /// `getRegistration`, which answers at once, rather than `ready`, which never settles where
     /// no worker will activate.
     let workerActive : Probe<int, bool> =

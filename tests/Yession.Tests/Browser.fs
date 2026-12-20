@@ -8335,6 +8335,52 @@ let private offlineReopen (name: string) (make: IPage -> Async<unit>) (check: IP
                 mounted.Stop ()
         }
 
+// --- Sessions on one origin, on different builds -----------------------------------------
+// Cache Storage belongs to the ORIGIN, and a path-mounted deployment serves every session from
+// one origin. Each session has a worker scoped to its own mount, on the build its process runs.
+// A worker that dropped every store but its own build's when it started took the kept shell of
+// every other session on the origin with it, and those sessions no longer opened offline.
+//
+// A case lays down what another worker would have left on the origin, from a page of the
+// origin that registers no worker, before the session's own worker exists. Then it opens the
+// session, waits for the worker to finish starting, and reads the store again.
+
+/// The body of every stand-in a case lays down. No shell or asset says it.
+let private keptByAnotherWorker = "kept by a worker this case did not run"
+
+/// Lay down a stand-in at `address` (relative to the session's public address) in the store
+/// called `store`. Then open the session, let its worker finish starting, and give `expect`
+/// whether the store still holds the stand-in.
+let private activatingOver (name: string) (store: string) (address: string) (expect: bool -> unit) =
+    testCaseAsync name <|
+        async {
+            let mounted = startMounted (fun _ -> false)
+            try
+                do! withContexts (fun contexts -> async {
+                    let! page = contexts.Page None
+                    page.SetDefaultTimeout 20000.0f
+                    let evidence = watching page
+                    do! reporting name page evidence <| async {
+                    // The origin's root is no route of the session's: it answers 404, and
+                    // registers no worker.
+                    let! _ = await (page.GotoAsync (mounted.Proxy.At "/"))
+                    let at = Uri(Uri(mounted.PublicUrl), address).AbsoluteUri
+                    let! laid = Probe.ask page Yession.App.Probes.keepIn ((store, at), keptByAnotherWorker)
+                    Expect.isTrue laid "the stand-in is kept before the session opens"
+                    let! _ = await (page.GotoAsync mounted.PublicUrl)
+                    do! waitConnected page
+                    do! Wait.until "the service worker to be active" (fun () -> Probe.ask page Yession.App.Probes.workerActive 0) id
+                    let! still = Probe.ask page Yession.App.Probes.kept ((store, keptByAnotherWorker), false)
+                    expect still
+                    }
+                })
+            finally
+                mounted.Stop ()
+        }
+
+/// Where another session on the same origin keeps its shell.
+let private anotherSession = "../another-session/"
+
 // One case at a time (`BrowserRunner`): every case boots its deployment in `mountDataDir`, so
 // two at once would boot into one directory.
 let mountedTests =
@@ -8650,6 +8696,26 @@ let mountedTests =
                     // behind them, which is what a store read before the network buys.
                     do! terminalPrinted "the terminal output to come back offline" page
                 }))
+
+        activatingOver
+            "a worker that starts leaves another session's kept shell on the origin"
+            (WorkerConfig.store "another-build")
+            anotherSession
+            (fun still -> Expect.isTrue still "the other session's shell is still kept")
+
+        // A session still on a build from before stores were swept by entry names its store the
+        // older way, and its worker still runs.
+        activatingOver
+            "a worker that starts leaves a session on an older build its kept shell"
+            (WorkerConfig.olderStore "an-older-build")
+            anotherSession
+            (fun still -> Expect.isTrue still "the older session's shell is still kept")
+
+        activatingOver
+            "a worker that starts lets go of what its own session kept under another build"
+            (WorkerConfig.store "another-build")
+            "./"
+            (fun still -> Expect.isFalse still "this session's shell under the other build is let go")
     ]
 
 // --- Spawning a piece of a deployment ----------------------------------------------------

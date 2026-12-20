@@ -707,6 +707,12 @@ The last section holds trust boundaries as sharp as the first section's.
   gets wrong. The worker needs a secure context, so a session on plain HTTP at a non-loopback
   address cannot open cold. There, the settings pane names the missing capability and the flag
   that restores it.
+- **A deleted session's kept shell stays in the browser** (Plan 20). Cache Storage belongs to
+  the origin, and on a path-mounted origin every session's worker keeps in a store shared by
+  build. A worker that starts lets go only of what its own scope kept under other builds, so
+  every other session on the origin keeps its offline open. A deleted session has no worker
+  left to let go of its entries. They stay until the browser evicts the origin's storage or
+  someone clears it.
 - **Nothing measures whether the history store holds.** `storage.persist()` is a request, not a
   guarantee. Chrome grants it for an engaged site. Safari grants it essentially only for an
   installed app, and caps script-writable storage at seven days without user interaction. So the

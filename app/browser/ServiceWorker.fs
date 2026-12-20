@@ -44,13 +44,10 @@ let private config =
     | Ok config -> config
     | Error reason -> failwithf "yession/sw: %s" reason
 
-/// Every store this worker has ever made starts with this, and only the current build's is
-/// called exactly `cacheName`.
-let private cachePrefix = "yession/shell/"
-
-/// `Build` names the cache, so a new build is a byte-different worker: the browser installs
-/// it, and `activate` drops every cache that is not this build's.
-let private cacheName = cachePrefix + config.Build
+/// `Build` names the store, so a new build is a byte-different worker: the browser installs
+/// it, and `activate` lets go of what this scope kept under any other build. The store is
+/// shared with every other scope on this origin that runs this build (`WorkerConfig.store`).
+let private cacheName = WorkerConfig.store config.Build
 
 /// A relative address from the config, resolved against where this worker is registered.
 let private inScope (relative: string) =
@@ -89,17 +86,6 @@ scope.onInstall (fun event ->
             do! scope.skipWaiting ()
         }))
 
-scope.onActivate (fun event ->
-    event.waitUntil (
-        promise {
-            let! names = scope.caches.names ()
-            for name in names do
-                if name.StartsWith (cachePrefix, StringComparison.Ordinal) && name <> cacheName then
-                    let! _ = scope.caches.drop name
-                    ()
-            do! scope.clients.claim ()
-        }))
-
 /// The shell, and ONLY the shell. A session's other navigations are the sign-in bounce
 /// (`/login`, `/callback`), and inside a worker a navigation request carries
 /// `redirect: 'manual'` — so fetching one returns an opaque redirect, whose `status` is 0 and
@@ -108,6 +94,41 @@ scope.onActivate (fun event ->
 /// touching them: they are the one part of this surface that MUST reach the network.
 let private isShell (asked: string) =
     Urls.origin asked = Urls.origin shell && Urls.pathname asked = Urls.pathname shell
+
+/// A fingerprinted asset of this scope.
+let private isAsset (asked: string) = asked.StartsWith (assets, StringComparison.Ordinal)
+
+/// Let go of what this scope kept in the store called `name`, and nothing else: the entries
+/// this worker answers for (`isShell`, `isAsset`). Then drop the store if nothing is left in it.
+///
+/// Not the whole store, because Cache Storage belongs to the ORIGIN, and in a path-mounted
+/// deployment every session on it has its own worker on its own build. A store this scope left
+/// behind can hold another session's entries, and that session may still run that build. It
+/// reads them for its offline open. The same holds for a store named by an older build
+/// (`WorkerConfig.olderStore`), whose worker still runs wherever its session does.
+let private release (name: string) : JS.Promise<unit> =
+    promise {
+        let! store = scope.caches.openStore name
+        let! kept = store.keys ()
+        for request in kept do
+            if isShell request.url || isAsset request.url then
+                let! _ = store.drop request.url
+                ()
+        let! left = store.keys ()
+        if Array.isEmpty left then
+            let! _ = scope.caches.drop name
+            ()
+    }
+
+scope.onActivate (fun event ->
+    event.waitUntil (
+        promise {
+            let! names = scope.caches.names ()
+            for name in names do
+                if WorkerConfig.isStore name && name <> cacheName then
+                    do! release name
+            do! scope.clients.claim ()
+        }))
 
 /// Keep a good answer under `request` on its way to the page, and hand it on.
 let private keepAnswer (request: RequestInfo) (response: Response) : JS.Promise<Response> =
@@ -199,5 +220,5 @@ scope.onFetch (fun event ->
         let url = request.url
         if ServiceWorkerScope.isNavigation request && isShell url then
             event.respondWith (shellFirst event)
-        elif url.StartsWith (assets, StringComparison.Ordinal) then
+        elif isAsset url then
             event.respondWith (assetFirst request))

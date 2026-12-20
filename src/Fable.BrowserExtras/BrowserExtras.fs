@@ -625,6 +625,10 @@ module CacheStorage =
         [<Emit("$0.put($1, $2)")>]
         abstract keep : request: Fetch.Types.RequestInfo * response: Fetch.Types.Response -> JS.Promise<unit>
 
+        /// Drop the answer kept for `url`, answering whether there was one.
+        [<Emit("$0.delete($1)")>]
+        abstract drop : url: string -> JS.Promise<bool>
+
     /// The page's named stores.
     [<AllowNullLiteral>]
     type Stores =
