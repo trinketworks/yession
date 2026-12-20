@@ -214,7 +214,9 @@ module Prompting =
           TurnActor : Principal
           /// The turn person's own connections, and whether each works while they are away.
           /// Nobody else's.
-          OwnConnections : OwnConnection list }
+          OwnConnections : OwnConnection list
+          /// Whether the agent is in plan mode, as the log says at the start of the turn.
+          Planning : bool }
 
     /// When a rule applies. Closed: a new condition is a case here and a line in `holds`.
     /// Only conditions some rule uses are here. Add one when a rule needs it.
@@ -237,6 +239,8 @@ module Prompting =
         | HasForeignTools
         /// The person whose turn it is has connections of their own.
         | HasOwnConnections
+        /// The agent started plan mode and has not ended it.
+        | Planning
 
     /// Where in the system prompt a rule's text goes. `Stable` is before the cache boundary
     /// and the same for every turn on every host; `Dynamic` is after it, and may vary.
@@ -294,6 +298,7 @@ module Prompting =
         | Condition.HasRepos -> not (List.isEmpty context.Repos)
         | Condition.HasForeignTools -> context.Tools |> List.exists (fun tool -> tool.Foreign)
         | Condition.HasOwnConnections -> not (List.isEmpty context.OwnConnections)
+        | Condition.Planning -> context.Planning
 
     // --- what the turn's message is made of ----------------------------------------------
 
@@ -567,11 +572,13 @@ module Prompting =
         let repoNotes = Rule.Turn ("repo-notes", Condition.HasRepoNotes, repoNotesText >> Some)
         let skillsMenu = Rule.Turn ("skills-menu", Condition.HasSkills, skillsText >> Some)
         let connections = Rule.Turn ("connections", Condition.HasOwnConnections, connectionsText >> Some)
+        /// Every turn while plan mode is on, because the tool that started it said so once.
+        let planning = Rule.Turn ("planning", Condition.Planning, fun _ -> Some PlanGate.workflow)
         let ask = Rule.Turn ("ask", Condition.Asked, askText)
         let wake = Rule.Turn ("wake", Condition.Woken, wakeText)
 
         let rules : Rule list =
-            (sections |> List.map section) @ [ operator; clock; conversation; terminals; repoNotes; skillsMenu; connections; ask; wake ]
+            (sections |> List.map section) @ [ operator; clock; conversation; terminals; repoNotes; skillsMenu; connections; planning; ask; wake ]
 
     /// Claude Code's prompt architecture over this product's rules. The product sections, and
     /// Claude Code's rule to look at a UI change (`looking`), are the prefix every turn on
@@ -593,13 +600,15 @@ module Prompting =
         let skillsMenu = Rule.Turn ("skills-menu", Condition.HasSkills, reminding skillsText)
         let connections = Rule.Turn ("connections", Condition.HasOwnConnections, reminding connectionsText)
         let terminals = Rule.Turn ("terminals", Condition.HasTerminalActivity, reminding terminalActivity)
+        /// Claude Code's "Plan mode is active" reminder: every turn while plan mode is on.
+        let planning = Rule.Turn ("planning", Condition.Planning, reminding (fun _ -> PlanGate.workflow))
         let conversation = Rule.Turn ("conversation", Condition.Always, conversationText >> Some)
         let ask = Rule.Turn ("ask", Condition.Asked, askText)
         let wake = Rule.Turn ("wake", Condition.Woken, wakeText)
 
         let rules : Rule list =
             (sections |> List.map section)
-            @ [ looking; foreignTools; operator; clock; repos; repoNotes; skillsMenu; connections; terminals; conversation; ask; wake ]
+            @ [ looking; foreignTools; operator; clock; repos; repoNotes; skillsMenu; connections; terminals; planning; conversation; ask; wake ]
 
     /// Every strategy's rules. The one place a new strategy has to be named.
     let rulesOf (strategy: PromptStrategy) : Rule list =
@@ -658,7 +667,8 @@ module Prompting =
           Guidance = guidance
           Tools = tools
           TurnActor = pack.TurnActor
-          OwnConnections = pack.OwnConnections }
+          OwnConnections = pack.OwnConnections
+          Planning = pack.Planning }
 
     /// What the runner calls: the turn's plan, from what it was handed, what this host's
     /// operator wrote (the guidance, and the strategy that plans the turn), and the registry

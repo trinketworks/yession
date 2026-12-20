@@ -109,6 +109,8 @@ module AgentTurn =
         // is built, so the pack names the connections of the person it runs for and no one
         // else's.
         (ownConnectionsOf: Principal -> OwnConnection list)
+        // Whether the agent is in plan mode, folded by the caller from the same page.
+        (planning: bool)
         (trigger: TurnTrigger)
         : Async<unit> =
         async {
@@ -175,7 +177,8 @@ module AgentTurn =
                       Now = now
                       History = history
                       People = people
-                      OwnConnections = ownConnectionsOf turnActor }
+                      OwnConnections = ownConnectionsOf turnActor
+                      Planning = planning }
                 do! append (AgentContextBuilt { AgentTurnId = turnId; MessageCount = List.length conversation })
 
                 // Where one message ends and the next begins, decided from the stream alone.
