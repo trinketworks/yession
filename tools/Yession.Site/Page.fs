@@ -195,7 +195,7 @@ let private draftText : TemplateResult =
 /// was said, and what came first goes up under the head as the conversation grows.
 let private note (from: float) (message: Note) : TemplateResult =
     html $"""
-<div class="msg only-moving" data-m style="{motion "enter" from 0.15}">
+<div class="msg" data-m style="{motion "enter" from 0.15}">
   <div class="who">{avatar message.From}{message.From.Name}</div>
   <p><b class="{seat message.To}">@{message.To.Name}</b> {message.Text}</p>
 </div>"""
@@ -207,7 +207,8 @@ let private terminalLine (index: int) (line: Line) : TemplateResult =
     | Line.Passed text -> html $"""<div class="out" data-m style="{motion "in" from 0.05}">  <span class="ok">ok</span> {text}</div>"""
 
 /// The session the four chats become, with everything the story shows in it. At rest it is
-/// the session after the story: the prompt sent, the question answered, the terminal open.
+/// the session after the story: the two messages between teammates, the prompt sent, the
+/// question answered, the terminal open.
 let private session : TemplateResult =
     let notes = notes |> List.mapi (fun index message -> note (3.08 + 0.22 * float index) message)
     html $"""
