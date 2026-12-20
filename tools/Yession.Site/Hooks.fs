@@ -33,9 +33,6 @@ let prompt = "data-prompt"
 /// On a copy control: what it says once it has copied.
 let copied = "data-copied"
 
-/// On a copy control while it says so. The program sets it, so it is on no element at rest.
-let said = "data-said"
-
 /// The hero's question. Its value-carrying sibling `first` is the word its author types
 /// before the editor replaces it.
 let question = "data-question"

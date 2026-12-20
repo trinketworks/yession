@@ -159,7 +159,7 @@ let features = [ writeTogether; talk; asks; terminal ]
 /// whose account a turn ran on.
 let subscription =
     { Title = "Your subscription, not tokens."
-      Line = "Each person connects the Claude plan they already pay for. An API key works too. On a team setup, a turn runs on the account of whoever asked." }
+      Line = "Each person connects the Claude plan they already pay for. An API key works too, if you would rather pay by the token. On a team setup, a turn runs on the account of whoever asked." }
 
 // --- The session on the stage ---------------------------------------------------------------
 
@@ -233,7 +233,7 @@ let agentOutput =
     [ Line.Plain "reports export"
       Line.Passed "admins see Export in the menu"
       Line.Passed "members do not"
-      Line.Passed "the file holds the current filter" ]
+      Line.Passed "the file keeps the filter" ]
 
 let personCommand = "$ git diff --stat"
 let personOutput = " 3 files changed, 84 insertions(+)"
@@ -245,7 +245,6 @@ let personOutput = " 3 files changed, 84 insertions(+)"
 type Standing =
     | Today
     | Soon
-    | Later
 
 type Support = { What: string; Standing: Standing }
 
@@ -255,8 +254,7 @@ let agents =
 
 let hosting =
     [ { What = "Your machine"; Standing = Standing.Today }
-      { What = "Tailscale, for a team"; Standing = Standing.Today }
-      { What = "More hosting"; Standing = Standing.Later } ]
+      { What = "Tailscale, for a team"; Standing = Standing.Today } ]
 
 let agentsHeading = "The agent"
 let hostingHeading = "Where it runs"

@@ -64,8 +64,11 @@ img{display:block}
   /* Display steps: above the product's ramp, for this page only. The first is a share of the
      measure, so a line of the question ends on the eighth column at any width. The second is
      set from the first so that the answer is as wide as that line: three lines, one measure,
-     which the sentence and the prompt under them keep. */
-  --display-1:max(2.5rem,var(--measure)*.0892);
+     which the sentence and the prompt under them keep. On a short screen the height caps it,
+     so the prompt and its control stay in the first screen: that matters more than where a
+     line ends. On a phone the floor is the size at which the question's longer line still
+     fits the draft, so the question stays on its two lines. */
+  --display-1:max(min(2.5rem,(100vw - 5rem)/7.7),min(var(--measure)*.0892,11.5vh));
   --display-2:calc(var(--display-1)*.7);
   --display-3:clamp(1.625rem,3vw,2.5rem);
 }
@@ -108,15 +111,16 @@ img{display:block}
 .flag{position:relative;display:inline-block;width:0;height:1.05em;vertical-align:-.16em}
 .flag::before{content:'';position:absolute;inset:0 auto 0 0;width:2px;background:var(--c)}
 .flag[hidden]{display:none}
-.flag b{position:absolute;left:0;bottom:100%;background:var(--c);color:#000;font:400 max(.6875rem,.19em)/1.35 var(--font-human);padding:0 .45em;white-space:nowrap}
+/* The name stands a little way down its caret, clear of the feet of the line above. */
+.flag b{position:absolute;left:0;bottom:calc(100% - .35em);background:var(--c);color:#000;font:400 max(.6875rem,.19em)/1.35 var(--font-human);padding:0 .45em;white-space:nowrap}
 .sel,[data-selected]{background:color-mix(in oklab,var(--c) 32%,transparent);color:inherit}
 
 /* --- The hero -------------------------------------------------------------------------- */
-.hero{position:relative;overflow:clip;min-height:calc(100svh - 3rem - 1px);display:flex;flex-direction:column;justify-content:center;padding-block:clamp(2.5rem,8vh,5rem)}
+.hero{position:relative;overflow:clip;min-height:calc(100svh - 3rem - 1px);display:flex;flex-direction:column;justify-content:center;padding-block:clamp(1rem,16vh - 4.5rem,5rem)}
 .hero>.wrap{position:relative}
 .draft{background:var(--color-panel);border-top:2px solid var(--color-edge)}
 .draft.meet{border-image:linear-gradient(90deg,var(--color-blue),var(--color-green)) 1}
-.hero .draft{padding-block:clamp(1.5rem,3.4vw,2.5rem);padding-right:clamp(1rem,3vw,2.5rem)}
+.hero .draft{padding-block:clamp(1rem,min(max(3.4vw,1.5rem),4.5vh),2.5rem);padding-right:clamp(1rem,3vw,2.5rem)}
 /* The question keeps the line break its copy gives it (`Content.question`). */
 .q{font:350 var(--display-1)/1.1 var(--font-human);line-height:round(nearest,1.1em,var(--line));letter-spacing:var(--tracking-display);white-space:pre-line;min-height:2lh}
 .answer{position:relative;margin-top:clamp(1.5rem,4vh,2.5rem);font:200 var(--display-2)/1.2 var(--font-ui);line-height:round(nearest,1.2em,var(--line));letter-spacing:var(--tracking-wordmark)}
@@ -134,9 +138,12 @@ img{display:block}
 .copy{flex:none;display:flex;align-items:flex-start;background:var(--color-blue);color:#000;padding:.75rem 1.75rem;line-height:1.5rem;min-height:3rem;transition:background-color .15s,rotate .12s var(--ease-out)}
 .copy:hover{background:color-mix(in oklab,var(--color-blue),#fff 15%)}
 .copy:active{rotate:-1deg}
-.copy[data-said]{background:var(--color-green)}
 .note{font:400 .8125rem/1.5rem var(--font-ui);color:var(--color-ink-dim);margin-top:.5rem}
+/* Its link grows to the touch target, and the line it is in does not. */
+.note a{padding-block:.8125rem}
 @media (max-width:60rem){.lede,.act{grid-column:1/-1}}
+/* A short phone sets the sentence tighter, to keep the control in the first screen. */
+@media (max-width:35rem) and (max-height:36rem){.lede{line-height:1.5rem}}
 @media (max-width:35rem){.cta{flex-direction:column}.prompt{border-right:1px solid var(--color-edge);border-bottom:0}.copy{padding-left:var(--gutter)}}
 
 /* The mark, drawn in lines: the cube that is the agent, and the two panels that are the
@@ -166,8 +173,9 @@ img{display:block}
 .laser-box i:nth-child(n+5){width:calc(var(--u)*var(--w));height:calc(var(--u)*var(--d));margin:calc(var(--u)*var(--d)/-2) 0 0 calc(var(--u)*var(--w)/-2)}
 .laser-box i:nth-child(5){transform:rotateX(90deg) translateZ(calc(var(--u)*var(--h3)/2))}
 .laser-box i:nth-child(6){transform:rotateX(-90deg) translateZ(calc(var(--u)*var(--h3)/2))}
-/* On a narrow screen there are no free columns, so the mark sits lower, clear of the words. */
-@media (max-width:60rem){.laser{--u:clamp(7rem,30vw,12rem);opacity:.3;right:calc(var(--u)*.3);bottom:calc(var(--u)*-.35)}}
+/* On a narrow screen the words take every column, and a line of the mark would cross them:
+   it is not drawn. */
+@media (max-width:60rem){.laser{display:none}}
 @media (max-height:32rem){.laser{--u:7rem}}
 
 /* --- The story: four chats become one session, then the session shows what it does ----
@@ -178,13 +186,12 @@ img{display:block}
 .story{--p:1;--b:calc(var(--p)*6);padding-block:4rem}
 .captions{display:none}
 .steps{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:2rem var(--gap);margin-top:3rem}
-.steps li{grid-column:span 3}
+.steps li{grid-column:span 6}
 .steps h3{font:300 1.1875rem/1.5rem var(--font-ui)}
 .steps p{color:var(--color-ink-dim);margin-top:.5rem}
 .intro h2,.cap h3{font:200 var(--display-3)/1.2 var(--font-ui);line-height:round(nearest,1.2em,var(--line));letter-spacing:var(--tracking-wordmark);text-wrap:balance}
 .intro p,.cap p{color:var(--color-ink-dim);font:300 clamp(1rem,1.4vw,1.1875rem)/1.5rem var(--font-ui);margin-top:.5rem;max-width:calc(10*var(--step) - var(--gap));text-wrap:pretty}
 .intro{margin-bottom:2rem}
-@media (max-width:60rem){.steps li{grid-column:span 6}}
 @media (max-width:47.5rem){.intro p,.cap p{max-width:none}}
 @media (max-width:35rem){.steps li{grid-column:1/-1}}
 
@@ -207,18 +214,20 @@ img{display:block}
 .session>.side{grid-column:1;grid-row:1}
 .session>.main{grid-column:2;grid-row:1}
 .side{background:var(--color-panel);border-right:1px solid var(--color-hair);padding:1rem var(--gap) 1rem calc(var(--gutter) - 1px);position:relative;min-width:0}
-.side .caps{color:var(--color-ink-dim);display:block;margin-bottom:.75rem}
+.side .caps{color:var(--color-ink-dim);display:block;margin-bottom:.75rem;white-space:nowrap}
 .people li{display:flex;align-items:center;min-height:2rem;font:400 .9375rem/1.5rem var(--font-ui)}
 .people .st{margin-left:auto;padding-left:.5rem;color:var(--color-ink-dim);font:400 .75rem/1rem var(--font-ui)}
 .people .agentrow{color:var(--color-ink-dim)}
 
-/* Its title and its words start on the fourth column, with room left of them for an avatar to hang. */
-.main{--inset:calc(var(--gap) + var(--step));position:relative;display:grid;grid-template-rows:2.75rem minmax(0,1fr);min-width:0}
+/* Its title and its words start on the fourth column, with room left of them for an avatar to
+   hang. `--aside` is the room the terminal takes: the words end before it, and the draft's
+   surface runs on under it. */
+.main{--inset:calc(var(--gap) + var(--step));--aside:calc(4*var(--step));position:relative;display:grid;grid-template-rows:2.75rem minmax(0,1fr);min-width:0}
 .head{display:flex;align-items:baseline;gap:.75rem;padding:calc(.5rem - 1px) var(--gap) .5rem var(--inset);border-bottom:1px solid var(--color-hair);white-space:nowrap;overflow:hidden}
 .head b{font:300 1.1875rem/1.75rem var(--font-ui)}
 .head code{font:400 .6875rem/1rem var(--font-terminal);color:var(--color-ink-dim)}
 .body{position:relative;min-height:0;overflow:hidden}
-.conv{position:absolute;inset:0 calc(4*var(--step)) 0 0;display:flex;flex-direction:column;justify-content:flex-end;padding:0 var(--gap) 0 var(--inset)}
+.conv{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:flex-end;padding:0 calc(var(--aside) + var(--gap)) 0 var(--inset)}
 /* A message is clipped as it comes, so its box reaches left to take in the avatar that hangs. */
 .msgs{display:flex;flex-direction:column;justify-content:flex-end;min-height:0;overflow:hidden;margin-left:calc(var(--hang)*-1);padding:0 0 1rem var(--hang)}
 .msg{margin-left:calc(var(--hang)*-1);padding:1rem 0 0 var(--hang);overflow:hidden;flex:none}
@@ -233,15 +242,16 @@ img{display:block}
 .asks .opt.on{background:var(--color-surface-2);border-color:var(--color-ink-dim)}
 .asks .by{display:flex;align-items:center;gap:.5rem;margin-top:.5rem;font:400 .8125rem/1.5rem var(--font-ui);color:var(--color-ink-dim)}
 .asks .by .av{width:.875rem;height:.875rem}
-.session .draft{margin-inline:calc(var(--inset)*-1) calc(var(--gap)*-1);padding:.75rem var(--gap) 1rem var(--inset);position:relative;min-height:5.75rem}
+.session .draft{margin-inline:calc(var(--inset)*-1) calc(var(--aside)*-1 - var(--gap));padding:.75rem calc(var(--aside) + var(--gap)) 1rem var(--inset);position:relative;min-height:5.75rem}
 .session .draft .caps{color:var(--color-ink-dim)}
+.session .flag b{bottom:calc(100% - .55em)}
 .session .draft .text{display:none;font:350 1.0625rem/1.75rem var(--font-human);margin-top:.25rem}
 .session .draft .ph{display:block;font:350 1.0625rem/1.75rem var(--font-human);margin-top:.25rem;color:var(--color-ink-faint)}
 .session .draft .by0{display:none}
 .add{display:inline}
 .nb{white-space:nowrap}
 /* The terminal takes the last four columns, and its lines start on the ninth. */
-.term{position:absolute;inset:0 0 0 auto;width:calc(4*var(--step));border-left:1px solid var(--color-hair);background:color-mix(in oklab,var(--color-panel) 50%,var(--color-surface));font:400 .75rem/1.25rem var(--font-terminal)}
+.term{position:absolute;inset:0 0 0 auto;width:var(--aside);border-left:1px solid var(--color-hair);background:color-mix(in oklab,var(--color-panel) 50%,var(--color-surface));font:400 .75rem/1.25rem var(--font-terminal)}
 .term .tab{height:2.5rem;border-bottom:1px solid var(--color-hair);display:flex;align-items:center;gap:.5rem;padding:0 var(--gap);font:400 .8125rem/1.25rem var(--font-ui)}
 .term .tab::after{content:'';width:6px;height:6px;border-radius:50%;background:var(--color-green)}
 /* Its margin is one gap wide, so the mark that hangs in it is a small one. */
@@ -253,10 +263,10 @@ img{display:block}
 /* Pieces only the moving page draws. */
 .frame,.rim,.sidebg,.only-moving{display:none}
 
-/* A phone has the rail and no columns. At rest the session is as tall as what it holds: the
-   conversation, then the terminal under it. */
-@media (max-width:47.5rem){
-  .box{--av:1rem}
+/* A screen too narrow for the session's three parts side by side stacks them: the roster, the
+   conversation, then the terminal under it. At rest the session is as tall as what it holds. */
+@media (max-width:47.5rem){.box{--av:1rem}}
+@media (max-width:64rem){
   .before{grid-template-columns:1fr 1fr;gap:.5rem}
   .card{padding:.75rem .75rem .875rem calc(var(--gutter) - 1px)}
   .reply code{display:none}
@@ -267,10 +277,10 @@ img{display:block}
   .people{display:flex;flex-wrap:wrap;gap:0 calc(.75rem + var(--hang))}
   .people li{min-height:1.75rem;font-size:.8125rem}
   .people .st{display:none}
-  .main{--inset:calc(var(--gutter) - 1px)}
+  .main{--inset:calc(var(--gutter) - 1px);--aside:0px}
   .body{overflow:visible}
-  .conv{position:static;padding-right:1rem}
-  .session .draft{margin-right:-1rem;padding-right:1rem;min-height:4.5rem}
+  .conv{position:static}
+  .session .draft{min-height:4.5rem}
   .term{position:static;width:auto;border-left:0;border-top:1px solid var(--color-hair);padding-bottom:1rem}
   .term .tab,.blk{padding-left:calc(var(--gutter) - 1px)}
 }
@@ -285,8 +295,10 @@ img{display:block}
 .facts h3{font:600 .6875rem/1rem var(--font-ui);letter-spacing:var(--tracking-caps);text-transform:uppercase;color:var(--color-ink-dim);margin-bottom:1rem}
 .facts li{display:flex;align-items:baseline;gap:1rem;border-top:1px solid var(--color-hair);padding-block:calc(.25rem - .5px)}
 .facts li span:last-child{margin-left:auto;font:600 .6875rem/1.5rem var(--font-ui);letter-spacing:var(--tracking-caps);text-transform:uppercase;display:inline-flex;align-items:center;gap:6px;color:var(--color-ink-dim)}
+/* A status leads with a mark: a dot for what is here, an empty ring for what is not yet. */
+.facts li span:last-child::before{content:'';width:6px;height:6px;border-radius:50%;border:1px solid currentColor}
 .facts li span.live{color:var(--color-green)}
-.facts li .live::before{content:'';width:6px;height:6px;border-radius:50%;background:currentColor}
+.facts li .live::before{background:currentColor}
 .facts p{color:var(--color-ink-dim);border-top:1px solid var(--color-hair);padding-top:calc(.25rem - 1px)}
 @media (max-width:60rem){.facts>div{grid-column:span 6}}
 @media (max-width:35rem){.facts>div{grid-column:1/-1}}
@@ -345,7 +357,7 @@ html.moving .intro,html.moving .steps{position:absolute;width:1px;height:1px;ove
    it, so the stage and the heading stay where they are from beat to beat. */
 html.moving .captions{display:block;position:relative;height:6.5rem}
 html.moving .cap{position:absolute;inset:0 0 auto 0}
-html.moving .before{position:absolute;inset:0;margin:0;z-index:2;align-content:center}
+html.moving .before{position:absolute;inset:0;margin:0;z-index:2;align-content:center;align-content:safe center}
 html.moving .card{border-color:transparent}
 html.moving .card .who{visibility:hidden}
 html.moving .frame{display:block;position:absolute;inset:-1px;border:1px solid var(--color-hair)}
@@ -381,13 +393,13 @@ html.measuring [data-m]{animation:none!important}
 @keyframes during{0%{opacity:0}12%,88%{opacity:1}100%{opacity:0}}
 @keyframes type{from{max-width:0}to{max-width:22em}}
 @keyframes enter{from{opacity:0;max-height:0;translate:0 10px}to{opacity:1;max-height:14rem}}
-@keyframes visit{0%{opacity:0;max-height:0;translate:0 10px}18%,82%{opacity:1;max-height:14rem;translate:0 0}100%{opacity:0;max-height:0}}
 @keyframes slidein{from{translate:100% 0}}
 @keyframes slideup{from{translate:0 100%}}
-@keyframes centre{from{translate:calc(2*var(--step)) 0}}
 @keyframes pick{to{background:var(--color-surface-2);border-color:var(--color-ink-dim)}}
 
-@media (max-width:47.5rem){
+/* Between the stacked stage and the full measure the roster has no room for a status. */
+@media (max-width:72.5rem){html.moving .people .st{display:none}}
+@media (max-width:64rem){
   html.moving .story{height:620vh}
   html.moving .pin{gap:1rem;padding-block:1rem}
   html.moving .captions{height:9rem}
@@ -397,10 +409,11 @@ html.measuring [data-m]{animation:none!important}
   html.moving .session{grid-template-rows:auto minmax(0,1fr);height:clamp(22rem,100svh - 12rem,36rem)}
   html.moving .session>.main{grid-template-rows:2.75rem minmax(0,1fr)}
   html.moving .body{overflow:hidden}
-  html.moving .conv{position:absolute;inset:0;--k:none!important}
+  html.moving .conv{position:absolute;inset:0}
   /* On a phone the terminal is the whole pane, as it is in the product. */
   html.moving .term{position:absolute;inset:0;border-top:0;padding-bottom:0;--k:slideup!important}
-  html.moving .people .st{display:none}
   html.moving .sidebg{border-right:0;border-bottom:1px solid var(--color-hair)}
 }
+/* A short phone has room for the four asks and not for what each agent did with its own. */
+@media (max-width:64rem) and (max-height:40rem){html.moving .reply{display:none}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}

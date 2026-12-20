@@ -40,8 +40,12 @@ line of text, with marks hung in the gutter left of it.
 
 **STORY:** The visitor recognises the question and reads the answer. They copy the prompt, or
 they scroll: four chats with four plans become one session with one shared draft, and the
-session then shows four things it does, one at a time. A sentence says whose plan pays for
-it. The prompt is there again at the end.
+session then shows four things it does, one at a time. What is said in the session stays in
+it: the conversation grows, and the oldest message goes up under the head. A sentence says
+whose plan pays for it. A band of facts says what works today and what does not yet: the
+agent, where it runs, what it is, where it is at (the owner's words: "you can make 'claude
+code' as the supported agent, and 'tailscale' the supported hosting with things like codex
+coming soon for agents"). The prompt is there again at the end.
 
 **FIRST VIEWPORT:** A band with the mark in the gutter, the wordmark on the rail and three
 links. A draft box from the gutter's edge across all twelve columns, with the blue-to-green
@@ -50,7 +54,8 @@ two lines, with bright-tern's caret and selection. Under the box the answer, "Mu
 Claude Code.", in the light sans, as wide as a line of the question, with the agent's turning
 cube in the gutter. Then one sentence, and the prompt with the one blue fill, Copy prompt. All
 of them end on the eighth column. The mark, drawn in lines, fills the last four columns at
-the bottom right.
+the bottom right. On a short screen the display size follows the height, so the prompt and
+its control stay in the first screen. On a screen with no free columns the mark is not drawn.
 
 **FORM:** seed: none (pinned). The owner pinned it after the first roll's sketches
 (seed:e5dd5341f609d8dd), in these words: "'Are we building the same thing?' As a draft Is a
@@ -69,8 +74,9 @@ things look slick."
 
 The grid inside the stage: a name, a message and a command each start on a column line, and
 an avatar hangs left of its line. The roster is on the rail and ends on the second column.
-The session's title and its conversation are on the fourth. The terminal takes the last four,
-with its lines on the ninth. A display line that starts with a stem or a bowl is pulled back
+The session's title and its conversation are on the fourth, from the session's first frame.
+The terminal takes the last four, with its lines on the ninth, and comes into columns that
+were empty. Narrower than the full measure, the session stacks: roster, conversation, terminal. A display line that starts with a stem or a bowl is pulled back
 by its side bearing, so its first letter stands on the rail.
 
 **FINISH:** "unreviewed and undocumented is unfinished; this build ends with the finish review, the verdict, DESIGN.md, and every shipping raster carrying its provenance"

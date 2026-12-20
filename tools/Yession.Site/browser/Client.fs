@@ -67,11 +67,13 @@ let private copy (control: Element) : unit =
             try
                 do! writeClipboardText text
                 let offered = control.textContent
+                // The word changes and the control does not: it keeps the width of what it
+                // offered, so the prompt beside it does not move.
+                control.setAttribute ("style", sprintf "min-width:%.2fpx" (control.getBoundingClientRect ()).width)
                 control.textContent <- said
-                control.setAttribute (Hooks.said, "")
                 do! Promise.sleep saidForMs
                 control.textContent <- offered
-                control.removeAttribute Hooks.said
+                control.removeAttribute "style"
             with _ -> ()
         }
         |> Promise.start
