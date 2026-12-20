@@ -1469,17 +1469,15 @@ let private start () =
         // empty-bodied slot, and this is where it goes.
         DraftSlot.settle doc registry peerId (fun msg -> dispatchRef msg)
 
-        // Authorization by renavigation: probe `/me` for a peer token. 401 -> bounce
-        // through `/login` (code + PKCE via the Manager) and land back on this shell,
-        // where the probe succeeds. The common first visit never takes this branch: the
-        // Manager's `/open` page enters a session through `/login`, so the cookie is
-        // already there by the time this shell loads, and the shell is painted once. The
-        // bounce from here is for a shell reached any other way — a bookmark, a home-screen
-        // icon, an expired cookie. A NETWORK failure (offline, session down) is `Retrying`
-        // with its reason, and the probe is asked again until the session answers: the
-        // local-first shell — IndexedDB doc plus the event ranges in this client's own
-        // store — stays fully usable meanwhile, and the model says why it is alone and that
-        // it is still trying.
+        // Authorization: probe `/me` for a peer token. A 401 is a page with no sign-in for
+        // this launch of the session, and every way here can be one: the Manager's `/open`
+        // sends a browser to this shell whether or not it holds a cookie (`ManagerUi`'s
+        // `openingPage` says why), and so does a bookmark, a home-screen icon or an expired
+        // cookie. The page then signs in in the background (below) and is painted once. A
+        // NETWORK failure (offline, session down) is `Retrying` with its reason, and the
+        // probe is asked again until the session answers: the local-first shell — IndexedDB
+        // doc plus the event ranges in this client's own store — stays fully usable
+        // meanwhile, and the model says why it is alone and that it is still trying.
         let ask () =
             async {
                 match! fetchMe (Page.href Me) Client.Probe.deadline.TotalMilliseconds with
@@ -1489,10 +1487,11 @@ let private start () =
         let reach () =
             Client.SessionLifecycle.reach (Client.SessionLifecycle.supervision jsRandom) ask waitBeforeRetry (fun msg -> dispatchRef msg)
         let! first = reach ()
-        // A session keeps its sign-ins for one launch, so the page of a session that
-        // relaunched is signed out here. It signs in again in the background and asks
-        // again, and the person sees one page and no second load. Where that does not
-        // work, the page leaves for the sign-in as it did before.
+        // A session keeps its sign-ins for one launch, so a first visit to this launch, and
+        // the page of a session that relaunched, is signed out here. It signs in in the
+        // background and asks again, and the person sees one page and no second load. Where
+        // that does not work, the page leaves for the sign-in (`/login`: code + PKCE via the
+        // Manager), which lands back on this shell, loaded a second time.
         let! reached =
             async {
                 match first with

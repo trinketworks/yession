@@ -750,14 +750,31 @@ let private problem (res: ServerResponse) (status: int) (title: string) (detail:
 /// request-origin rule (`requestOrigin`), and polls readiness once it is answered. A refused
 /// launch is shown where a refused readiness is.
 ///
-/// It hands the browser to the session's SIGN-IN entry (`/login`), not its shell. Every
-/// session this page can name was launched by this Manager, so every one of them gates its
-/// data behind the Manager's bounce — and a browser that landed on the shell first painted
-/// it, ran the client, asked `/me`, was told 401, and went round the bounce to land on the
-/// shell a second time: two full loads of the same page, with a repaint between them, before
-/// a person saw anything they could use. Entering through `/login` runs the bounce first and
-/// paints once; a browser already holding the session's cookie is sent straight on by that
-/// route (`Signalling.fs`), so the return visit pays one redirect, never a second sign-in.
+/// It hands the browser to the session's SHELL, and so does `/open` for a session that is
+/// already running: one way into a session. It used to hand it to the sign-in entry
+/// (`/login`), because a shell reached with no cookie painted, was told 401 by `/me`, went
+/// round the Manager's bounce and loaded a second time. The shell now signs in in the
+/// background and stays where it is (`BackgroundSignIn`), so that reason is gone, and what
+/// `/login` in front of the shell still cost was its hops: each one a sequential round trip
+/// while the Manager's page sits frozen, which an installed app on a phone over a tailnet
+/// shows as a stall before anything paints.
+///
+/// The cost is a browser with no cookie for this launch of the session, which is every
+/// browser after a launch, since a session keeps its sign-ins for one launch. It paints
+/// three hops sooner (the shell comes at once, not after `/login`, `/authorize` and
+/// `/callback`) and is signed in a round trip or two later: its first `/me` answers 401,
+/// and the sign-in's three requests and a second `/me` follow. A browser that keeps nothing
+/// of the session shows an empty shell, connecting, for that time. Where the background
+/// sign-in cannot finish (a proxy in front of the Manager refuses the page's request, or
+/// wants a person to do something), the shell leaves for `/login` and loads twice, which is
+/// what entering through `/login` avoided. That trade is accepted. Neither of this
+/// Manager's strategies asks a person anything, and the page's request to the Manager is
+/// same-origin on the deployment the docs describe (one origin, behind `tailscale serve`)
+/// and answered with CORS on the others, so the double load is left to a proxy this
+/// repository does not ship. And the opens this speeds up are the common ones: a browser
+/// that is signed in saves a hop, and one that keeps the shell shows its history at once
+/// rather than after the bounce.
+///
 /// A standalone SCREEN rather than a page: the same document as `standalonePage` (same
 /// stylesheet, same head, for the same reasons) with no heading, because what is on it is
 /// the heading.
@@ -810,10 +827,10 @@ let private openingProgram =
   // before is kept: its service worker is registered for that address, and the worker's store
   // holds the page. Such a shell paints the session's history from this browser's own store
   // at once, says it is connecting, and signs in by itself once the session answers. So it
-  // needs neither this screen's wait nor the sign-in entry, and a phone that waited here saw
-  // a blank or an opening page for as long as the session took to come up. Anything that
-  // cannot answer (no worker support, an address on another origin) is "no": the screen does
-  // what it did before.
+  // does not need this screen's wait, and a phone that waited here saw a blank or an opening
+  // page for as long as the session took to come up. Anything that cannot answer (no worker
+  // support, an address on another origin) is "no": the screen waits for the session, and
+  // then sends the browser to the session's shell, which signs in the same way.
   async function kept () {
     if (!shell || !navigator.serviceWorker || !self.caches) return false
     try {
@@ -1020,11 +1037,14 @@ let tryHandle
         match pm.TryFind sessionId with
         | Some view when view.Record.ArchivedAt.IsSome -> 409
         | _ -> 500
-    // Where a browser enters a running session: its sign-in route, so the Manager's bounce
-    // runs before the one paint (see `openingPage`).
-    let signIn (sessionId: SessionId) (port: int) =
-        let address = PublicAccess.sessionAddress sessionId port pm.Public
-        RelativeUrl.under address.Url (SessionRoute.relative Login)
+    // Where a browser enters a session: its shell, which signs itself in, so a browser that
+    // is signed in already pays no hop for it (see `openingPage`). One spelling for the
+    // address the screen finds kept, the address readiness checks, and the address every
+    // hand-off goes to.
+    let shellAt (address: SessionAddress) =
+        RelativeUrl.under address.Url (SessionRoute.relative SessionRoute.Shell)
+    let shellOf (sessionId: SessionId) (port: int) =
+        shellAt (PublicAccess.sessionAddress sessionId port pm.Public)
     // An action's outcome is not discarded: a launch that fails leaves the session stopped,
     // and answering with an ordinary row said nothing about why. The row still comes back on
     // success (it is the swap unit); a failure answers with its reason.
@@ -1151,7 +1171,8 @@ let tryHandle
         // appearing — and a session that is already running has both, so a screen in
         // front of it would only be a delay (an intro, a dwell, a poll that answers
         // at once). A running session is answered with a redirect straight to the
-        // address the screen would have sent the browser to.
+        // address the screen would have sent the browser to: its shell, not its sign-in,
+        // whether or not this browser holds a cookie for it (`openingPage` says why).
         | ManagerRoute.OpenSession sessionId ->
             match pm.TryFind sessionId with
             | None ->
@@ -1161,7 +1182,7 @@ let tryHandle
                 // Already running is the common case once a client has
                 // reconnected on its own; asking for the port it already
                 // has is not a relaunch, and there is nothing to wait for.
-                | ProcessManager.Running (port, _, _) -> seeOther res (signIn sessionId port)
+                | ProcessManager.Running (port, _, _) -> seeOther res (shellOf sessionId port)
                 // Answered BEFORE any launch: awaiting one first held the browser on a
                 // navigation with no document for as long as a boot takes — which Chromium
                 // hides by keeping the last page painted, and an installed app on iOS shows
@@ -1172,8 +1193,7 @@ let tryHandle
                 | ProcessManager.LaunchFailed _
                 | ProcessManager.Exited _ ->
                     let shell =
-                        PublicAccess.stableSessionAddress sessionId pm.Public
-                        |> Option.map (fun address -> address.Url + "/")
+                        PublicAccess.stableSessionAddress sessionId pm.Public |> Option.map shellAt
                     document res 200 (fun nonce ->
                         openingPage
                             nonce
@@ -1214,18 +1234,14 @@ let tryHandle
                 | ProcessManager.NotRunning
                 | ProcessManager.Exited _ ->
                     respond res 503 "text/plain" "the session is not running"
+                // The address that answered is the address given: the shell.
                 | ProcessManager.Running (port, _, _) ->
-                    let address = PublicAccess.sessionAddress sessionId port pm.Public
+                    let shell = shellOf sessionId port
                     Async.StartImmediate (
                         async {
-                            let! status = statusOf (sprintf "%s/" address.Url)
-                            if answeredFor status then respond res 200 "text/plain" (signIn sessionId port)
-                            else
-                                respond
-                                    res
-                                    503
-                                    "text/plain"
-                                    (sprintf "%s answered %d" address.Url status)
+                            let! status = statusOf shell
+                            if answeredFor status then respond res 200 "text/plain" shell
+                            else respond res 503 "text/plain" (sprintf "%s answered %d" shell status)
                         })
     // Behind the identity gate either way: a malformed id is answered by the Manager, but
     // only to someone the Manager would answer at all. And behind the request-origin rule

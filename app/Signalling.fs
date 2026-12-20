@@ -461,11 +461,11 @@ let start
             | None -> notFound res
         | Some Login ->
             // Begin the authorization-code + PKCE dance: 302 to the Manager's authorize
-            // endpoint. The BROWSER navigates here — from the Manager's `/open` page, which
-            // enters every session this way so the shell is painted once rather than
-            // painted, bounced and painted again; and by renavigation on a 401 from `/me`,
-            // for a shell reached any other way. The cached shell itself never redirects,
-            // preserving offline reopen.
+            // endpoint. A shell told 401 by `/me` asks here in the background first
+            // (`BackgroundSignIn`, below), and the Manager's `/open` sends a browser to the
+            // shell rather than here, so the shell is painted once. The BROWSER navigates
+            // here only where the background sign-in cannot finish, by renavigation from the
+            // shell. The cached shell itself never redirects, preserving offline reopen.
             let inBackground =
                 (requestUrl req.url).search = "?" + Access.BackgroundSignIn.loginQuery
             match auth with

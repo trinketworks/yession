@@ -62,8 +62,8 @@ module Yession.Frames
 // for ~75ms and then reflowed the panes up by its height when the transport was asked; and the
 // repo picker was a flow block at the foot of the conversation, so the conversation jumped up
 // when it appeared and again as the list loaded into it and it grew. All fixed — the shell
-// carries `term-closed` from the model (`Ssr.page`), the Manager's `/open` page enters a
-// session through `/login` so the shell is painted once, `ClientModel.init` starts `Connecting`
+// carries `term-closed` from the model (`Ssr.page`), the shell signs in in the background
+// (`BackgroundSignIn`) so it is painted once, `ClientModel.init` starts `Connecting`
 // (silent) rather than `Disconnected`. The picker's jump was answered with an overlay that
 // covered the conversation's lower edge, and then given back: an overlay hid whatever the chat
 // held under it, unscrollably, and a session whose first acts were commands had its newest ones
