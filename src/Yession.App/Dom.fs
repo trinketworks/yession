@@ -790,6 +790,9 @@ module Dom =
         /// Send a failed attachment again, and take one off the draft.
         let draftFileRetry = "data-draft-file-retry"
         let draftFileRemove = "data-draft-file-remove"
+        /// A picture on the open draft, drawn as a tile in the composer's strip. A pinch on it
+        /// lifts it (`PinchZoom`), as on a conversation's picture.
+        let draftPicture = "data-draft-picture"
 
     /// Observable text/value tokens the session view emits (labels and status words that
     /// tests assert exactly — never free-text message bodies, which are model data).
@@ -1316,6 +1319,7 @@ module Dom =
         let removeAttachment (name: string) = sprintf "Take %s off this message" name
         /// A file on the draft, read out with what it is doing.
         let draftFilesNamed = "attached files"
+        let draftPicturesNamed = "attached pictures"
         /// What a terminal's mark says to a screen reader (`View.terminalMark`): it has
         /// closed, or the last thing it ran did not succeed. Running says `blockRunning`, as
         /// every running mark does.

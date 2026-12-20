@@ -4466,6 +4466,21 @@ module Style =
     let draftFileName = "min-w-0 max-w-[16rem] truncate font-ui font-light text-small text-ink"
     let draftFileSize = "shrink-0 font-ui font-light text-small text-ink-faint tabular-nums"
 
+    /// The pictures on the open draft, in a strip at the composer's foot: small squares in a
+    /// row that scrolls off the right, in the input's own gutter. `touch-pan-x` leaves a
+    /// sideways finger to the strip, and a pinch to `PinchZoom` rather than the page.
+    let draftTiles =
+        "flex gap-2 overflow-x-auto px-4 wide:px-rail pb-3 pt-1 touch-pan-x touch-pan-y"
+    let draftTile = "relative shrink-0 size-16 bg-surface-2 overflow-hidden"
+    let draftTileImage = "block size-full object-cover"
+    /// Still on its way: dimmed until the session has it.
+    let draftTileImageSending = "block size-full object-cover opacity-50"
+    /// Take it off, at the tile's top right. The button is the tile's quarter, so a thumb finds
+    /// it, and it is its own control: the picture is not pressed to remove it.
+    let draftTileRemove =
+        cls [ "absolute top-0 right-0 size-7 grid place-items-center bg-surface-2/80 text-ink border-0 p-0 cursor-pointer"
+              focusRing ]
+
     /// The picker (`draftLead`) and Send's row (`draftCommit`) ride together as ONE line under
     /// the text, on every screen: the picker at the leading edge, Send pushed to the trailing
     /// one (`justify-between`), a sentence's width between the two controls that most need
