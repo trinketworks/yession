@@ -22,8 +22,6 @@ let deployment = repository + "/blob/master/docs/deployment.md"
 
 let title = "Yession. Multiplayer Claude Code."
 
-let description =
-    "One session your whole team shares with the agent. Agree on the plan before the code exists."
 
 /// A seat is a person's colour, in joining order (`--color-person-n` in app/tokens.css).
 [<RequireQualifiedAccess>]
@@ -80,8 +78,13 @@ let questionText = (question.Before + question.Second + question.After).Replace 
 
 let answer = "Multiplayer Claude Code."
 
+/// "one-on-one" is joined by non-breaking hyphens, so a narrow screen does not end a line on
+/// "one-on-".
 let lede =
-    "One session your whole team shares with the agent. Everyone sees the prompt while it's written, so you agree on the plan before the code exists."
+    "Coding agents made design a one\u2011on\u2011one. Yession brings the team back into the room with the agent, to shape the change together."
+
+/// What a search result or a shared link says under the title.
+let description = lede
 
 let copyLabel = "Copy prompt"
 let copiedLabel = "Copied"
@@ -128,13 +131,13 @@ let apart =
       Line = "Four chats. Four plans. You find out in the pull request." }
 
 let together =
-    { Title = "Now plan it in one place."
-      Line = "Same people, one session. One prompt, agreed before the agent reads it." }
+    { Title = "Now design it together."
+      Line = "Same people, one session, one agent. The prompt is everyone's before the agent reads it." }
 
 /// The same two beats as one heading, for the page at rest.
 let intro =
     { Title = apart.Title + " " + together.Title
-      Line = "Four chats make four plans, and you find out in the pull request. One session makes one prompt, agreed before the agent reads it." }
+      Line = "Four chats make four plans, and you find out in the pull request. One session makes one prompt, and it is everyone's before the agent reads it." }
 
 let writeTogether =
     { Title = "Write the prompt together."
@@ -265,7 +268,7 @@ let whatItIs =
 
 let whereItIsAt =
     { Title = "Where it's at"
-      Line = "Beta. Built for one team that shares its work: everyone on a deployment can open every session." }
+      Line = "Beta, and ready for your team to try. One deployment is one team: everyone on it can open every session." }
 
 let closing = "Try it with your own agent."
 let closingNote = "It installs into one directory."
