@@ -153,7 +153,7 @@ let talk =
 
 let asks =
     { Title = "The agent asks the room."
-      Line = "Whoever knows the answer gives it. Everyone sees who did." }
+      Line = "Its questions go to everyone, not just whoever typed the prompt." }
 
 let terminal =
     { Title = "One terminal. Everyone's in it."
