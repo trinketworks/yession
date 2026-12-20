@@ -2468,6 +2468,10 @@ module Style =
     /// important (`!`) because `timeline` zeroes the first child's top margin, which would move
     /// the first group down by the 12px it reaches up.
     ///
+    /// A group holding an open item menu is NOT contained (`has-[[role=menu]]`):
+    /// `content-visibility: auto` implies paint containment even on screen, which clipped the
+    /// menu at the group's edge and stacked it under the next group's pinned author line.
+    ///
     /// `shrink-0`, because `timeline` is a flex column and a skipped box has no content to hold
     /// it open: its automatic minimum height is nothing, and the column shrank every skipped
     /// group to fit — a conversation of sixty replies measured 3,400px instead of 17,000. A
@@ -2478,6 +2482,7 @@ module Style =
               readingColumn
               "max-md:max-w-none box-content p-3 -mx-3 -my-3! max-md:-mx-4 max-md:px-4"
               "supports-[(content-visibility:auto)_and_(contain-intrinsic-block-size:auto_400px)]:data-skippable:[content-visibility:auto]"
+              "has-[[role=menu]]:[content-visibility:visible]!"
               "[contain-intrinsic-block-size:auto_400px]" ]
 
     /// The author line: avatar and name, STICKY — while a long run scrolls, who is speaking
