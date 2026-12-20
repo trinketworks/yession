@@ -701,10 +701,11 @@ let private flowTests =
                 do! pm.StopAll ()
             }
 
-        // The Manager's `/open` page enters every session through `/login`, on every visit,
-        // so this is the route a returning browser arrives by too. What is pinned is that a
-        // sign-in the browser already holds is not restarted: one hop to the shell, and the
-        // same identity on the other side of it.
+        // A navigation to `/login` can carry a cookie the browser already holds: an address
+        // someone kept, or one tab's fallback from a background sign-in that did not finish
+        // after another tab signed in. What is pinned is that a sign-in the browser already
+        // holds is not restarted: one hop to the shell, and the same identity on the other
+        // side of it.
         testCaseAsync "a /login already holding the session's cookie is one hop to the shell, not another bounce" <|
             async {
                 let dataDir =

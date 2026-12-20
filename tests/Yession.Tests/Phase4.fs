@@ -2199,7 +2199,9 @@ let private runningBehindUi (name: string) =
 // delay — the answer is where the screen would have sent the browser, at once.
 let private openRunningTests =
     testList "Opening a session that is already running" [
-        testCaseAsync "/open on a running session answers 303 straight to its sign-in address" <|
+        // The shell, not `/login` in front of it: the shell signs itself in, so a sign-in
+        // entry would only be one more hop before anything paints (`ManagerUi.openingPage`).
+        testCaseAsync "/open on a running session answers 303 straight to its shell, not its sign-in" <|
             async {
                 let! pm, ledger, openUrl = runningBehindUi "open-running"
                 let! answer = TestHttp.getUnredirected [] openUrl
@@ -2207,8 +2209,8 @@ let private openRunningTests =
                 spawnedChildren ledger |> ignore
                 Expect.equal
                     (answer.Status, TestHttp.header "location" answer)
-                    (303, Some "http://127.0.0.1:1/login")
-                    "a redirect to the session's sign-in entry, with no screen in front of it"
+                    (303, Some "http://127.0.0.1:1/")
+                    "a redirect to the session's shell, with no screen and no sign-in in front of it"
             }
 
         // What makes the URL safe to keep clicking: asking for a session that is up is not
@@ -2501,16 +2503,14 @@ let private uiFlowTests =
                     | ProcessManager.Running (port, _, _) -> Some port
                     | _ -> None
                 do! waitUntilWithin 20_000 "the launch to have started it" (fun () -> (launchedPort ()).IsSome)
-                // Its sign-in entry, not its shell: entered at the shell, a browser paints
-                // it, is told 401 by `/me`, bounces, and paints it again. The landing page
-                // is sent before the launch has a port, so the address arrives as the
-                // readiness route's answer, and it is `/login`, so the bounce runs BEFORE
-                // the one paint.
+                // Its shell, the one way into a session: the shell signs itself in. The
+                // landing page is sent before the launch has a port, so the address arrives
+                // as the readiness route's answer.
                 let! ready = TestHttp.get (baseUrl + "/sessions/open-1/ready")
                 Expect.equal
                     ready.Body
-                    (sprintf "http://127.0.0.1:%d/login" (launchedPort ()).Value)
-                    "the landing page is told the session's sign-in entry"
+                    (sprintf "http://127.0.0.1:%d/" (launchedPort ()).Value)
+                    "the landing page is told the session's shell"
 
                 // What /open does with a session that is ALREADY running is its own pair of
                 // cases (`openRunningTests`): a redirect, and not a relaunch.

@@ -9915,11 +9915,15 @@ let private withOpening (name: string) (prepare: IPage -> Async<unit>) (body: De
             manager.Stop ()
     }
 
+/// Where a faked readiness answer sends the browser: a session's shell, on an address the
+/// cases answer themselves.
+let private fakeShell = "http://127.0.0.1:1/"
+
 /// The Manager's readiness answer, faked: `ok` at once, or never. An `ok` carries where to go,
-/// as the real one does — a session's sign-in entry, on an address the cases answer themselves.
+/// as the real one does (`fakeShell`).
 let private readyAnswers (status: int) (page: IPage) : Async<unit> =
     awaitU (page.RouteAsync ("**/ready", fun route ->
-        route.FulfillAsync (RouteFulfillOptions (Status = status, ContentType = "text/plain", Body = "http://127.0.0.1:1/login")) |> ignore))
+        route.FulfillAsync (RouteFulfillOptions (Status = status, ContentType = "text/plain", Body = fakeShell)) |> ignore))
 
 /// Every console error the page says from now on, but an answered request's status. A 401
 /// from the session's GitHub routes while nobody has connected GitHub is the product's
@@ -9966,7 +9970,7 @@ let openingTests =
             }) (fun manager page opening -> async {
                 // Wherever the page goes, it must not need the session to be up: the
                 // destination is answered here, so what is under test is the page.
-                do! awaitU (page.RouteAsync ("**/login*", fun route ->
+                do! awaitU (page.RouteAsync (fakeShell, fun route ->
                         route.FulfillAsync (RouteFulfillOptions (Status = 200, ContentType = "text/html", Body = "<title>session</title>")) |> ignore))
                 let! _ = await (page.GotoAsync opening)
                 // The readiness has answered, so the hand-over is scheduled — and not yet due.
@@ -10007,6 +10011,25 @@ let openingTests =
                 let! _ = await (page.GotoAsync opening)
                 do! Wait.until "the browser to have left for the session" (fun () -> Read.url page) (fun at -> at.Port <> manager.Port)
                 Expect.equal (List.ofSeq launches) [ opening.Replace ("/open", "/launch") ] "one launch, sent by the screen"
+            })
+
+        // `/open` sends a browser to a running session's shell, cookie or not, because the
+        // shell signs itself in (`ManagerUi.openingPage`). So a browser with no sign-in loads
+        // ONE document of the session's: no sign-in redirects in front of the shell, and no
+        // second load of it behind. A shell that could not sign itself in leaves for `/login`,
+        // which loads it again, and that is what this would show.
+        testCaseAsync "a running session opens as one load of its shell, which signs itself in" <|
+            withOpening "open a running session" (fun _ -> async { return () }) (fun manager page opening -> async {
+                use http = new HttpClient ()
+                let! launched = await (http.PostAsync (opening.Replace ("/open", "/launch"), new StringContent ""))
+                Expect.isTrue launched.IsSuccessStatusCode "the session runs before it is opened"
+                let documents = ResizeArray<string> ()
+                page.Request.Add (fun r ->
+                    let at = Uri (r.Url)
+                    if r.ResourceType = "document" && at.Port <> manager.Port then documents.Add at.AbsolutePath)
+                let! _ = await (page.GotoAsync opening)
+                do! waitConnectedAs "the session's page to sign itself in and connect" page
+                Expect.equal (List.ofSeq documents) [ "/" ] "one document of the session's, and it is the shell"
             })
 
         // A page on another origin, in the same browser that carries the operator's identity: its form
