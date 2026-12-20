@@ -189,7 +189,7 @@ module Address =
     /// The IPv4 address an IPv6 one carries, where it carries one: mapped (`::ffff:0:0/96`),
     /// compatible (`::/96`), NAT64 (`64:ff9b::/96`) and 6to4 (`2002::/16`). Each reaches the
     /// IPv4 address inside it, so each is judged as that address.
-    let private embedded (g: int[]) : byte[] option =
+    let embedded (g: int[]) : byte[] option =
         let octets (hi: int) (lo: int) = [| byte (hi >>> 8); byte (hi &&& 0xff); byte (lo >>> 8); byte (lo &&& 0xff) |]
         if g.[0..4] |> Array.forall ((=) 0) && (g.[5] = 0xffff || g.[5] = 0) && not (g.[5] = 0 && g.[6] = 0) then Some (octets g.[6] g.[7])
         elif g.[0] = 0x64 && g.[1] = 0xff9b && g.[2..5] |> Array.forall ((=) 0) then Some (octets g.[6] g.[7])
@@ -251,7 +251,10 @@ let refusedTunnel (host: string) (resolved: string list) (own: string list) : st
 type Egress =
     { Resolve : string -> Async<Result<string list, string>>
       /// Why a tunnel to the host with these addresses is refused; `None` admits it.
-      Refuse : string -> string list -> string option }
+      Refuse : string -> string list -> string option
+      /// The addresses of this host now. A confined sandbox's policy refuses them
+      /// (`EgressPolicy.denial`).
+      Own : unit -> string list }
 
 module Egress =
 
@@ -265,7 +268,191 @@ module Egress =
                         return Ok (List.ofArray addresses)
                     with e -> return Error e.Message
                 }
-          Refuse = fun host addresses -> refusedTunnel host addresses (NetworkInterfaces.addresses ()) }
+          Refuse = fun host addresses -> refusedTunnel host addresses (NetworkInterfaces.addresses ())
+          Own = NetworkInterfaces.addresses }
+
+// --- the policy of a confined sandbox ---------------------------------------------------------
+
+/// One entry of the allowlist of a sandbox. The form is the form that srt's `allowedDomains`
+/// reads, so an operator's list keeps its meaning when this proxy holds it and not srt.
+[<RequireQualifiedAccess>]
+type EgressEntry =
+    /// One host by its name. `localhost` is a name too.
+    | Named of name: string * port: int option
+    /// Each name below this name, at any depth, and not the name itself: `*.example.com`.
+    | Below of name: string * port: int option
+    /// One address, as the entry wrote it.
+    | Literal of address: Address * port: int option
+
+/// The hosts that a confined sandbox can reach through this proxy, and nothing else. srt held
+/// this list for a seatbelt sandbox. This proxy holds it when the sandbox's egress is its door
+/// (`Carriage.Confined`), on each backend that sends a sandbox to it.
+type EgressPolicy = { Allowed : EgressEntry list }
+
+module EgressPolicy =
+
+    let private port (text: string) : int option =
+        let digits = text <> "" && text.Length <= 5 && text.[0] <> '0' && text |> Seq.forall Char.IsDigit
+        if digits then (let n = int text in if n <= 65535 then Some n else None) else None
+
+    /// The rule of srt for a host part: a name with at least one dot, `localhost`, or `*.`
+    /// and a name with at least two labels. No scheme, path, port or other `*`.
+    let private validName (name: string) : bool =
+        let labels (text: string) = text.Split '.' |> Array.forall (fun label -> label <> "")
+        if name = "localhost" then true
+        elif name.Contains "://" || name.Contains "/" || name.Contains ":" then false
+        elif name.StartsWith "*." then
+            let below = name.Substring 2
+            below.Contains "." && labels below && not (below.Contains "*")
+        else not (name.Contains "*") && name.Contains "." && labels name
+
+    /// One entry from what an operator wrote, or the sentence that says why it is not one.
+    let entry (raw: string) : Result<EgressEntry, string> =
+        let text = raw.Trim().ToLowerInvariant ()
+        let refused () =
+            Error (
+                sprintf
+                    "'%s' is not a host for an allowlist. Write a name (example.com), a name under '*.' (*.example.com) or an address, with an optional :port"
+                    raw
+            )
+        // An IPv6 address is in brackets, so that its colons are not read as the port.
+        if text.StartsWith "[" then
+            match text.IndexOf ']' with
+            | -1 -> refused ()
+            | close ->
+                let inside = text.Substring(1, close - 1).Split('%').[0]
+                let rest = text.Substring (close + 1)
+                let given =
+                    if rest = "" then Some None
+                    elif rest.StartsWith ":" then port (rest.Substring 1) |> Option.map Some
+                    else None
+                match Address.parse inside, given with
+                | Some (Address.V6 _ as address), Some at -> Ok (EgressEntry.Literal (address, at))
+                | _ -> refused ()
+        else
+            let colons = text |> Seq.filter ((=) ':') |> Seq.length
+            if colons > 1 then refused ()
+            else
+                let host, at =
+                    match text.LastIndexOf ':' with
+                    | -1 -> text, Some None
+                    | at -> text.Substring (0, at), port (text.Substring (at + 1)) |> Option.map Some
+                match at with
+                | None -> refused ()
+                | Some at ->
+                    match Address.parse host with
+                    | Some (Address.V4 _ as address) -> Ok (EgressEntry.Literal (address, at))
+                    | _ when not (validName host) -> refused ()
+                    | _ when host.StartsWith "*." -> Ok (EgressEntry.Below (host.Substring 2, at))
+                    | _ -> Ok (EgressEntry.Named (host, at))
+
+    /// A policy from the entries of a `SandboxPolicy`, or the sentence for the first entry
+    /// that is not a host.
+    let ofEntries (entries: string list) : Result<EgressPolicy, string> =
+        entries
+        |> List.fold
+            (fun acc raw -> acc |> Result.bind (fun held -> entry raw |> Result.map (fun one -> one :: held)))
+            (Ok [])
+        |> Result.map (fun held -> { Allowed = List.rev held })
+
+    let private onPort (wanted: int option) (port: int) = wanted |> Option.forall ((=) port)
+
+    /// Whether the policy lets the sandbox dial `host` at `port`. The name decides, before a
+    /// lookup. An address is let only by an entry for that address.
+    let admits (policy: EgressPolicy) (host: string) (port: int) : bool =
+        let name = host.Trim([| '['; ']' |]).ToLowerInvariant ()
+        let address = Address.parse name
+        policy.Allowed
+        |> List.exists (fun entry ->
+            match entry, address with
+            | EgressEntry.Literal (allowed, at), Some given -> allowed = given && onPort at port
+            | EgressEntry.Literal _, None -> false
+            | _, Some _ -> false
+            | EgressEntry.Named (allowed, at), None -> allowed = name && onPort at port
+            | EgressEntry.Below (below, at), None -> name.EndsWith ("." + below) && onPort at port)
+
+    /// The cloud metadata addresses that are not link-local, as srt lists them.
+    let private metadata (address: Address) : bool =
+        match address with
+        | Address.V4 o -> [ [| 100uy; 100uy; 100uy; 200uy |]; [| 168uy; 63uy; 129uy; 16uy |]; [| 192uy; 0uy; 0uy; 192uy |] ] |> List.contains o
+        | Address.V6 g ->
+            (g.[0] = 0xfd00 && g.[1] = 0xec2)
+            || g = [| 0xfd20; 0xce; 0; 0; 0; 0; 0; 0x254 |]
+            || g = [| 0xfd00; 0xc1; 0; 0; 0; 0; 0xa9fe; 0xa9fe |]
+            || g = [| 0xfd00; 0x42; 0; 0; 0; 0; 0; 0x42 |]
+            || g = [| 0xfd00; 0xa9fe; 0xa9fe; 0; 0; 0; 0; 1 |]
+            || g = [| 0xfd00; 0x100; 0; 0; 0; 0; 0x100; 0x200 |]
+
+    let private loopback (address: Address) : bool =
+        match address with
+        | Address.V4 o -> o.[0] = 127uy
+        | Address.V6 g -> g.[0..6] |> Array.forall ((=) 0) && g.[7] = 1
+
+    /// The classes of address that a name may not resolve to, in the order that a refusal
+    /// names them. Private ranges are not here: srt lets a name of an intranet resolve to one.
+    let private classes : (string * (Address -> bool)) list =
+        [ "a loopback address", loopback
+          "an unspecified address",
+          (function
+           | Address.V4 o -> o.[0] = 0uy
+           | Address.V6 g -> g |> Array.forall ((=) 0))
+          "a link-local address",
+          (function
+           | Address.V4 o -> o.[0] = 169uy && o.[1] = 254uy
+           | Address.V6 g -> (g.[0] &&& 0xffc0) = 0xfe80)
+          "a multicast address",
+          (function
+           | Address.V4 o -> o.[0] >= 224uy && o.[0] < 240uy
+           | Address.V6 g -> (g.[0] &&& 0xff00) = 0xff00)
+          "the broadcast address",
+          (function
+           | Address.V4 o -> o |> Array.forall ((=) 255uy)
+           | Address.V6 _ -> false)
+          "a cloud metadata address", metadata ]
+
+    /// The address in IPv4 that an IPv6 address carries, if it carries one.
+    let private carried (address: Address) : Address option =
+        match address with
+        | Address.V6 g -> Address.embedded g |> Option.map Address.V4
+        | Address.V4 _ -> None
+
+    /// Why the sandbox may not dial `resolved`, an address that the name `host` resolved to,
+    /// at `port`. `None` lets it. This is srt's check of a resolved address, so that an
+    /// allowed name cannot send the sandbox to this host or to a metadata service.
+    ///
+    /// 1. An address that an entry lets, at that port, is let.
+    /// 2. `localhost` and each name below it can resolve to loopback and to nothing else.
+    /// 3. A class above refuses the address, or the address in IPv4 that it carries.
+    /// 4. The check refuses an address of this host (`own`), as a service on each interface answers there.
+    let denial (policy: EgressPolicy) (host: string) (port: int) (own: string list) (resolved: string) : string option =
+        let name = host.ToLowerInvariant ()
+        match Address.parse resolved with
+        | None -> Some "an unparsable address"
+        | Some address ->
+            let listed =
+                policy.Allowed
+                |> List.exists (function
+                    | EgressEntry.Literal (allowed, at) -> allowed = address && onPort at port
+                    | _ -> false)
+            let both = address :: Option.toList (carried address)
+            let ownParsed = own |> List.choose Address.parse
+            if listed then None
+            elif name = "localhost" || name.EndsWith ".localhost" then
+                if loopback address then None else Some "a non-loopback address"
+            else
+                match classes |> List.tryFind (fun (_, is) -> both |> List.exists is) with
+                | Some (why, _) -> Some why
+                | None when both |> List.exists (fun a -> List.contains a ownParsed) -> Some "one of this host's addresses"
+                | None -> None
+
+    /// The addresses that the sandbox may dial, of those that `host` resolved to, and the
+    /// reasons for the others, each reason once and in the order of `classes`.
+    let judge (policy: EgressPolicy) (host: string) (port: int) (own: string list) (resolved: string list) : string list * string list =
+        let verdicts = resolved |> List.map (fun address -> address, denial policy host port own address)
+        let kept = verdicts |> List.choose (fun (address, why) -> if why.IsNone then Some address else None)
+        let whys = verdicts |> List.choose snd |> List.distinct
+        let order = (classes |> List.map fst) @ [ "one of this host's addresses"; "a non-loopback address"; "an unparsable address" ]
+        kept, order |> List.filter (fun why -> List.contains why whys)
 
 /// The credential an `authorization` header carries: its last word. That is the token under
 /// both schemes a provider's API takes it in — `token <t>` and `Bearer <t>` — and it is the
@@ -444,6 +631,10 @@ type Carriage =
     /// To what a handled route's handler takes, and nothing else. For a sandbox whose egress
     /// is its policy, which another proxy holds.
     | Handled
+    /// To the hosts that the sandbox's policy allows, and to what a handled route's handler
+    /// takes. For a sandbox whose egress is this door and no other, so this proxy holds its
+    /// policy. The proxy tunnels an allowed host and does not read it.
+    | Confined of EgressPolicy
 
 module Carriage =
 
@@ -470,6 +661,10 @@ type Proxy =
       /// `Carriage` says. Asked again, it gives the same sandbox the same capability. It
       /// refuses an srt sandbox.
       Admit : SandboxBackend -> SandboxRef -> Result<string, string>
+      /// Make the door the one way out of a sandbox: from now on the door carries the sandbox
+      /// as far as `policy` allows (`Carriage.Confined`). The capability does not change if the
+      /// sandbox has one.
+      Confine : SandboxRef -> EgressPolicy -> string
       /// The sandbox's capability stops opening the door.
       Dismiss : SandboxRef -> unit
       /// PEM: the authority, and every root this process trusts besides.
@@ -669,6 +864,17 @@ let start
         if not (handled.Serve sandbox req res) then
             match carriage with
             | Carriage.Internet -> run host res (carry host handled.Withheld req res (headerOf req "authorization") (fun _ -> async.Zero ()))
+            | Carriage.Confined policy when EgressPolicy.admits policy host 443 ->
+                run host res (carry host handled.Withheld req res (headerOf req "authorization") (fun _ -> async.Zero ()))
+            | Carriage.Confined _ ->
+                answer
+                    res
+                    403
+                    (sprintf
+                        "this proxy carries sandbox '%s' to git on %s. The policy of the sandbox does not allow the rest of %s."
+                        (SandboxRef.render sandbox)
+                        host
+                        host)
             | Carriage.Handled ->
                 answer
                     res
@@ -731,6 +937,57 @@ let start
                     | None, [] -> refuseConnect client "502 Bad Gateway" "" (sprintf "%s resolved to no address" host)
             })
 
+    /// Where a confined sandbox may dial `host`: the address itself for an address, and for a
+    /// name the addresses that its policy lets of those the name resolved to
+    /// (`EgressPolicy.judge`). The proxy resolves the name ONCE, and dials an address that it
+    /// judged.
+    let confinedAddress (policy: EgressPolicy) (sandbox: SandboxRef) (host: string) (port: int) : Async<Result<string, int * string>> =
+        async {
+            if not (EgressPolicy.admits policy host port) then
+                return
+                    Error (
+                        403,
+                        sprintf
+                            "the policy of sandbox '%s' does not allow %s:%d. Ask for the host in the sandbox's resources."
+                            (SandboxRef.render sandbox)
+                            host
+                            port
+                    )
+            else
+                let bare = host.Trim ([| '['; ']' |])
+                match Address.parse bare with
+                | Some _ -> return Ok bare
+                | None ->
+                    match! egress.Resolve host with
+                    | Error reason -> return Error (502, sprintf "%s:%d could not be resolved: %s" host port reason)
+                    | Ok addresses ->
+                        match EgressPolicy.judge policy host port (egress.Own ()) addresses with
+                        | first :: _, _ -> return Ok first
+                        | [], [] -> return Error (502, sprintf "%s resolved to no address" host)
+                        | [], whys ->
+                            return
+                                Error (
+                                    403,
+                                    sprintf
+                                        "the policy of sandbox '%s' allows %s, but %s resolved to %s. This proxy does not dial it."
+                                        (SandboxRef.render sandbox)
+                                        host
+                                        host
+                                        (String.concat " / " whys)
+                                )
+        }
+
+    /// A confined sandbox's `CONNECT` to a host that no handler takes: a tunnel to the address
+    /// that its policy lets, or a refusal in words.
+    let confinedTunnel (policy: EgressPolicy) (sandbox: SandboxRef) (host: string) (port: int) (client: Duplex) (head: Buffer) =
+        Async.StartImmediate (
+            async {
+                match! confinedAddress policy sandbox host port with
+                | Ok address -> carryTo address host port client head
+                | Error (403, reason) -> refuseConnect client "403 Forbidden" "" reason
+                | Error (_, reason) -> refuseConnect client "502 Bad Gateway" "" reason
+            })
+
     let handledFor (host: string) =
         handled |> List.tryFind (fun h -> String.Equals (h.Host, host, StringComparison.OrdinalIgnoreCase))
 
@@ -757,6 +1014,9 @@ let start
                 | Carriage.Internet, Some route, _ -> intercept host (handle host route) client head
                 | _, None, Some handled -> intercept host (handOver host handled carriage sandbox) client head
                 | Carriage.Internet, None, None -> tunnel host port client head
+                // A host that a route declares goes as each other host: the sandbox is lent no
+                // stand-in that this door swaps.
+                | Carriage.Confined policy, _, _ -> confinedTunnel policy sandbox host port client head
                 | Carriage.Handled, _, _ ->
                     refuseConnect
                         client
@@ -773,9 +1033,55 @@ let start
                 "proxy-authenticate: Basic realm=\"yession\"\r\n"
                 "this proxy admits a sandbox by the capability in the proxy URL it was given. This request carried no live capability."
 
-    let refuseRequest = fun _ res -> answer res 405 "this proxy carries only HTTPS, through CONNECT."
+    /// The host and the port of a request in absolute form (`http://host:port/path`), which a
+    /// client sends to its proxy for plain HTTP. `None` for any other target.
+    let absoluteTarget (url: string) : (string * int) option =
+        if not (url.StartsWith "http://") then None
+        else
+            let rest = url.Substring 7
+            let ends = rest.IndexOfAny [| '/'; '?'; '#' |]
+            let named = if ends < 0 then rest else rest.Substring (0, ends)
+            let withPort = if named.EndsWith "]" || not (named.Contains ":") then named + ":80" else named
+            authority withPort
+
+    /// A request that is not a `CONNECT`. A confined sandbox sends plain HTTP this way, and the
+    /// door carries it as far as the sandbox's policy allows, to the address that it judged.
+    /// The door refuses each other request: each other sandbox sends HTTPS alone.
+    let onPortRequest (req: IncomingMessage) (res: ServerResponse) =
+        let carriage =
+            headerOf req "proxy-authorization"
+            |> Option.bind presentedCapability
+            |> Option.bind (fun held -> admitted |> Map.tryPick (fun sandbox (capability, carriage) -> if capability = held then Some (sandbox, carriage) else None))
+        match carriage, absoluteTarget req.url with
+        | Some (sandbox, Carriage.Confined policy), Some (host, port) ->
+            Async.StartImmediate (
+                async {
+                    match! confinedAddress policy sandbox host port with
+                    | Error (status, reason) -> answer res status reason
+                    | Ok address ->
+                        let up =
+                            httpRequestPinned
+                                req.url
+                                [| address |]
+                                req.``method``
+                                (upstreamHeaders [] (req.headerEntries ()) (headerOf req "authorization"))
+                                None
+                                (fun reply ->
+                                    res.relayHead (reply.statusCode, downstreamHeaders (reply.headerEntries ()))
+                                    reply.pipe res
+                                    reply.onError (fun _ -> res.destroy ()))
+                        up.onError (fun error ->
+                            if res.headersSent then res.destroy ()
+                            else answer res 502 (sprintf "%s:%d could not be reached: %s" host port (StreamError.describe error)))
+                        req.onError (fun _ -> up.destroy ())
+                        req.pipe up
+                }
+            )
+        | Some (_, Carriage.Confined _), None -> answer res 400 (sprintf "not a request in absolute form: %s" req.url)
+        | None, _ -> answer res 407 "this proxy admits a sandbox by the capability in the proxy URL it was given. This request carried no live capability."
+        | Some _, _ -> answer res 405 "this proxy carries only HTTPS, through CONNECT."
     let serve () =
-        let server = createServer refuseRequest
+        let server = createServer onPortRequest
         server.onConnect (Func<_, _, _, _> onPortConnect)
         server
     async {
@@ -792,6 +1098,14 @@ let start
                         let capability = randomSecret().Replace ("-", "")
                         admitted <- Map.add sandbox (capability, carriage) admitted
                         Ok capability
+              Confine =
+                fun sandbox policy ->
+                    let capability =
+                        match Map.tryFind sandbox admitted with
+                        | Some (capability, _) -> capability
+                        | None -> randomSecret().Replace ("-", "")
+                    admitted <- Map.add sandbox (capability, Carriage.Confined policy) admitted
+                    capability
               Dismiss = fun sandbox -> admitted <- Map.remove sandbox admitted
               TrustBundle = bundle
               TrustFile = trustFile
