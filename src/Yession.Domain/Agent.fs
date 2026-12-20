@@ -123,7 +123,10 @@ type AgentContextPack =
       /// (`OwnConnection.ofStatuses`, over the status frame this session holds when the turn
       /// starts). Only `TurnActor`'s: a turn runs on their credential, and nobody else's
       /// grant is theirs to ask about.
-      OwnConnections : OwnConnection list }
+      OwnConnections : OwnConnection list
+      /// Whether the agent is in plan mode (`Planning.ofEvents`), folded from the same page
+      /// as `Conversation`, so the turn that runs in plan mode is told so on every turn.
+      Planning       : bool }
 
 /// What a runner streams, in the order it arrives. `Text` is the model speaking. A
 /// `MessageBoundary` is the model having begun its next message — after a tool call, in
