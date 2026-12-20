@@ -54,6 +54,10 @@ let promptText = prompt.Ask + " " + prompt.Care
 
 /// The hero's question, in the pieces two people write it in. The author types `First`, and a
 /// second person selects that word and types `Second` over it.
+///
+/// The line break is part of the sentence, in `Before`. A break the browser chose would be
+/// chosen again at every letter while the question is typed, and a word would change lines
+/// under the reader.
 type Question =
     { Author: Person
       Editor: Person
@@ -65,12 +69,13 @@ type Question =
 let question =
     { Author = quietLynx
       Editor = brightTern
-      Before = "Are we building the "
+      Before = "Are we building\nthe "
       First = "right"
       Second = "same"
       After = " thing?" }
 
-let questionText = question.Before + question.Second + question.After
+/// The question as one sentence, for a reader who hears the page.
+let questionText = (question.Before + question.Second + question.After).Replace ("\n", " ")
 
 let answer = "Multiplayer Claude Code."
 

@@ -57,7 +57,7 @@ let private promptBox : TemplateResult =
     html $"""<code class="prompt" data-prompt>{prompt.Ask} <span>{prompt.Care}</span></code>"""
 
 let private copyControl : TemplateResult =
-    html $"""<button class="copy caps" type="button" data-copy data-copied="{copiedLabel}">{copyLabel}</button>"""
+    html $"""<button class="copy caps" type="button" aria-live="polite" data-copy data-copied="{copiedLabel}">{copyLabel}</button>"""
 
 let private links : TemplateResult =
     html $"""<a href="{tryFile}">try.md</a><a class="wide" href="{deployment}">deployment</a><a href="{repository}">github</a>"""
@@ -82,7 +82,9 @@ let private laser : TemplateResult =
 /// The question as a draft with a second person in it. At rest it is the finished sentence,
 /// with the editor's word selected. The program writes it out from the start, once.
 ///
-/// The answer is the agent's: its mark hangs in the gutter and its words are in its face.
+/// The answer is the agent's: its mark hangs in the gutter and its words are in its face. It
+/// arrives once the question is written, and the sentence under it with it. The prompt does
+/// not wait: the one thing the page asks of a visitor is there from the first frame.
 let private hero : TemplateResult =
     let q = question
     html $"""
@@ -95,7 +97,7 @@ let private hero : TemplateResult =
     <div class="answer" data-arrive><span class="hang" aria-hidden="true">{thinking}</span><h2>{answer}</h2></div>
     <div class="cols">
       <p class="lede" data-arrive>{lede}</p>
-      <div class="act" data-arrive>
+      <div class="act">
         <div class="cta">{promptBox}{copyControl}</div>
         <p class="note">{promptNote} <a href="{tryFile}">{readFirst}</a></p>
       </div>

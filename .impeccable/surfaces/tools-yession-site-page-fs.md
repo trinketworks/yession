@@ -14,40 +14,56 @@ Audience: an engineer on a product team who uses Claude Code alone today.
 Job: decide in under a minute to copy one prompt into their own agent. The prompt points at
 `docs/try.md`.
 
-Proof: a replay of a session and a before/after timeline. No testimonials, logos or prices.
+Proof: the product itself, drawn as a demo: four private chats become one session, and the
+session shows five things it does. No testimonials, logos or prices.
 
 Constraints: the visual world is the product's (`docs/visual-design.md`, `app/tokens.css`).
 WCAG 2.0 AA. The page is complete with JavaScript off. Claims stay inside `docs/GAPS.md`.
 
 Must not read as: an enterprise suite, or a README with a logo. The subhead names Claude Code
-on purpose, so the sentence under it carries "a room for your team".
+on purpose (the owner's words), so the sentence under it carries "your whole team".
 
 ## Direction contract
 
-**THESIS:** The page is the first message of a session. The headline is a person's draft with
-a teammate's caret in it, and the product answers under it in the agent's voice. It refuses the
-developer-tool default: a centred claim over a screenshot and a row of equal cards.
+**THESIS:** The page opens on a question a team asks too late, written as a draft by two
+people, and answered in the agent's voice. Then four private chats become one session in front
+of the reader. It refuses the developer-tool default: a centred claim over a screenshot and a
+row of equal cards.
 
 **OWN-WORLD:** Black ground, grey steps for nesting, hairlines. Noto Sans light is the machine,
 Source Serif 4 is what a person wrote, Monaspace Neon is the terminal. Blue is the agent and
 the one filled control. Green and the seat colours are people, on square avatars. Sharp
-rectangles, round points, no shadows. One blue-to-green edge, on the draft.
+rectangles, round points, no shadows. One blue-to-green edge, on the draft. One rail for every
+line of text, with marks hung in the gutter left of it.
 
-**STORY:** The visitor recognises a question their team asks too late. They watch a prompt
-being written by two people and believe a plan can be agreed before the code exists. They copy
-the prompt.
+**STORY:** The visitor recognises the question and reads the answer. They copy the prompt, or
+they scroll: four chats with four plans become one session with one shared draft, and the
+session then shows five things it does, one at a time. The prompt is there again at the end.
 
-**FIRST VIEWPORT:** A 45px band with the mark, the wordmark and three links. A 280px session
-sidebar: who is here, what it works with, how it is paid. In the main column, the draft box:
-caps label "quiet-lynx's message", then "Are we building the same thing?" in the serif at
-display size, with bright-tern's caret and selection. Under it the answer, "Multiplayer Claude
-Code.", in the light sans beside the agent's mark. One sentence. Then the prompt and the one
-blue fill, Copy prompt, with a link to read try.md first.
+**FIRST VIEWPORT:** A band with the mark in the gutter, the wordmark on the rail and three
+links. A draft box from the gutter's edge across all twelve columns, with the blue-to-green
+edge. In it, on the rail, "Are we building the same thing?" in the serif at display size, on
+two lines, with bright-tern's caret and selection. Under the box the answer, "Multiplayer
+Claude Code.", in the light sans, as wide as a line of the question, with the agent's turning
+cube in the gutter. Then one sentence, and the prompt with the one blue fill, Copy prompt. All
+of them end on the eighth column. The mark, drawn in lines, fills the last four columns at
+the bottom right.
 
-**FORM:** "The headline is a draft", third of seven in the ordered list. seed:e5dd5341f609d8dd
+**FORM:** seed: none (pinned). The owner pinned it after the first roll's sketches
+(seed:e5dd5341f609d8dd), in these words: "'Are we building the same thing?' As a draft Is a
+good hero, 'multiplayer Claude Code' should be the subhead, like the answer to it." "I don't
+think we should have the sidebar in the hero. Not so sure about the super wide layout. I like
+the idea of the four separate conversations coming together into a sidebar with a shared
+draft, so we're showing the product. Animate, think Apple quality." "Features could be named
+one by one after that, transitioning the page to show it." "No author byline on the hero. Use
+columns and align logo and body text. Be an excellent typographer. Line up baselines. Balance
+hero and subhead. Use the animated agent icon for the left of the subhead. Maybe a very subtle
+very huge version of the logo animation can be in the background bottom right to balance the
+text. Laser edge lines instead of filled, subtler movement."
 
 **FINISH:** "unreviewed and undocumented is unfinished; this build ends with the finish review, the verdict, DESIGN.md, and every shipping raster carrying its provenance"
 
-Signature interaction: the co-written headline. On load, two carets write the draft once.
+Signature interaction: the story. One number, how far the reader has scrolled through it,
+drives four chats into one session and then each feature in turn.
 Motion grammar: the product's. Things arrive by sliding a little and fading in, eased out. A
-caret blinks in steps. Reduced motion shows the finished state.
+caret blinks in steps. Reduced motion, and no script, show the finished state.

@@ -68,10 +68,10 @@ let private copy (control: Element) : unit =
                 do! writeClipboardText text
                 let offered = control.textContent
                 control.textContent <- said
-                control.setAttribute ("aria-busy", "true")
+                control.setAttribute (Hooks.said, "")
                 do! Promise.sleep saidForMs
                 control.textContent <- offered
-                control.removeAttribute "aria-busy"
+                control.removeAttribute Hooks.said
             with _ -> ()
         }
         |> Promise.start
