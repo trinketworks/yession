@@ -1315,16 +1315,7 @@ let private start () =
         // implementation in `Client.connect` (capture markdown, enqueue, seed the queue fragment).
         let actions : ViewActions =
             { SendDraft = fun peer -> connectionRef |> Option.iter (fun c -> c.SendDraft peer)
-              Quote =
-                fun peer words ->
-                    // Markdown at the end of the body, as a paste is: the body is read out,
-                    // the quote added after it and the whole written back in the one
-                    // transaction, so the composer sees one edit.
-                    let body = registry.Fragment (BodyKey.draft peer)
-                    let quoted = words.Trim().Split('\n') |> Array.map (fun line -> "> " + line.TrimEnd()) |> String.concat "\n"
-                    let existing = (Markdown.ofFragment body).TrimEnd()
-                    let next = if existing = "" then quoted + "\n\n" else existing + "\n\n" + quoted + "\n\n"
-                    doc.transact ((fun _ -> Markdown.intoFragment next body), null)
+              EditDraft = fun peer edit -> Markdown.edit doc edit (registry.Fragment (BodyKey.draft peer))
               ReportFieldSelection =
                 fun field sel ->
                     // A collaborative input's caret, turned into relative positions over the

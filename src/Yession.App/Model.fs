@@ -2568,6 +2568,9 @@ type DomMove =
     /// composer to offer. Where a notice in the conversation column hands the keyboard when
     /// it goes from under it.
     | FocusComposer
+    /// Onto the message composer's field with the caret at the end of the draft, where words
+    /// just put into it left the empty line to write on.
+    | FocusComposerEnd
     /// Onto the question of the card at the front of the ask slot, after the reader brought
     /// it there from its line.
     | FocusAsk
@@ -7261,6 +7264,9 @@ module ClientModel =
             // that card's question rather than being left on `body`.
             | BringAskForwardMsg _
             | UnfoldSurfaceMsg _ -> [ ClientEffect.Move DomMove.FocusAsk ]
+            // The words are in the draft by now (the view wrote them before this message), so
+            // the keyboard goes to its end, the empty line they left.
+            | QuoteTakenMsg -> [ ClientEffect.Move DomMove.FocusComposerEnd ]
             // Down the list's rows, by the order it draws them: the walk is the model's, and only
             // the focus it lands is the document's.
             | WalkListMsg (key, from) -> walkList key from model |> Option.map ClientEffect.Move |> Option.toList

@@ -554,6 +554,21 @@ let private toComposer () : unit =
     |> Option.orElseWith (fun () -> find "input[data-session-title]")
     |> focusOn
 
+/// Onto the message composer's field, the caret after everything in it
+/// (`DomMove.FocusComposerEnd`). A focus alone puts the caret where the browser likes, which
+/// for a draft that just took words is above them.
+let private toComposerEnd () : unit =
+    let field = find "[data-draft-input][data-rich-readonly=\"false\"] [contenteditable=\"true\"]"
+    focusOn field
+    field
+    |> Option.iter (fun field ->
+        let range = document.createRange ()
+        range.selectNodeContents field
+        range.collapse false
+        let selection = window.getSelection ()
+        selection.removeAllRanges ()
+        selection.addRange range)
+
 /// The pane's tab strip scrolls sideways, and a scroll box keeps nothing in view by itself: the
 /// fourth terminal at the pane's default width opened past the right-hand edge, selected and
 /// invisible, and the arrow walk moved focus onto tabs nobody could see. Where to scroll is
@@ -668,6 +683,7 @@ and private place (asked: Yession.App.DomMove) : unit =
     | Yession.App.DomMove.FocusItemActions messageId -> toItemActions (Yession.Domain.MessageId.value messageId)
     | Yession.App.DomMove.FocusStartIn -> toStartIn ()
     | Yession.App.DomMove.FocusComposer -> toComposer ()
+    | Yession.App.DomMove.FocusComposerEnd -> toComposerEnd ()
     | Yession.App.DomMove.FocusAsk -> toAsk ()
     // Not placements, and nothing guards one: made as `move` makes them.
     | Yession.App.DomMove.RevealBlock _
