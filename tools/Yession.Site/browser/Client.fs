@@ -5,8 +5,9 @@ module Yession.Site.Browser.Client
 //
 //   * Copy: a control puts the prompt beside it on the clipboard and says so.
 //   * The question: two people write the hero's sentence, once, on load.
-//   * The story: the program writes one number on it, how far the reader has scrolled through
-//     it. The stylesheet plays every moving thing from that number (`site.css`, "Motion").
+//   * The story: from one number, how far the reader has scrolled through it, the program
+//     stands each moving thing's animation at its own point. The stylesheet says what each
+//     plays and when (`site.css`, "Motion"); the program only says where the reader is.
 //
 // It decides nothing about how anything looks. It finds things by the hooks `Hooks.fs` names,
 // measures where they are, and writes numbers and words. A reader who asked for less motion
@@ -180,6 +181,47 @@ let private measure (story: Element) : unit =
     | None -> ()
     classes.remove [| Hooks.measuring |]
 
+/// One thing the story moves: its animation, the window of the story it plays in, in beats,
+/// and where it was last stood, in milliseconds.
+type private Mover =
+    { Animation: RunningAnimation
+      From: float
+      Span: float
+      Length: float
+      mutable Shown: float }
+
+/// A number the stylesheet gave an element, as the browser computed it: a rule for a narrow
+/// screen may have changed what `Page.fs` wrote.
+let private computed (element: Element) (name: string) : float =
+    let text : string = (computedProperty (element :?> HTMLElement) name).Trim ()
+    match System.Double.TryParse text with
+    | true, value -> value
+    | _ -> 0.0
+
+/// Everything the story moves, as the stylesheet set it up. A thing that is not drawn on this
+/// screen has no animation and is left out. Read again whenever the animations are made
+/// again: after a measure, and after the screen changes.
+let private movers (story: Element) : Mover list =
+    [ for element in within story (has Hooks.moves) do
+        for animation in Animations.on element do
+            yield
+                { Animation = animation
+                  From = computed element Hooks.from
+                  Span = max 0.001 (computed element Hooks.span)
+                  Length = Animations.duration animation
+                  Shown = nan } ]
+
+/// Stand every moving thing where the reader is, `progress` (0..1) of the way through a story
+/// of `beats` beats. A thing whose window the reader is not in stays where it was, and is not
+/// touched: so a frame restyles the few things that move in it, and not the whole story.
+let private stand (movers: Mover list) (beats: float) (progress: float) : unit =
+    let beat = progress * beats
+    for mover in movers do
+        let at = mover.Length * min 1.0 (max 0.0 ((beat - mover.From) / mover.Span))
+        if at <> mover.Shown then
+            Animations.pauseAt mover.Animation at
+            mover.Shown <- at
+
 /// How far the reader is through the story: 0 when its top reaches the top of the screen, 1
 /// when its bottom reaches the bottom.
 let private through (story: Element) : float =
@@ -192,13 +234,22 @@ let private gone (hero: Element) : float =
     let box = hero.getBoundingClientRect ()
     if box.height <= 0.0 then 0.0 else min 1.0 (max 0.0 (-box.top / box.height))
 
-/// A number the page follows the reader with: the element it is written on, the property it
-/// is written as, how to read where the reader is, and where the page has got to.
+/// A number the page follows the reader with: how to read where the reader is, what to do
+/// with the number, and where the page has got to.
 type private Followed =
-    { On: Element
-      As: string
-      Read: Element -> float
+    { Read: unit -> float
+      Show: float -> unit
       mutable At: float }
+
+/// Show a number as a custom property on an element, writing it only when it has changed: a
+/// write restyles the element and everything in it, even when the value is the same.
+let private written (element: Element) (name: string) : float -> unit =
+    let mutable last = ""
+    fun value ->
+        let text = value.ToString "F4"
+        if text <> last then
+            last <- text
+            setProperty element name text
 
 /// How much of the way to where the reader is a number moves in one frame. Less than all of
 /// it, so a wheel's steps read as one movement.
@@ -211,21 +262,23 @@ let private settled = 0.0005
 /// what to do again when the places things rest in may have changed.
 let private follow (numbers: Followed list) (measured: unit -> unit) : unit =
     let mutable running = false
-    let show (number: Followed) = setProperty number.On number.As (number.At.ToString "F4")
     let rec frame (_: float) =
+        // Every place is read before anything is written. A read after a write makes the
+        // browser work out the page's style again in the middle of the frame, and once more at
+        // its end.
+        let targets = numbers |> List.map (fun number -> number.Read ())
         let mutable moving = false
-        for number in numbers do
-            let target = number.Read number.On
+        for number, target in List.zip numbers targets do
             number.At <- number.At + (target - number.At) * ease
             if abs (target - number.At) < settled then number.At <- target else moving <- true
-            show number
+            number.Show number.At
         if moving then window.requestAnimationFrame frame |> ignore else running <- false
     let wake () =
         if not running then
             running <- true
             window.requestAnimationFrame frame |> ignore
     for number in numbers do
-        show number
+        number.Show number.At
     window.addEventListener ("scroll", fun _ -> wake ())
     // A new width moves every slot, and a face that has just loaded moves every word.
     let mutable pending = 0.0
@@ -247,11 +300,21 @@ if not (mediaMatches lessMotion) then
     (root ()).classList.add [| Hooks.moving |]
     let story = first (root ()) (has Hooks.story)
     let hero = first (root ()) (has Hooks.hero)
-    let measured () = story |> Option.iter measure
+    // Measuring stops every animation, and the browser makes them again after it, so the
+    // movers are read again after each measure. The next frame stands them all.
+    let mutable moved : Mover list = []
+    let measured () =
+        story
+        |> Option.iter (fun element ->
+            measure element
+            moved <- movers element)
     measured ()
     follow
-        [ for element in Option.toList story -> { On = element; As = Hooks.progress; Read = through; At = through element }
-          for element in Option.toList hero -> { On = element; As = Hooks.left; Read = gone; At = gone element } ]
+        [ for element in Option.toList story ->
+            let beats = computed element Hooks.beats
+            { Read = (fun () -> through element); Show = (fun at -> stand moved beats at); At = through element }
+          for element in Option.toList hero ->
+            { Read = (fun () -> gone element); Show = written element Hooks.left; At = gone element } ]
         measured
     match question () with
     | Some q -> write q |> Promise.start
