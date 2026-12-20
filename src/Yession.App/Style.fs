@@ -418,12 +418,21 @@ module Style =
     /// The arc's turn, clockwise, at a plain constant rate — not a gauge ticking round, since
     /// nothing varies its speed, but not seeming to stick on the gap or the far side either,
     /// which an uneven pace tried once and read as the opposite of "still going".
-    let statusSpinCw =
-        "origin-center [transform-box:fill-box] animate-status-spin-cw motion-reduce:animate-none"
+    ///
+    /// On the mark's `<svg>`, not on the arc inside it. WebKit runs a transform animation off
+    /// the main thread only on an element with a layer of its own, and its SVG engine gives an
+    /// SVG child none, so an arc that turned on its own would stop whenever the page was busy,
+    /// which is when a "still going" mark matters most: opening a session on an iPhone.
+    /// Chromium composites the turn either way (Edge 160, traced). The `<svg>` turns its
+    /// track with the arc, and that changes no pixel, because a full ring of one ink is the
+    /// same ring at every angle. Its box is the 12-unit viewBox, centred on (6,6), so
+    /// `origin-center` is the ring's centre.
+    let statusSpinCw = "origin-center animate-status-spin-cw motion-reduce:animate-none"
     /// The faint full ring the arc (`statusSpinCw`) turns over — the track it is going round,
     /// so the arc reads as travelling a path rather than a loose stroke with nowhere to be.
-    /// Never animates and never varies: the same low opacity at rest as while the arc turns,
-    /// so `motion-reduce` leaves it exactly as it was (docs/visual-design.md, Motion).
+    /// Never varies: the same low opacity at rest as while the arc turns, and the same ring at
+    /// every angle of the `<svg>` that turns them both, so `motion-reduce` leaves it exactly as
+    /// it was (docs/visual-design.md, Motion).
     let statusSpinTrack = "opacity-25"
     /// The settled dot with a halo round it: something has happened that the person reading
     /// has not seen yet (`ClientModel.unseen`). An `outline` rather than a border, so the gap

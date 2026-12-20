@@ -354,7 +354,7 @@ module Icon =
                 $"""<svg class="{box}" data-attention="{name}" viewBox="0 0 12 12" aria-hidden="true" focusable="false"><circle cx="6" cy="6" r="4.25" fill="none" stroke="currentColor" stroke-width="1.5"></circle></svg>"""
         | Yession.Domain.Standings.Pending ->
             html
-                $"""<svg class="{box}" data-attention="{name}" viewBox="0 0 12 12" aria-hidden="true" focusable="false"><circle class="{Style.statusSpinTrack}" cx="6" cy="6" r="4.25" fill="none" stroke="currentColor" stroke-width="1.5"></circle><circle class="{Style.statusSpinCw}" cx="6" cy="6" r="4.25" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-dasharray="6.68 20.02"></circle></svg>"""
+                $"""<svg class="{box} {Style.statusSpinCw}" data-attention="{name}" viewBox="0 0 12 12" aria-hidden="true" focusable="false"><circle class="{Style.statusSpinTrack}" cx="6" cy="6" r="4.25" fill="none" stroke="currentColor" stroke-width="1.5"></circle><circle cx="6" cy="6" r="4.25" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-dasharray="6.68 20.02"></circle></svg>"""
         | Yession.Domain.Standings.Working ->
             html
                 $"""<span class="{Style.attentionCube}" data-attention="{name}" aria-hidden="true">{cube}</span>"""
@@ -380,7 +380,7 @@ module Icon =
     /// ring over its track, not one Absent's own shape could be mistaken for.
     let spinPath (extra: string) =
         html
-            $"""<svg class="{extra}" viewBox="0 0 12 12" aria-hidden="true" focusable="false"><circle class="{Style.statusSpinTrack}" cx="6" cy="6" r="4.25" fill="none" stroke="currentColor" stroke-width="1.5"></circle><circle class="{Style.statusSpinCw}" cx="6" cy="6" r="4.25" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-dasharray="6.68 20.02"></circle></svg>"""
+            $"""<svg class="{extra} {Style.statusSpinCw}" viewBox="0 0 12 12" aria-hidden="true" focusable="false"><circle class="{Style.statusSpinTrack}" cx="6" cy="6" r="4.25" fill="none" stroke="currentColor" stroke-width="1.5"></circle><circle cx="6" cy="6" r="4.25" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-dasharray="6.68 20.02"></circle></svg>"""
     /// Standing alone, where no word follows on the same line.
     let spin = spinPath Style.statusSpin
     /// Leading the status word it belongs to, as `statusDot`'s own lead does for a plain dot.
