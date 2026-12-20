@@ -414,6 +414,34 @@ let revealMessage (messageId: string) : unit =
             // all — focusable on purpose, never a Tab stop.
             item.focus ()))
 
+/// Take the reader to the message the page's address names (`#<id>`, as the menu's "Copy
+/// link" writes it), now and whenever the fragment changes.
+///
+/// The message is not on the page when it is opened: the conversation arrives over the
+/// connection after the page does. So it is looked for until it appears, and given up on
+/// after `giveUpMs` — an id from a conversation this page never loads is not an error to
+/// show anyone, only a link that goes nowhere. A fragment changed again while it waits
+/// ends the wait, so the newest link is the one followed.
+let followLink () : unit =
+    let giveUpMs = 15000
+    let everyMs = 250
+    let mutable waiting = 0
+    let seek () =
+        waiting <- waiting + 1
+        let mine = waiting
+        // The fragment is anybody's text: one that does not decode, or that would end the
+        // attribute selector below, names no message.
+        let id = try Fable.Core.JS.decodeURIComponent (window.location.hash.TrimStart '#') with _ -> ""
+        if id <> "" && not (id.Contains "\"") && not (id.Contains "\\") then
+            let rec attempt (spent: int) =
+                if mine = waiting then
+                    if (find (sprintf "[data-conversation] [data-message-id=\"%s\"]" id)).IsSome then revealMessage id
+                    elif spent < giveUpMs then
+                        Fable.Core.JS.setTimeout (fun () -> attempt (spent + everyMs)) everyMs |> ignore
+            attempt 0
+    seek ()
+    window.addEventListener ("hashchange", fun _ -> seek ())
+
 /// Scroll the conversation to one command's chip and flash it: `revealMessage`'s two moves
 /// and its focus, on the chip a command leaves in the timeline. The chip is a `<button>`, so
 /// focus lands on something a reader can press next — the preview of the command.

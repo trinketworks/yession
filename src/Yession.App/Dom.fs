@@ -189,6 +189,10 @@ module Dom =
         let itemMenu = "data-item-menu"
         let itemChapter = "data-item-chapter"
         let itemIsChapter = "data-item-is-chapter"
+        /// The menu entry that puts a link to the item on the clipboard, valued by the item.
+        let itemLink = "data-item-link"
+        /// The key under which a copy of one item's link is remembered (`ClientModel.Copied`).
+        let itemLinkBox (messageId: string) = "data-item-link:" + messageId
         // What a turn in flight looks like, in the three places it is legible: the mark the
         // agent writes behind (one, in the timeline), the live region that says the same
         // thing to a reader who cannot see it, and the control that stops it.
@@ -845,6 +849,8 @@ module Dom =
         let killTerminal (title: string) : string = "Stop " + title
         let makeChapter = "Make chapter"
         let removeChapter = "Remove chapter"
+        let copyLink = "Copy link"
+        let linkCopied = "Link copied"
         let dismissMenu = "Close menu"
         let chapters = "Chapters"
         /// The environment's way to the terminals it does not list: short on screen, and the

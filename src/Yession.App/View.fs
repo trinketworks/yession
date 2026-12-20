@@ -3576,6 +3576,8 @@ module View =
           Chapters : MessageId list
           /// The item menu, while it is open on one of the row's items.
           Menu : MessageId option
+          /// The row's items whose link was just copied from their menu.
+          LinkCopied : MessageId list
           /// How each of the row's acts draws its cause (`ConversationItem.causeLinks`).
           Links : (MessageId * CauseLink) list
           /// The row's acts whose chain continues below them.
@@ -3690,6 +3692,10 @@ module View =
           EntryProps.Open = folds |> List.filter (fun key -> Set.contains key model.OpenFolds)
           EntryProps.Chapters = ids |> List.filter (fun id -> Set.contains id chapterOpenings)
           EntryProps.Menu = model.ItemMenu |> Option.filter (fun id -> List.contains id ids)
+          EntryProps.LinkCopied =
+            ids
+            |> List.filter (fun id ->
+                model.Copied |> Option.exists (fun copy -> copy.Box = Dom.Hooks.itemLinkBox (MessageId.value id)))
           EntryProps.Links = ids |> List.choose (fun id -> Map.tryFind id drawing.CauseLinks |> Option.map (fun link -> id, link))
           EntryProps.Chained = ids |> List.filter (fun id -> Set.contains id drawing.ChainedOn)
           EntryProps.Targets =
@@ -3761,6 +3767,7 @@ module View =
         let itemActionsAt (onHeadline: bool) (item: ConversationItem) =
             let isChapter = List.contains item.MessageId p.Chapters
             let opened = p.Menu = Some item.MessageId
+            let linkCopied = List.contains item.MessageId p.LinkCopied
             let control = if onHeadline then Style.itemActionsOnHeadline else Style.itemActions
             let menuClass = if onHeadline then Style.itemMenuOnHeadline else Style.itemMenu
             let dress =
@@ -3787,6 +3794,19 @@ module View =
                                                  // Enter on it is left on `body`.
                                                  dispatch (MoveMsg (DomMove.FocusItemActions item.MessageId)))}>
                             {if isChapter then Dom.Text.removeChapter else Dom.Text.makeChapter}
+                          </button>
+                          <button type="button" role="menuitem" class="{Style.itemMenuEntry}"
+                                  data-item-link="{MessageId.value item.MessageId}"
+                                  aria-live="polite"
+                                  @click={Ev(fun _ ->
+                                                 // The page's own address with the item's id as its
+                                                 // fragment: `PaneShell.revealLinked` takes a reader
+                                                 // who opens it to the message. The menu stays open
+                                                 // so the entry can say the copy happened.
+                                                 let page = Browser.Dom.window.location.href.Split('#').[0]
+                                                 let link = page + "#" + Fable.Core.JS.encodeURIComponent (MessageId.value item.MessageId)
+                                                 dispatch (CopyMsg (Dom.Hooks.itemLinkBox (MessageId.value item.MessageId), link)))}>
+                            {if linkCopied then Dom.Text.linkCopied else Dom.Text.copyLink}
                           </button>
                         </div>"""
             // Escape on the WRAPPER, so it fires wherever focus is inside the menu — and on
