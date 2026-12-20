@@ -58,10 +58,20 @@ let hero = "data-hero"
 /// On everything the story moves. Its window of the story is in `from` and `span`.
 let moves = "data-m"
 
+/// On each of the story's captions. The beat from which it is the one shown is in `from`.
+let caption = "data-caption"
+
+/// On a caption while it is the one shown, on the one that has just stopped being it, and on
+/// both when the reader went back to an earlier one. The program sets them, so they are on
+/// no element at rest.
+let shown = "data-shown"
+let leaving = "data-leaving"
+let back = "data-back"
+
 /// Every hook, for the check that the page carries each one.
 let all =
     [ story; fly; slot; gather; draft; copy; prompt; copied; question; first
-      before; word; after; theirs; mine; selected; arrive; hero; moves ]
+      before; word; after; theirs; mine; selected; arrive; hero; moves; caption ]
 
 /// On the root while the page moves: the stylesheet's motion rules all start from it.
 let moving = "moving"

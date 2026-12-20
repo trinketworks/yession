@@ -147,33 +147,24 @@ let private clock : Clock =
       Terminal = terminal
       End = after terminal 0.75 }
 
-/// How long a caption takes to come or go. The next caption comes as the last one goes, a
-/// little before its scene starts to change, so the words say what is about to move.
-let private fade = 0.17
-
+/// The beat from which a scene's caption is the one shown: a little before the scene starts
+/// to change, so the words say what is about to move.
 let private captionAt (scene: float) : float = scene - 0.1
 
-/// The caption of one scene, for the page that moves: it comes as its scene does, and goes as
-/// the next one comes. The first is there when the story starts, and the last stays. Coming
-/// and going are two elements, so each takes `fade` however long the caption stays.
-let private caption (arrives: float option) (leaves: float option) (beat: Beat) : TemplateResult =
-    let words = html $"""<h3 class="{optical beat.Title}">{beat.Title}</h3><p>{beat.Line}</p>"""
-    let going =
-        match leaves with
-        | Some scene -> html $"""<div data-m style="{motion "capout" (captionAt scene) fade}">{words}</div>"""
-        | None -> html $"""<div>{words}</div>"""
-    match arrives with
-    | Some scene -> html $"""<div class="cap" data-m style="{motion "capin" (captionAt scene) fade}">{going}</div>"""
-    | None -> html $"""<div class="cap">{going}</div>"""
+/// The caption of one scene, for the page that moves, and the beat from which it is the one
+/// shown. A caption does not follow the scroll: the program shows the one the reader has
+/// reached, and the stylesheet plays the change in time (`site.css`, "The captions").
+let private caption (from: float) (beat: Beat) : TemplateResult =
+    html $"""<div class="cap" data-caption style="{sprintf "--from:%s" (number from)}"><h3 class="{optical beat.Title}">{beat.Title}</h3><p>{beat.Line}</p></div>"""
 
 /// One caption for each scene, in order.
 let private captions : TemplateResult list =
-    [ caption None (Some clock.Together) apart
-      caption (Some clock.Together) (Some clock.Write) together
-      caption (Some clock.Write) (Some clock.Talk) writeTogether
-      caption (Some clock.Talk) (Some clock.Ask) talk
-      caption (Some clock.Ask) (Some clock.Terminal) asks
-      caption (Some clock.Terminal) None terminal ]
+    [ caption 0.0 apart
+      caption (captionAt clock.Together) together
+      caption (captionAt clock.Write) writeTogether
+      caption (captionAt clock.Talk) talk
+      caption (captionAt clock.Ask) asks
+      caption (captionAt clock.Terminal) terminal ]
 
 /// One of the four chats. The person's name is a slot: on the page that moves, the person
 /// drawn there is the roster's own row, away from home. The prompt gathers into the draft.

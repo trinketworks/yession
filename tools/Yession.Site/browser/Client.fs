@@ -125,6 +125,44 @@ let private draw (q: Question) (frame: Frame) : unit =
     q.Mine.hidden <- not frame.Mine
     q.Theirs.hidden <- not frame.Theirs
 
+/// How the question is paced, in milliseconds: as a joke is told. The setup is typed, it lands,
+/// somebody else's caret turns up and holds a word, the punchline replaces it, and the answer
+/// waits a beat after it.
+///
+/// A reader takes in about 240 words a minute: a word in a quarter of a second, a letter in
+/// about 50 ms. Typing faster than that makes the eye wait for nothing at the end; typing a
+/// little slower keeps the writing just ahead of a reader who follows it. Every pause is at
+/// least a word's reading time, so each one reads as a pause and not a stutter.
+type private Pace =
+    { /// Before the first letter, for the eye to find the draft.
+      Start: int
+      /// After each letter of the setup, and after each space or line break in it.
+      Letter: int
+      Space: int
+      /// With the setup written, for it to be read as a whole sentence.
+      Land: int
+      /// With the second person's caret there, before it does anything.
+      Arrive: int
+      /// With the word selected: the turn, held.
+      Hold: int
+      /// After the word is gone, before the new one starts.
+      Gone: int
+      /// After each letter of the punchline: slower than the setup, as a punchline is said.
+      Punch: int
+      /// After the punchline, before the answer comes.
+      Beat: int }
+
+let private pace =
+    { Start = 450
+      Letter = 60
+      Space = 130
+      Land = 900
+      Arrive = 550
+      Hold = 700
+      Gone = 150
+      Punch = 110
+      Beat = 750 }
+
 /// Write the question the way two people would: the author types it with their own word, the
 /// editor's caret comes, selects that word and types theirs over it. It ends on what the page
 /// showed at rest, and then says so on the root, which lets the rest of the hero arrive.
@@ -135,21 +173,23 @@ let private write (q: Question) : JS.Promise<unit> =
         let after = q.After.textContent
         let typed = before + q.First + after
         let resting = { Before = before; Word = q.First; Selected = false; After = after; Mine = true; Theirs = true }
+        draw q { Before = ""; Word = ""; Selected = false; After = ""; Mine = true; Theirs = false }
+        do! Promise.sleep pace.Start
         for length in 1 .. typed.Length do
             draw q { Before = typed.Substring (0, length); Word = ""; Selected = false; After = ""; Mine = true; Theirs = false }
-            do! Promise.sleep (if typed.[length - 1] = ' ' then 55 else 26)
-        do! Promise.sleep 280
+            do! Promise.sleep (if System.Char.IsWhiteSpace typed.[length - 1] then pace.Space else pace.Letter)
+        do! Promise.sleep pace.Land
         draw q resting
-        do! Promise.sleep 260
+        do! Promise.sleep pace.Arrive
         draw q { resting with Selected = true }
-        do! Promise.sleep 380
+        do! Promise.sleep pace.Hold
         draw q { resting with Word = "" }
-        do! Promise.sleep 120
+        do! Promise.sleep pace.Gone
         for length in 1 .. second.Length do
             draw q { resting with Word = second.Substring (0, length) }
-            do! Promise.sleep 75
-        do! Promise.sleep 180
+            do! Promise.sleep pace.Punch
         draw q { resting with Word = second; Selected = true; Mine = false }
+        do! Promise.sleep pace.Beat
         (root ()).classList.add [| Hooks.written |]
     }
 
@@ -221,6 +261,34 @@ let private stand (movers: Mover list) (beats: float) (progress: float) : unit =
         if at <> mover.Shown then
             Animations.pauseAt mover.Animation at
             mover.Shown <- at
+
+/// One of the story's captions, and the beat from which it is the one shown.
+type private Caption = { Element: Element; From: float }
+
+let private captionsOf (story: Element) : Caption list =
+    within story (has Hooks.caption)
+    |> List.map (fun element -> { Element = element; From = computed element Hooks.from })
+
+/// Show the caption the reader has reached, given the beat they are on. Nothing is written
+/// until that changes. Then the caption that was shown is marked as leaving and the new one as
+/// shown, and both say whether the reader went back, which turns the motion round.
+let private turner (captions: Caption list) : float -> unit =
+    let mutable current = -1
+    fun beat ->
+        let reached =
+            captions
+            |> List.tryFindIndexBack (fun caption -> caption.From <= beat)
+            |> Option.defaultValue 0
+        if reached <> current then
+            let back = current >= 0 && reached < current
+            let mark (element: Element) (name: string) (on: bool) =
+                if on then element.setAttribute (name, "") else element.removeAttribute name
+            captions
+            |> List.iteri (fun index caption ->
+                mark caption.Element Hooks.shown (index = reached)
+                mark caption.Element Hooks.leaving (index = current)
+                mark caption.Element Hooks.back back)
+            current <- reached
 
 /// How far the reader is through the story: 0 when its top reaches the top of the screen, 1
 /// when its bottom reaches the bottom.
@@ -312,7 +380,11 @@ if not (mediaMatches lessMotion) then
     follow
         [ for element in Option.toList story ->
             let beats = computed element Hooks.beats
-            { Read = (fun () -> through element); Show = (fun at -> stand moved beats at); At = through element }
+            let turn = turner (captionsOf element)
+            let show at =
+                stand moved beats at
+                turn (at * beats)
+            { Read = (fun () -> through element); Show = show; At = through element }
           for element in Option.toList hero ->
             { Read = (fun () -> gone element); Show = written element Hooks.left; At = gone element } ]
         measured

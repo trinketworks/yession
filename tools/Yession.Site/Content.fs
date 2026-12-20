@@ -40,6 +40,10 @@ let swiftWren = { Name = "swift-wren"; Seat = Seat.Fourth }
 
 let people = [ quietLynx; brightTern; calmHeron; swiftWren ]
 
+/// The second person in the hero's question. It is named by what they are to the reader,
+/// before the story names anybody, in the seat colour the second person has there.
+let teammate = { Name = "teammate"; Seat = Seat.Second }
+
 /// The prompt a visitor copies. `Care` is the half that is about the visitor, not the task,
 /// and the page sets it quieter.
 type Prompt = { Ask: string; Care: string }
@@ -67,7 +71,7 @@ type Question =
 
 let question =
     { Author = quietLynx
-      Editor = brightTern
+      Editor = teammate
       Before = "Are we building\nthe "
       First = "right"
       Second = "same"
@@ -132,12 +136,12 @@ let apart =
 
 let together =
     { Title = "Now design it together."
-      Line = "Same people, one session, one agent. The prompt is everyone's before the agent reads it." }
+      Line = "Same people, one session, one agent. Real-time collaboration on plans and even messages." }
 
 /// The same two beats as one heading, for the page at rest.
 let intro =
     { Title = apart.Title + " " + together.Title
-      Line = "Four chats make four plans, and you find out in the pull request. One session makes one prompt, and it is everyone's before the agent reads it." }
+      Line = "Four chats make four plans, and you find out in the pull request. One session gives you real-time collaboration on plans and even messages." }
 
 let writeTogether =
     { Title = "Write the prompt together."
@@ -145,15 +149,15 @@ let writeTogether =
 
 let talk =
     { Title = "Talk to each other, too."
-      Line = "A message to a teammate starts no work. The agent still reads it." }
+      Line = "Chat with your team like it's a Slack channel, and bring the agent in when you need it." }
 
 let asks =
     { Title = "The agent asks the room."
-      Line = "Whoever knows the answer gives it. Everyone sees who did." }
+      Line = "Its questions go to everyone, not just whoever typed the prompt." }
 
 let terminal =
     { Title = "One terminal. Everyone's in it."
-      Line = "People and the agent run commands in the same place, and you all watch the output." }
+      Line = "People and the agent run commands in the same place." }
 
 /// What the session does, in the order the story shows it.
 let features = [ writeTogether; talk; asks; terminal ]
@@ -162,7 +166,7 @@ let features = [ writeTogether; talk; asks; terminal ]
 /// whose account a turn ran on.
 let subscription =
     { Title = "Your subscription, not tokens."
-      Line = "Each person connects the Claude plan they already pay for. An API key works too, if you would rather pay by the token. On a team setup, a turn runs on the account of whoever asked." }
+      Line = "Each person connects the Claude plan they already pay for. An API key works too, if you would rather pay by the token. Each turn runs on the account of whoever asked." }
 
 // --- The session on the stage ---------------------------------------------------------------
 
