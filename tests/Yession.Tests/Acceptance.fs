@@ -2985,6 +2985,20 @@ let private uiChecklistTests =
             Expect.isTrue ((opened [ "msg-1" ]).Contains Dom.Text.removeChapter) "an item that opens one offers to close it"
             Expect.isTrue ((opened []).Contains Dom.Text.makeChapter) "one that does not offers to open it"
 
+        // A link to one message is a menu entry, and says so once it has done it: the menu
+        // stays open after the copy, so the entry is the only place to say it happened.
+        testCase "the menu offers a link to its item, and confirms a copy" <| fun () ->
+            let msg1 = MessageId.create "msg-1" |> expect
+            let opened (copied: Copy option) : string =
+                Support.render { representativeModel with ItemMenu = Some msg1; Copied = copied }
+            let before = opened None
+            Expect.isTrue (before.Contains Dom.Text.copyLink) "an open menu offers the link"
+            Expect.isFalse (before.Contains Dom.Text.linkCopied) "and has not copied it yet"
+            let after = opened (Some { Copy.Box = Dom.Hooks.itemLinkBox "msg-1"; Copy.Nth = 1 })
+            Expect.isTrue (after.Contains Dom.Text.linkCopied) "a copied link is confirmed"
+            let other = opened (Some { Copy.Box = Dom.Hooks.itemLinkBox "msg-2"; Copy.Nth = 1 })
+            Expect.isFalse (other.Contains Dom.Text.linkCopied) "another item's copy confirms nothing here"
+
         // The menu exists only while it is open. Kept in the document and hidden, a twenty
         // message conversation would ship twenty menus to the accessibility tree, and twenty
         // more with every message that arrives.

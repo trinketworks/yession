@@ -2220,6 +2220,7 @@ do
         renderer.SetState model
     dispatchRef <- dispatch
     PaneShell.watchBreakpoint (fun wide -> dispatch (ViewportMsg wide))
+    PaneShell.followLink ()
     // The publication rule the real client runs (`Browser.fs`), because without it this page
     // renders a composer that can never reach the states a composer actually has: a slot is
     // what says a draft EXISTS, and Send's weight and the verbs' row are

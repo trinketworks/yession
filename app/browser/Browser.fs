@@ -1413,6 +1413,7 @@ let private start () =
         // breakpoint, which a window resized or a phone turned can cross at any time.
         PaneShell.watchBreakpoint (fun wide -> dispatchRef (ViewportMsg wide))
         PaneShell.followVisualViewport el
+        PaneShell.followLink ()
 
         // The local peer's draft slot follows its body: published on the first keystroke,
         // retracted when the composer empties. Watches the body itself, so a keystroke and a
