@@ -1712,7 +1712,8 @@ let private fakeProxy (refuse: string option) : FakeProxy * WorkSandboxes.ProxyP
             | Some reason -> Error reason
             | None ->
                 Ok (asked |> List.map (fun value -> value, [ TemplatePart.Literal ("provided:" + ProxyValue.name value) ]) |> Map.ofList, WorkSandboxes.Provision.empty)
-      Release = fun sandbox -> fake.Released.Add sandbox }
+      Release = fun sandbox -> fake.Released.Add sandbox
+      Confine = fun _ _ -> Error "this fake proxy confines no sandbox" }
 
 /// A registry over `proxy`, recording the spec each sandbox was BUILT from.
 let private registryProxied (proxy: WorkSandboxes.ProxyProvider) (standing: (string * SandboxRequest) list) =

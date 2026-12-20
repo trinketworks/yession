@@ -100,6 +100,16 @@ let private workBackend =
     | Ok backend -> backend
     | Error e -> failwith e
 
+// Which proxy holds the allowlist of a seatbelt sandbox (`YESSION_SESSION_SEATBELT_EGRESS`).
+// `srt`, the default, is srt's filtering proxy, one for each sandbox. `yession` is this
+// session's credential proxy (`CredentialProxy.Carriage.Confined`), which needs no srt. The
+// session reads the value at boot, and a typo refuses the start.
+let private seatbeltEgressByYession =
+    match Interop.envOr "YESSION_SESSION_SEATBELT_EGRESS" "srt" with
+    | "srt" -> false
+    | "yession" -> true
+    | other -> failwithf "YESSION_SESSION_SEATBELT_EGRESS is '%s'. Write 'srt' or 'yession'." other
+
 // The backend a REPO's sandbox runs under when it declares the host's own userland
 // (`YESSION_SESSION_REPO_BACKEND`). Unset is none, and none refuses such a sandbox: a
 // repository's commands run on this host, and not in a container, only where its operator
@@ -446,7 +456,19 @@ let private makeSandboxes
             // of them under docker would fight over one container name — and now that a repo
             // can declare its own, two REPOS' same-named sandboxes would too. The rule lives
             // on `SandboxRef`, where a cheap test reaches it; this composition only asks.
-            match Sandboxes.forBackend (Some ownRoot) backend dockerNetwork (SandboxRef.objectName sessionId sandbox) workSpec with
+            // The credential proxy holds the allowlist of a seatbelt sandbox when the operator
+            // asks for it. The sandbox dials the proxy's door on loopback, by the token that
+            // `Confine` gives.
+            let seatbeltEgress =
+                if seatbeltEgressByYession then
+                    Some (fun (policy: SandboxPolicy) ->
+                        async {
+                            return
+                                proxy.Confine sandbox (policy.AllowedDomains |> Option.defaultValue [])
+                                |> Result.map (fun door -> { Sandboxes.SrtSandbox.Egress.Proxy = door; Sandboxes.SrtSandbox.Egress.Close = ignore })
+                        })
+                else None
+            match Sandboxes.forBackendWith seatbeltEgress (Some ownRoot) backend dockerNetwork (SandboxRef.objectName sessionId sandbox) workSpec with
             | Error e -> Error e
             | Ok createSandbox ->
                 // What this session gives the sandbox: its workspace, its home, and whether

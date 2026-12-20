@@ -94,9 +94,15 @@ fails closed: a value that it does not know stops the session.
 | `YESSION_SESSION_REPO_BACKEND` | a repo's `host:` sandbox | `seatbelt`, `srt` | none |
 
 `seatbelt` is a Mac's backend. It confines with macOS's Seatbelt under a profile that Yession
-writes, and keeps srt only as the proxy that filters egress. It opens no terminal yet, so a
+writes. By default it keeps srt only as the proxy that filters egress. It opens no terminal yet, so a
 terminal there runs each block as its own process (docs/GAPS.md lists the rest). A session on
 any other platform refuses to start with it.
+
+`YESSION_SESSION_SEATBELT_EGRESS` selects the proxy that holds the allowlist of a seatbelt
+sandbox. `srt`, the default, starts srt's filtering proxy for each sandbox. `yession` uses the
+session's credential proxy instead, and starts no srt. The proxy reads the allowlist as srt
+reads it, and it checks each resolved address as srt checks it. A value that the session does
+not know stops the session.
 
 A docker sandbox with a `build:` builds its image with `docker buildx build`, on the daemon's
 own BuildKit. The session runs the docker CLI that `YESSION_BIN_DOCKER` names, else `docker` on

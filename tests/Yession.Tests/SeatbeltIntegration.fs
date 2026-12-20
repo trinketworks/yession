@@ -58,6 +58,41 @@ let private startSandboxBehind (host: HostSpec) (policy: SandboxPolicy) : Async<
 
 let private startSandbox (policy: SandboxPolicy) : Async<Sandbox> = startSandboxBehind HostSpec.none policy
 
+/// A sandbox whose egress `egressFor` gives, and not srt's filtering proxy.
+let private startSandboxWith (egressFor: SandboxPolicy -> Async<Result<Sandboxes.SrtSandbox.Egress, string>>) (policy: SandboxPolicy) : Async<Sandbox> =
+    async {
+        match! Sandboxes.SeatbeltSandbox.createWith egressFor (tools ()) HostSpec.none (Some (ownRoot ())) policy with
+        | Error reason -> return failwithf "seatbelt sandbox failed: %s" reason
+        | Ok sandbox -> return sandbox
+    }
+
+/// A credential proxy on loopback with no route and no handled host, as a session starts it,
+/// and a way to close it.
+let private credentialProxy () : Async<CredentialProxy.Proxy * (unit -> Async<unit>)> =
+    async {
+        let dir = freshDir ()
+        let! proxy =
+            CredentialProxy.start [ [ "127.0.0.1" ] ] [] [] CredentialProxy.Egress.internet CredentialProxy.direct (dir + "/trust.pem") ignore
+        let close () =
+            async {
+                do! proxy.Close ()
+                TestFiles.removeTree dir
+            }
+        return proxy, close
+    }
+
+/// The egress that the session gives a seatbelt sandbox under
+/// `YESSION_SESSION_SEATBELT_EGRESS=yession`: the proxy, confined to the sandbox's allowlist.
+let private egressThrough (proxy: CredentialProxy.Proxy) : SandboxPolicy -> Async<Result<Sandboxes.SrtSandbox.Egress, string>> =
+    let provider = CredentialProxy.provider proxy (fun _ -> SeatbeltBackend) (fun _ _ -> None)
+    let sandbox = SandboxRef.parse "octo/hello:dev" |> expect
+    fun policy ->
+        async {
+            return
+                provider.Confine sandbox (policy.AllowedDomains |> Option.defaultValue [])
+                |> Result.map (fun door -> { Sandboxes.SrtSandbox.Egress.Proxy = door; Sandboxes.SrtSandbox.Egress.Close = ignore })
+        }
+
 /// An entrypoint a case can see from inside: it puts one variable in front of the work.
 let private marking : HostSpec = { HostSpec.Prepare = None; HostSpec.Entrypoint = Some [ "/usr/bin/env"; "BEHIND=entrypoint" ] }
 
@@ -273,6 +308,16 @@ let private listenOnLoopback () : Async<int * (unit -> unit)> =
     Async.FromContinuations (fun (cont, _, _) ->
         let server = createNetServerAnswering answering
         server.listen (0, "127.0.0.1", fun () -> cont (boundPort server, fun () -> try server.close () with _ -> ())))
+
+/// An HTTP listener on the loopback that answers each request with `body`, on a port the OS
+/// chose, and a thunk that closes it.
+let private listenHttpOnLoopback (body: string) : Async<int * (unit -> unit)> =
+    let server =
+        createServer (fun _ res ->
+            res.writeHead (200, [ ResponseHeader.ContentType "text/plain" ])
+            res.``end`` body)
+    Async.FromContinuations (fun (cont, _, _) ->
+        server.listen (0, "127.0.0.1", fun () -> cont (serverPort server, fun () -> server.close (fun _ -> ()))) |> ignore)
 
 /// A unix socket with something listening on it, and a thunk that closes it.
 let private listenOn (path: string) : unit -> unit =
@@ -1251,6 +1296,36 @@ let private supervisionCases () =
             let! counted = countedAsInput sandbox (String.replicate (5 * 1024 * 1024) "x")
             do! sandbox.Dispose ()
             Expect.equal counted "5242880" "the session sent it as bounded requests, and the command read each byte"
+        })
+
+        // The session's credential proxy as the egress of the sandbox
+        // (`YESSION_SESSION_SEATBELT_EGRESS=yession`). The sandbox has no srt proxy. Its
+        // allowlist names one listener on loopback, by its address and port.
+        testCaseAsync "a sandbox whose egress is the credential proxy reaches the host that its allowlist names" (async {
+            let! port, closeListener = listenHttpOnLoopback "reached"
+            let! proxy, closeProxy = credentialProxy ()
+            let! sandbox =
+                startSandboxWith (egressThrough proxy) { policyIn (freshDir ()) with AllowedDomains = Some [ sprintf "127.0.0.1:%d" port ] }
+            // NO_PROXY names loopback, so a client dials it directly. These lines send curl
+            // to its proxy: plain HTTP first, then a tunnel (`-p`).
+            let! _, plain, _ = shell sandbox (sprintf "env -u NO_PROXY -u no_proxy /usr/bin/curl -s http://127.0.0.1:%d/" port)
+            let! _, tunnelled, _ = shell sandbox (sprintf "env -u NO_PROXY -u no_proxy /usr/bin/curl -s -p http://127.0.0.1:%d/" port)
+            do! sandbox.Dispose ()
+            do! closeProxy ()
+            closeListener ()
+            Expect.equal plain "reached" "plain HTTP, carried by the policy"
+            Expect.equal tunnelled "reached" "a tunnel, carried by the policy"
+        })
+
+        // The door refuses the CONNECT before it resolves the name, so nothing leaves this host.
+        testCaseAsync "a sandbox whose egress is the credential proxy is refused a host that its allowlist does not name" (async {
+            let! proxy, closeProxy = credentialProxy ()
+            let! sandbox = startSandboxWith (egressThrough proxy) (policyIn (freshDir ()))
+            let! run, out, err = shell sandbox "/usr/bin/curl -s -S https://example.com/"
+            do! sandbox.Dispose ()
+            do! closeProxy ()
+            Expect.notEqual (exitCode run) 0 "refused"
+            Expect.stringContains (out + err) "403" "by the door, in its status"
         })
 
         testCaseAsync "the end of one command leaves a second command running" (async {

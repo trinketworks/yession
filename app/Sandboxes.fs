@@ -4115,7 +4115,16 @@ module SeatbeltSandbox =
     /// sandbox lists the directories above its trees, and `SeatbeltAbove` says which
     /// trees count and which directories it may list. The check runs before the proxy
     /// starts, so a sandbox that the layout refuses starts nothing.
-    let create (tools: SrtTools) (host: HostSpec) (own: string option) : CreateSandbox =
+    ///
+    /// `egressFor` starts the egress of the sandbox: the proxy that holds its allowlist. That
+    /// is srt's filtering proxy (`create`) or the session's credential proxy, which the session
+    /// gives (`Sandboxes.forBackendWith`).
+    let createWith
+        (egressFor: SandboxPolicy -> Async<Result<SrtSandbox.Egress, string>>)
+        (tools: SrtTools)
+        (host: HostSpec)
+        (own: string option)
+        : CreateSandbox =
         fun policy ->
             async {
                 try
@@ -4136,7 +4145,7 @@ module SeatbeltSandbox =
                     match above with
                     | Error refusal -> return Error (sprintf "seatbelt sandbox failed: %s" refusal)
                     | Ok above ->
-                    match! SrtSandbox.egressFor tools policy with
+                    match! egressFor policy with
                     | Error reason -> return Error (sprintf "seatbelt sandbox failed: %s" reason)
                     | Ok egress ->
                         let entry = supervisorEntry ()
@@ -4205,6 +4214,10 @@ module SeatbeltSandbox =
                                                 } }
                 with ex -> return Error (sprintf "seatbelt sandbox failed: %s" ex.Message)
             }
+
+    /// A seatbelt sandbox whose egress is srt's filtering proxy.
+    let create (tools: SrtTools) (host: HostSpec) (own: string option) : CreateSandbox =
+        createWith (SrtSandbox.egressFor tools) tools host own
 
 // --- The AgentSandbox: where the agent CLI process runs ----------------------------------
 
@@ -4488,7 +4501,11 @@ module AgentSandbox =
 /// `own` is the directory from which down each directory is Yession's own: the Manager's
 /// data directory. Only the seatbelt backend reads it (`SeatbeltAbove`). `None` is a
 /// caller that has no such directory.
-let forBackend
+///
+/// `seatbeltEgress` is the egress of a seatbelt sandbox, when the session gives one. `None`
+/// starts srt's filtering proxy for it.
+let forBackendWith
+    (seatbeltEgress: (SandboxPolicy -> Async<Result<SrtSandbox.Egress, string>>) option)
     (own: string option)
     (backend: SandboxBackend)
     (network: DockerSandbox.Network)
@@ -4501,7 +4518,9 @@ let forBackend
     let seatbelt (host: HostSpec) =
         SeatbeltSandbox.hostedHere ()
         |> Result.bind (fun () -> SrtSandbox.toolsFrom ambient)
-        |> Result.map (fun tools -> SeatbeltSandbox.create tools host own)
+        |> Result.map (fun tools ->
+            let egressFor = seatbeltEgress |> Option.defaultValue (SrtSandbox.egressFor tools)
+            SeatbeltSandbox.createWith egressFor tools host own)
     match backend, spec.Runtime with
     // The one question the union cannot settle: whether this BACKEND hosts containers. The
     // backend is the operator's and the spec is partly the repo's, so they are authored by
@@ -4532,3 +4551,7 @@ let forBackend
         SrtSandbox.toolsFrom ambient |> Result.map (fun tools -> SrtSandbox.create tools host)
     | SeatbeltBackend, Confinement -> seatbelt HostSpec.none
     | SeatbeltBackend, OnHost host -> seatbelt host
+
+/// `forBackendWith`, with srt's filtering proxy as a seatbelt sandbox's egress.
+let forBackend (own: string option) (backend: SandboxBackend) (network: DockerSandbox.Network) (name: string) (spec: EnvironmentSpec) =
+    forBackendWith None own backend network name spec

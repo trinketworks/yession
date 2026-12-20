@@ -71,14 +71,18 @@ type ProxyProvider =
       /// have them, which refuses its start.
       Provide : SandboxRef -> ProxyValue list -> Result<Map<ProxyValue, EnvTemplate> * Provision, string>
       /// The proxy forgets a sandbox it provided for.
-      Release : SandboxRef -> unit }
+      Release : SandboxRef -> unit
+      /// Make the proxy the one way out of a seatbelt sandbox, by these allowlist entries:
+      /// where the sandbox dials it, and the token that admits it. Or why it cannot.
+      Confine : SandboxRef -> string list -> Result<SeatbeltProxy, string> }
 
 module ProxyProvider =
 
     /// A composition with no credential proxy: a declaration that asks for one is refused.
     let none : ProxyProvider =
         { Provide = fun _ _ -> Error "this session runs no credential proxy. Nothing can provide a '${proxy.…}' reference."
-          Release = ignore }
+          Release = ignore
+          Confine = fun _ _ -> Error "this session runs no credential proxy. A seatbelt sandbox cannot have it as its egress." }
 
 /// What forwarding one credential into one sandbox came to.
 [<RequireQualifiedAccess>]
