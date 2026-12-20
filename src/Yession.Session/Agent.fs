@@ -7,6 +7,25 @@ open Yession.Domain.Chat
 open Yession.Domain.Repos
 open Yession.Domain.Access
 
+/// Plan mode over the session's log: the switch appends `PlanningChanged` as the agent, and
+/// the ask folds the log as it is at the call. The log is the one record of the state, so a
+/// turn, the next turn and a restarted session all read the same answer.
+module PlanMode =
+
+    let capabilities (log: EventLog<SessionEvent>) : PlanningCapabilities =
+        { PlanningCapabilities.Set =
+            fun planning ->
+                async {
+                    let! _ = log.Append ActorRef.Agent (PlanningChanged { Planning = planning })
+                    return Ok ()
+                }
+          PlanningCapabilities.IsOn =
+            fun () ->
+                async {
+                    let! page = log.Read None System.Int32.MaxValue
+                    return page.Events |> List.map (fun envelope -> envelope.Event) |> Planning.ofEvents
+                } }
+
 /// Orchestration of one agent turn (Step 08): builds the context pack from the
 /// projection-derived conversation, drives the injected `RunAgent` capability, and
 /// represents the whole lifecycle — including failure — as events. The Session

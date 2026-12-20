@@ -1342,6 +1342,79 @@ let private editTests =
         }
     ]
 
+/// A registry whose plan mode starts as given and whose `write_file` remembers each path it
+/// was asked to write.
+let private planningRegistry (initially: bool) =
+    let planning = ref initially
+    let written = ResizeArray<string> ()
+    let registry =
+        AgentTools.registry
+            { AgentCapabilities.none with
+                Planning =
+                  { PlanningCapabilities.Set = fun on -> async { planning.Value <- on; return Ok () }
+                    PlanningCapabilities.IsOn = fun () -> async { return planning.Value } }
+                Files =
+                  { AgentCapabilities.none.Files with
+                      Write = fun _ path _ -> async { written.Add path; return Error "not written in a test" } } }
+    registry, planning, written
+
+let private writeCall = call "yession" "write_file" """{"path":"a.txt","content":"x"}"""
+
+let private planTests =
+    testList "plan mode" [
+
+        test "a session that never changed plan mode is not planning" {
+            Expect.isFalse (Planning.ofEvents []) "plan mode starts off"
+        }
+
+        test "the last change of plan mode is the state" {
+            let events =
+                [ SessionEvent.PlanningChanged { Planning = true }
+                  SessionEvent.PlanningChanged { Planning = false }
+                  SessionEvent.PlanningChanged { Planning = true } ]
+            Expect.isTrue (Planning.ofEvents events) "the last change wins"
+        }
+
+        testCaseAsync "enter_plan_mode turns plan mode on" <|
+            async {
+                let registry, planning, _ = planningRegistry false
+                let! _ = registry.Invoke (call "yession" "enter_plan_mode" "{}")
+                Expect.isTrue planning.Value "the agent switched it on itself"
+            }
+
+        testCaseAsync "exit_plan_mode turns plan mode off" <|
+            async {
+                let registry, planning, _ = planningRegistry true
+                let! _ = registry.Invoke (call "yession" "exit_plan_mode" "{}")
+                Expect.isFalse planning.Value "the agent switched it off itself"
+            }
+
+        // The switch and the refusal in one turn: a turn that enters plan mode and then
+        // writes must not write, though its context was built before the switch.
+        testCaseAsync "a write after enter_plan_mode in the same turn does not reach the file" <|
+            async {
+                let registry, _, written = planningRegistry false
+                let! _ = registry.Invoke (call "yession" "enter_plan_mode" "{}")
+                let! _ = registry.Invoke writeCall
+                Expect.isEmpty written "plan mode refused the write before it ran"
+            }
+
+        testCaseAsync "a write refused by plan mode names the way out" <|
+            async {
+                let registry, _, _ = planningRegistry true
+                match! registry.Invoke writeCall with
+                | Error e -> failwith e
+                | Ok answer -> Expect.stringContains answer.Text "exit_plan_mode" "the refusal says how the work starts"
+            }
+
+        testCaseAsync "a write with plan mode off reaches the file" <|
+            async {
+                let registry, _, written = planningRegistry false
+                let! _ = registry.Invoke writeCall
+                Expect.equal (List.ofSeq written) [ "a.txt" ] "the gate lets it through"
+            }
+    ]
+
 /// `search_files`/`find_files` against a capability that answers with exactly these lines
 /// and remembers what it was asked.
 let private searching (answer: string) =
@@ -1488,4 +1561,4 @@ let private artifactReadTests =
         }
     ]
 
-let tests = testList "Tools" [ registryTests; sessionTests; fileTests; artifactReadTests; editTests; searchTests; auditTests ]
+let tests = testList "Tools" [ registryTests; sessionTests; fileTests; artifactReadTests; editTests; planTests; searchTests; auditTests ]

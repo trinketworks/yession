@@ -733,6 +733,9 @@ module ConversationProjection =
         | SessionEvent.TabOpened _
         | SessionEvent.TabClosed _
         | SessionEvent.GalleryEdited _ -> proj
+        // The switch is the agent's call, and the timeline already draws the call. The state
+        // is read from the log where it matters (`Planning.ofEvents`), not from the chat.
+        | SessionEvent.PlanningChanged _ -> proj
         // A refusal reads in the timeline beside the acts that happened, attributed to the
         // person who said no rather than to the agent that asked (Plan 15, stage 3). Same
         // reason `BlockRejected` renders in the terminal: an act that simply vanishes is

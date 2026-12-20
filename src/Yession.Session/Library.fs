@@ -75,6 +75,7 @@ module Bootstrap =
         | SessionEvent.TabOpened _ -> "tab-opened"
         | SessionEvent.GalleryEdited _ -> "gallery-edited"
         | SessionEvent.TabClosed _ -> "tab-closed"
+        | SessionEvent.PlanningChanged _ -> "planning-changed"
         | SessionEvent.SurfaceActionTaken _ -> "surface-action-taken"
         | SessionEvent.SurfaceDismissed _ -> "surface-dismissed"
         | SessionEvent.OfflineAccessAsked _ -> "offline-access-asked"

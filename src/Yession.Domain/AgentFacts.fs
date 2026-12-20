@@ -156,6 +156,14 @@ and AgentTurnInterrupted =
     { AgentTurnId : AgentTurnId
       RequestedBy : PeerId }
 
+/// The agent turned plan mode on or off (`enter_plan_mode`, `exit_plan_mode`). One event for
+/// both, as `ShellProfileSet` is one for set and clear: "is the agent planning" has one
+/// answer at a time, and the last of these is it (`Planning.ofEvents`).
+///
+/// Its own fact rather than read off the tool-use records: a call that was refused or failed
+/// is recorded there too, and the state must not depend on telling those apart.
+and PlanningChanged = { Planning : bool }
+
 module WakeReason =
 
     /// What a turn woken by an answer to `ask_offline_access` is told, in Simplified

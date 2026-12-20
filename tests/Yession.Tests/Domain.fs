@@ -611,7 +611,9 @@ let private frameSerializationTests =
                       GalleryEdited.Added =
                         [ Content.ContentRef.create "artifacts/a.png" |> expect
                           Content.ContentRef.create "artifacts/b.png/0001-ab12cd" |> expect ]
-                      GalleryEdited.Removed = [ Content.ContentRef.create "artifacts/c.png" |> expect ] } ]
+                      GalleryEdited.Removed = [ Content.ContentRef.create "artifacts/c.png" |> expect ] }
+                  SessionEvent.PlanningChanged { Planning = true }
+                  SessionEvent.PlanningChanged { Planning = false } ]
             for event in everyCase do
                 let env = { sampleEnvelope with Event = event }
                 let roundTripped =
