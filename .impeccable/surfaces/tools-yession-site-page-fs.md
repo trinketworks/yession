@@ -77,8 +77,21 @@ The grid inside the stage: a name, a message and a command each start on a colum
 an avatar hangs left of its line. The roster is on the rail and ends on the second column.
 The session's title and its conversation are on the fourth, from the session's first frame.
 The terminal takes the last four, with its lines on the ninth, and comes into columns that
-were empty. Narrower than the full measure, the session stacks: roster, conversation, terminal. A display line that starts with a stem or a bowl is pulled back
-by its side bearing, so its first letter stands on the rail.
+were empty. Narrower than the full measure, the session stacks: roster, conversation,
+terminal. A display line that starts with a stem or a bowl is pulled back by its side
+bearing, so its first letter stands on the rail.
+
+After the page went live the owner wrote, of the prompt and its Copy control, "this doesnt
+look great"; of the story, "the transitions on this scroll thing are a bit off. timing: first
+one is a bit too long before it move. think of the linger time"; of the status, "beta, ready
+for trying out as a team"; and of the sentence under the answer, "more about 'designing
+together' rather than agreeing on a plan. bringing people back together".
+
+So the prompt is one surface, as an agent's own input draws one: a `>` hanging in the gutter,
+a sentence to a line on the rail, and the Copy control inside it, level with the words. And
+the story keeps one clock (`Page.clock`): every scene holds still for the same time once it
+has changed, and the four chats, which the reader has watched come up the screen, for half
+of it. The words say "design together", never "agree on the plan".
 
 **FINISH:** "unreviewed and undocumented is unfinished; this build ends with the finish review, the verdict, DESIGN.md, and every shipping raster carrying its provenance"
 

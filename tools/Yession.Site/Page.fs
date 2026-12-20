@@ -12,9 +12,9 @@ module Yession.Site.Page
 //   --from   the beat of the story it starts on
 //   --span   how many beats it takes
 //
-// A beat is one sixth of the story. Beats 0 and 1 are the four chats coming together. Each
-// beat after that names one thing the session does. The numbers are here, beside the element
-// they move, because a number in a stylesheet cannot say what it waits for.
+// A beat is the story's unit of scroll. `clock` below says on which beat each scene starts
+// to change, and an element's numbers are counted from its scene's start, here beside the
+// element they move, because a number in a stylesheet cannot say what it waits for.
 //
 // A hook the program reads is a `data-` attribute. `Hooks.fs` names each one for the program,
 // and the suite checks that every name there is on the page: a template cannot take a hole in
@@ -116,39 +116,87 @@ let private hero : TemplateResult =
 
 // --- The story --------------------------------------------------------------------------
 
-/// The caption of one beat, for the page that moves. `keyframes` is `capfirst` for the one
-/// that is there when the story starts, `caplast` for the one it ends on, `cap` between.
-let private caption (keyframes: string) (from: float) (span: float) (beat: Beat) : TemplateResult =
-    html $"""<div class="cap" data-m style="{motion keyframes from span}"><h3 class="{optical beat.Title}">{beat.Title}</h3><p>{beat.Line}</p></div>"""
+/// How long the picture holds still once a scene has changed, in beats: long enough to read
+/// it, and the same after every scene, so that no frame keeps the reader waiting longer than
+/// the next.
+let private linger = 0.5
 
-/// One caption for each beat, in order. A caption's window starts a little before the last
-/// one's ends, so one comes as the other goes and the line is never empty.
+/// The beat on which each scene starts to change, and the beat the story ends on. A scene is
+/// its change, as long as its elements below take, then `linger`. The four chats are there
+/// before the story pins, and the reader has seen them all the way up the screen, so they
+/// hold for half as long.
+type private Clock =
+    { Together: float
+      Write: float
+      Talk: float
+      Ask: float
+      Terminal: float
+      End: float }
+
+let private clock : Clock =
+    let after (start: float) (change: float) = start + change + linger
+    let together = linger / 2.0
+    let write = after together 0.7
+    let talk = after write 0.6
+    let ask = after talk 0.45
+    let terminal = after ask 0.55
+    { Together = together
+      Write = write
+      Talk = talk
+      Ask = ask
+      Terminal = terminal
+      End = after terminal 0.75 }
+
+/// How long a caption takes to come or go. The next caption comes as the last one goes, a
+/// little before its scene starts to change, so the words say what is about to move.
+let private fade = 0.17
+
+let private captionAt (scene: float) : float = scene - 0.1
+
+/// The caption of one scene, for the page that moves: it comes as its scene does, and goes as
+/// the next one comes. The first is there when the story starts, and the last stays. Coming
+/// and going are two elements, so each takes `fade` however long the caption stays.
+let private caption (arrives: float option) (leaves: float option) (beat: Beat) : TemplateResult =
+    let words = html $"""<h3 class="{optical beat.Title}">{beat.Title}</h3><p>{beat.Line}</p>"""
+    let going =
+        match leaves with
+        | Some scene -> html $"""<div data-m style="{motion "capout" (captionAt scene) fade}">{words}</div>"""
+        | None -> html $"""<div>{words}</div>"""
+    match arrives with
+    | Some scene -> html $"""<div class="cap" data-m style="{motion "capin" (captionAt scene) fade}">{going}</div>"""
+    | None -> html $"""<div class="cap">{going}</div>"""
+
+/// One caption for each scene, in order.
 let private captions : TemplateResult list =
-    [ caption "capfirst" 0.0 1.2 apart
-      caption "cap" 1.1 1.0 together
-      caption "cap" 2.0 1.06 writeTogether
-      caption "cap" 2.94 1.12 talk
-      caption "cap" 3.94 1.12 asks
-      caption "caplast" 4.94 1.06 terminal ]
+    [ caption None (Some clock.Together) apart
+      caption (Some clock.Together) (Some clock.Write) together
+      caption (Some clock.Write) (Some clock.Talk) writeTogether
+      caption (Some clock.Talk) (Some clock.Ask) talk
+      caption (Some clock.Ask) (Some clock.Terminal) asks
+      caption (Some clock.Terminal) None terminal ]
 
 /// One of the four chats. The person's name is a slot: on the page that moves, the person
 /// drawn there is the roster's own row, away from home. The prompt gathers into the draft.
 let private solo (index: int) (chat: Solo) : TemplateResult =
     html $"""
-<div class="card"><i class="frame" data-m style="{motion "out" 0.8 0.3}"></i>
+<div class="card"><i class="frame" data-m style="{motion "out" (clock.Together + 0.05) 0.3}"></i>
   <div class="who" data-slot="{string index}">{avatar chat.Person}{chat.Person.Name}</div>
-  <p class="ask" data-m data-gather style="{motion "gather" 0.85 0.5}">{chat.Ask}</p>
-  <div class="reply" data-m style="{motion "out" 0.8 0.25}">{agentMark}<span>{chat.Reply}<code>{chat.File} <b>+{chat.Added}</b></code></span></div>
+  <p class="ask" data-m data-gather style="{motion "gather" (clock.Together + 0.1) 0.5}">{chat.Ask}</p>
+  <div class="reply" data-m style="{motion "out" (clock.Together + 0.05) 0.25}">{agentMark}<span>{chat.Reply}<code>{chat.File} <b>+{chat.Added}</b></code></span></div>
 </div>"""
 
 /// The beat on which an addition to the draft starts: the second begins as the first ends.
-let private additionStart (index: int) : float = 2.12 + 0.28 * float index
+let private additionStart (index: int) : float = clock.Write + 0.08 + 0.28 * float index
+
+/// The beat on which the writers' carets and the roster's word for them go: just before the
+/// next scene starts.
+let private writingEnds : float = clock.Talk - 0.05
 
 /// A caret in the story's draft, from the beat its writer comes to the end of the writing. Its
 /// name leaves at `named`, when the next person starts to write, so that one name never covers
 /// another. The caret stays.
 let private storyCaret (person: Person) (from: float) (named: float) : TemplateResult =
-    html $"""<span class="flag {seat person} only-moving" data-m style="{motion "during" from (3.0 - from)}"><b data-m style="{motion "during" from (named - from)}">{person.Name}</b></span>"""
+    html $"""<span class="flag {seat person} only-moving" data-m style="{motion "during" from (writingEnds - from)}"><b data-m style="{motion "during" from (named - from)}">{person.Name}</b></span>"""
 
 /// A person in the roster. `status` is what the row says beside the name, while it says it.
 let private rosterRow (index: int) (person: Person) : TemplateResult =
@@ -157,13 +205,13 @@ let private rosterRow (index: int) (person: Person) : TemplateResult =
         |> List.tryFindIndex (fun (who, _) -> who = person)
         |> Option.map (fun addition ->
             let from = additionStart addition - 0.1
-            html $"""<span class="st only-moving" data-m style="{motion "during" from (3.0 - from)}">{writing}</span>""")
+            html $"""<span class="st only-moving" data-m style="{motion "during" from (writingEnds - from)}">{writing}</span>""")
         |> Option.toList
-    html $"""<li><span class="who ease" data-m data-fly="{string index}" style="{motion "fly" 0.75 0.6}">{avatar person}{person.Name}</span>{status}</li>"""
+    html $"""<li><span class="who ease" data-m data-fly="{string index}" style="{motion "fly" clock.Together 0.6}">{avatar person}{person.Name}</span>{status}</li>"""
 
 /// A piece of the draft that was there before anybody else came: it clears as the draft does.
 let private settled (text: string) : TemplateResult =
-    html $"""<span data-m style="{motion "clear" 1.2 0.25}">{text}</span>"""
+    html $"""<span data-m style="{motion "clear" (clock.Together + 0.45) 0.25}">{text}</span>"""
 
 /// The shared draft's text. The author's sentence clears into view, and then each addition is
 /// typed a word at a time, with its writer's caret after the last word they have typed.
@@ -180,7 +228,7 @@ let private draftText : TemplateResult =
         let start = additionStart index
         let step = 0.26 / float (max 1 (List.length words))
         let typed = words |> List.mapi (fun at text -> word (start + step * float at) text)
-        let caret = storyCaret person (start - 0.05) (if index + 1 < List.length draft.Additions then additionStart (index + 1) else 3.0)
+        let caret = storyCaret person (start - 0.05) (if index + 1 < List.length draft.Additions then additionStart (index + 1) else writingEnds)
         match typed with
         | [] -> held, written
         | [ only ] -> held @ [ only; caret ], written
@@ -189,7 +237,7 @@ let private draftText : TemplateResult =
             [ List.last rest; caret ], written @ [ together (held @ [ first ]) ] @ middle
     let held, written =
         draft.Additions |> List.indexed |> List.fold folder ([ settled draft.Last ], [])
-    html $"""<p class="text" data-m style="{motion "sent" 4.05 0.15}"><span data-m data-draft style="{motion "clear" 1.2 0.25}">{draft.Base}</span>{written}{together (held @ [ settled draft.End ])}</p>"""
+    html $"""<p class="text" data-m style="{motion "sent" clock.Ask 0.15}"><span data-m data-draft style="{motion "clear" (clock.Together + 0.45) 0.25}">{draft.Base}</span>{written}{together (held @ [ settled draft.End ])}</p>"""
 
 /// A message from one person to another. It comes on its beat and stays: a session keeps what
 /// was said, and what came first goes up under the head as the conversation grows.
@@ -201,7 +249,7 @@ let private note (from: float) (message: Note) : TemplateResult =
 </div>"""
 
 let private terminalLine (index: int) (line: Line) : TemplateResult =
-    let from = 5.42 + 0.05 * float index
+    let from = clock.Terminal + 0.4 + 0.05 * float index
     match line with
     | Line.Plain text -> html $"""<div class="out" data-m style="{motion "in" from 0.05}">{text}</div>"""
     | Line.Passed text -> html $"""<div class="out" data-m style="{motion "in" from 0.05}">  <span class="ok">ok</span> {text}</div>"""
@@ -210,44 +258,49 @@ let private terminalLine (index: int) (line: Line) : TemplateResult =
 /// the session after the story: the two messages between teammates, the prompt sent, the
 /// question answered, the terminal open.
 let private session : TemplateResult =
-    let notes = notes |> List.mapi (fun index message -> note (3.08 + 0.22 * float index) message)
+    let notes = notes |> List.mapi (fun index message -> note (clock.Talk + 0.06 + 0.22 * float index) message)
+    /// A short screen lets the composer go once the draft is sent (`compose` in site.css):
+    /// from the beat it rises on to the end of the send.
+    let rises = clock.Together + 0.35
+    let composing =
+        sprintf "%s;--compose-from:%s;--compose-span:%s" (motion "rise" rises 0.25) (number rises) (number (clock.Ask + 0.15 - rises))
     html $"""
 <div class="session">
-  <i class="rim" data-m style="{motion "in" 1.0 0.3}"></i>
+  <i class="rim" data-m style="{motion "in" (clock.Together + 0.25) 0.3}"></i>
   <aside class="side">
-    <i class="sidebg" data-m style="{motion "in" 1.0 0.3}"></i>
+    <i class="sidebg" data-m style="{motion "in" (clock.Together + 0.25) 0.3}"></i>
     <div class="roster">
-      <span class="caps" data-m style="{motion "in" 1.05 0.25}">{roster}</span>
+      <span class="caps" data-m style="{motion "in" (clock.Together + 0.3) 0.25}">{roster}</span>
       <ul class="people">
         {people |> List.mapi rosterRow}
-        <li class="agentrow" data-m style="{motion "in" 1.15 0.25}"><span class="who">{agentMark}{agentName}</span></li>
+        <li class="agentrow" data-m style="{motion "in" (clock.Together + 0.4) 0.25}"><span class="who">{agentMark}{agentName}</span></li>
       </ul>
     </div>
   </aside>
   <div class="main">
-    <div class="head" data-m style="{motion "in" 1.05 0.25}"><b>{sessionTitle}</b><code>{sessionId}</code></div>
+    <div class="head" data-m style="{motion "in" (clock.Together + 0.3) 0.25}"><b>{sessionTitle}</b><code>{sessionId}</code></div>
     <div class="body">
       <div class="conv">
         <div class="msgs">
           {notes}
-          <div class="msg" data-m style="{motion "enter" 4.1 0.15}"><div class="who">{avatar draft.Author}{draft.Author.Name}</div><p>{Content.draftText}</p></div>
-          <div class="msg" data-m style="{motion "enter" 4.2 0.15}"><div class="who dim">{agentMark}{ask.Label}</div>
+          <div class="msg" data-m style="{motion "enter" (clock.Ask + 0.05) 0.15}"><div class="who">{avatar draft.Author}{draft.Author.Name}</div><p>{Content.draftText}</p></div>
+          <div class="msg" data-m style="{motion "enter" (clock.Ask + 0.15) 0.15}"><div class="who dim">{agentMark}{ask.Label}</div>
             <div class="asks"><p class="q2">{ask.Question}</p>
-              <div class="opts"><span class="opt on" data-m style="{motion "pick" 4.48 0.07}">{ask.Chosen}</span><span class="opt">{ask.Other}</span></div>
-              <div class="by" data-m style="{motion "in" 4.52 0.08}">{avatar ask.By}{ask.By.Name} {ask.Answered}</div></div></div>
+              <div class="opts"><span class="opt on" data-m style="{motion "pick" (clock.Ask + 0.43) 0.07}">{ask.Chosen}</span><span class="opt">{ask.Other}</span></div>
+              <div class="by" data-m style="{motion "in" (clock.Ask + 0.47) 0.08}">{avatar ask.By}{ask.By.Name} {ask.Answered}</div></div></div>
         </div>
-        <div class="draft" data-m style="{motion "rise" 1.1 0.25}">
-          <span class="caps by0" data-m style="{motion "out" 4.05 0.15}">{draft.Author.Name}'s message</span>
+        <div class="draft" data-m style="{composing}">
+          <span class="caps by0" data-m style="{motion "out" clock.Ask 0.15}">{draft.Author.Name}'s message</span>
           {draftText}
-          <p class="ph" data-m style="{motion "in" 4.2 0.15}">{placeholder}</p>
+          <p class="ph" data-m style="{motion "in" (clock.Ask + 0.15) 0.15}">{placeholder}</p>
         </div>
       </div>
-      <div class="term" data-m style="{motion "slidein" 5.02 0.3}">
+      <div class="term" data-m style="{motion "slidein" clock.Terminal 0.3}">
         <div class="tab">{terminalName}</div>
-        <div class="blk"><div class="who dim" data-m style="{motion "in" 5.34 0.06}">{agentMark}{agentName}</div>
-          <div data-m style="{motion "in" 5.37 0.05}">{agentCommand}</div>
+        <div class="blk"><div class="who dim" data-m style="{motion "in" (clock.Terminal + 0.32) 0.06}">{agentMark}{agentName}</div>
+          <div data-m style="{motion "in" (clock.Terminal + 0.35) 0.05}">{agentCommand}</div>
           {agentOutput |> List.mapi terminalLine}</div>
-        <div class="blk" data-m style="{motion "rise" 5.66 0.1}"><div class="who">{avatar draft.Author}{draft.Author.Name}</div>
+        <div class="blk" data-m style="{motion "rise" (clock.Terminal + 0.64) 0.1}"><div class="who">{avatar draft.Author}{draft.Author.Name}</div>
           <div>{personCommand}</div><div class="out">{personOutput}</div></div>
       </div>
     </div>
@@ -260,7 +313,7 @@ let private step (beat: Beat) : TemplateResult = html $"""<li><h3>{beat.Title}</
 /// hears the page: the same words are in `intro` and `steps`, which stay.
 let private story : TemplateResult =
     html $"""
-<section class="story" data-story aria-label="{intro.Title}">
+<section class="story" data-story aria-label="{intro.Title}" style="{sprintf "--beats:%s" (number clock.End)}">
   <div class="pin wrap">
     <div class="intro"><h2 class="{optical intro.Title}">{intro.Title}</h2><p>{intro.Line}</p></div>
     <div class="captions" aria-hidden="true">{captions}</div>

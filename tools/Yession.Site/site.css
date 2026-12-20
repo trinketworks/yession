@@ -131,20 +131,27 @@ img{display:block}
 .o-bowl{text-indent:-.055em}
 .lede{grid-column:1/span 8;font:300 clamp(1.0625rem,1.5vw,1.3125rem)/2rem var(--font-ui);color:var(--color-ink-dim);margin-top:1rem;text-wrap:pretty}
 .act{grid-column:1/span 8;margin-top:clamp(1.5rem,4vh,2.5rem)}
-.cta{display:flex;align-items:stretch;margin-left:calc(var(--gutter)*-1)}
-.prompt{flex:1;min-width:0;border:1px solid var(--color-edge);border-right:0;background:var(--color-panel);padding:.75rem 1.25rem .75rem calc(var(--gutter) - 1px);font:400 .8125rem/1.5rem var(--font-terminal);color:var(--color-ink);user-select:all;overflow-wrap:anywhere}
-.prompt span{color:var(--color-ink-faint)}
-/* The label stands on the prompt's first line, so the two share a baseline. */
-.copy{flex:none;display:flex;align-items:flex-start;background:var(--color-blue);color:#000;padding:.75rem 1.75rem;line-height:1.5rem;min-height:3rem;transition:background-color .15s,rotate .12s var(--ease-out)}
+/* The prompt a visitor copies, as an agent's own input draws one: one surface from the
+   gutter's edge, a prompt mark hanging in the gutter as an avatar hangs left of its name, a
+   sentence to a line on the rail, and the control that copies them inside the surface,
+   level with them. */
+.cta{display:flex;align-items:center;gap:var(--gap);margin-left:calc(var(--gutter)*-1);padding:.75rem .75rem .75rem calc(var(--gutter) - 1px);background:var(--color-panel);border:1px solid var(--color-edge)}
+.prompt{position:relative;flex:1;min-width:0;font:400 .8125rem/1.5rem var(--font-terminal);color:var(--color-ink);user-select:all;overflow-wrap:anywhere}
+/* The mark is not part of the prompt: a pseudo-element is neither selected nor copied. */
+.prompt::before{content:'>';position:absolute;left:calc(var(--hang)*-1);color:var(--color-ink-faint)}
+.prompt span{display:block;color:var(--color-ink-dim);text-wrap:pretty}
+.copy{flex:none;display:flex;align-items:center;justify-content:center;background:var(--color-blue);color:#000;padding:0 1.25rem;min-height:3rem;transition:background-color .15s,rotate .12s var(--ease-out)}
 .copy:hover{background:color-mix(in oklab,var(--color-blue),#fff 15%)}
 .copy:active{rotate:-1deg}
 .note{font:400 .8125rem/1.5rem var(--font-ui);color:var(--color-ink-dim);margin-top:.5rem}
 /* Its link grows to the touch target, and the line it is in does not. */
 .note a{padding-block:.8125rem}
 @media (max-width:60rem){.lede,.act{grid-column:1/-1}}
-/* A short phone sets the sentence tighter, to keep the control in the first screen. */
-@media (max-width:35rem) and (max-height:36rem){.lede{line-height:1.5rem}}
-@media (max-width:35rem){.cta{flex-direction:column}.prompt{border-right:1px solid var(--color-edge);border-bottom:0}.copy{padding-left:var(--gutter)}}
+/* A short phone sets the sentence and the prompt tighter, to keep the control in the first
+   screen. */
+@media (max-width:35rem) and (max-height:36rem){.lede{line-height:1.5rem}.act{margin-top:1rem}.cta{padding-block:.5rem;row-gap:.5rem}.copy{min-height:2.75rem}}
+/* A phone puts the control under the words, as wide as they are. */
+@media (max-width:35rem){.cta{flex-wrap:wrap;row-gap:.75rem}.prompt,.copy{flex:1 1 100%}}
 
 /* The mark, drawn in lines: the cube that is the agent, and the two panels that are the
    people, as docs/brand/README.md builds them (a block 1 wide and 1.3 tall, panels half as
@@ -183,7 +190,7 @@ img{display:block}
    message and a command each start on a column line, and an avatar hangs left of its line as
    the logo hangs left of the rail. So a caption, the roster under it and the first chat all
    share the rail, and the terminal opens on the ninth column. */
-.story{--p:1;--b:calc(var(--p)*6);padding-block:4rem}
+.story{--p:1;--b:calc(var(--p)*var(--beats,6));padding-block:4rem}
 .captions{display:none}
 .steps{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:2rem var(--gap);margin-top:3rem}
 .steps li{grid-column:span 6}
@@ -319,9 +326,10 @@ img{display:block}
    (`browser/Client.fs`), and only then does anything below apply.
 
    One number drives the story: `--p`, how far the reader has scrolled through it (0..1),
-   which the program writes. `--b` is the same in beats (0..6). Each moving thing names the
-   beat it starts on (`--from`) and how long it takes (`--span`), in `Page.fs`, and plays a
-   paused animation whose clock is that window: a negative delay is a position on the clock.
+   which the program writes. `--b` is the same in beats, 0 to `--beats`, which `Page.clock`
+   sets. Each moving thing names the beat it starts on (`--from`) and how long it takes
+   (`--span`), in `Page.fs`, and plays a paused animation whose clock is that window: a
+   negative delay is a position on the clock.
    The hero has a number of its own, `--h`, how far it has left the screen, which turns the
    mark behind it.
 
@@ -353,7 +361,8 @@ html.moving .laser{position:fixed;opacity:calc(.45*clamp(0,1 - var(--h,0)*1.6,1)
 html.moving .laser-turn{animation:laser-in 2.6s var(--ease-out) both}
 html.moving .laser-box{animation:laser-join 2.6s var(--ease-out) both}
 
-html.moving .story{height:660vh;padding-block:0;--p:0}
+/* The story is one screen to pin it in, and then a scroll for every beat of `Page.clock`. */
+html.moving .story{--per-beat:93vh;height:calc(100vh + var(--beats,6)*var(--per-beat));padding-block:0;--p:0}
 html.moving .pin{position:sticky;top:0;height:100vh;height:100svh;display:flex;flex-direction:column;justify-content:center;gap:clamp(1rem,3vh,2rem);overflow:clip;padding-block:1.5rem}
 /* The words stay for a reader who hears the page. The captions are the same words, timed. */
 html.moving .intro,html.moving .steps{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
@@ -361,7 +370,9 @@ html.moving .intro,html.moving .steps{position:absolute;width:1px;height:1px;ove
    it, so the stage and the heading stay where they are from beat to beat. */
 html.moving .captions{display:block;position:relative;height:6.5rem}
 html.moving .cap{position:absolute;inset:0 0 auto 0}
-html.moving .before{position:absolute;inset:0;margin:0;z-index:2;align-content:center;align-content:safe center}
+/* The four chats stand at the top of the stage, under their caption, where the session's
+   head will be. */
+html.moving .before{position:absolute;inset:0;margin:0;z-index:2;align-content:start}
 html.moving .card{border-color:transparent}
 html.moving .card .who{visibility:hidden}
 html.moving .frame{display:block;position:absolute;inset:-1px;border:1px solid var(--color-hair)}
@@ -389,10 +400,10 @@ html.measuring [data-m]{animation:none!important}
 @keyframes rise{from{opacity:0;translate:0 14px}}
 @keyframes clear{from{opacity:0;filter:blur(6px)}}
 @keyframes fly{from{translate:var(--dx,0) var(--dy,0)}to{translate:0 0}}
-@keyframes gather{0%{translate:0 0;opacity:1;filter:blur(0)}60%{opacity:.7}100%{translate:var(--dx,0) var(--dy,0);opacity:0;filter:blur(5px);scale:.94}}
-@keyframes cap{0%{opacity:0;translate:0 12px;filter:blur(4px)}16%,84%{opacity:1;translate:0 0;filter:blur(0)}100%{opacity:0;translate:0 -10px;filter:blur(4px)}}
-@keyframes capfirst{0%,84%{opacity:1;translate:0 0;filter:blur(0)}100%{opacity:0;translate:0 -10px;filter:blur(4px)}}
-@keyframes caplast{0%{opacity:0;translate:0 12px;filter:blur(4px)}16%,100%{opacity:1;translate:0 0;filter:blur(0)}}
+/* The four prompts fall a long way to the draft, and are mostly gone before their paths cross. */
+@keyframes gather{0%{translate:0 0;opacity:1;filter:blur(0)}40%{opacity:.3}100%{translate:var(--dx,0) var(--dy,0);opacity:0;filter:blur(5px);scale:.94}}
+@keyframes capin{from{opacity:0;translate:0 12px;filter:blur(4px)}}
+@keyframes capout{to{opacity:0;translate:0 -10px;filter:blur(4px)}}
 @keyframes during{0%{opacity:0}12%,88%{opacity:1}100%{opacity:0}}
 @keyframes type{from{max-width:0}to{max-width:22em}}
 /* A message that has not come takes no room, so it pushes no other out of the pane. */
@@ -404,7 +415,7 @@ html.measuring [data-m]{animation:none!important}
 /* Between the stacked stage and the full measure the roster has no room for a status. */
 @media (max-width:72.5rem){html.moving .people .st{display:none}}
 @media (max-width:64rem){
-  html.moving .story{height:620vh}
+  html.moving .story{--per-beat:87vh}
   html.moving .pin{gap:1rem;padding-block:1rem}
   html.moving .captions{height:9rem}
   html.moving .side .caps{display:none}
@@ -423,5 +434,5 @@ html.measuring [data-m]{animation:none!important}
    sent, so the question the agent asks is whole. */
 @keyframes compose{0%{opacity:0;translate:0 14px}8%{opacity:1;translate:0 0}94%{opacity:1;max-height:14rem;min-height:4.5rem;padding-block:.75rem 1rem;border-top-width:2px}100%{opacity:0;max-height:0;min-height:0;padding-block:0;border-top-width:0}}
 @media (max-width:64rem) and (max-height:40rem){html.moving .reply,html.moving .term .tab{display:none}}
-@media (max-width:64rem) and (max-height:44rem){html.moving .session .draft{--k:compose!important;--from:1.1!important;--span:3.15!important;overflow:hidden}}
+@media (max-width:64rem) and (max-height:44rem){html.moving .session .draft{--k:compose!important;--from:var(--compose-from)!important;--span:var(--compose-span)!important;overflow:hidden}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}

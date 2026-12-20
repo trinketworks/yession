@@ -20,7 +20,7 @@ that a coding agent can follow. It starts Yession on one machine for a first loo
 installs nothing global. Give your agent this prompt:
 
 ```text
-Read https://raw.githubusercontent.com/trinketworks/yession/master/docs/try.md and follow it.
+Read https://yession.dev/try.md and follow it.
 Ask me before you do anything that needs my credentials.
 ```
 
