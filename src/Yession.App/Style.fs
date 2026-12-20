@@ -3969,11 +3969,10 @@ module Style =
     /// fixed to the window.
     let dock = cls [ "shrink-0 flex flex-col wide:mb-6"; askColumn ]
 
-    let queue = "shrink-0 flex flex-col gap-0.5 pt-4"
-
-    /// The band holding only folded surfaces: no queued message to set apart from what is
-    /// above, so no `pt-4` of ground between the folded row and the strip over it.
-    let queueFolded = "shrink-0 flex flex-col gap-0.5"
+    /// The band of rows that wait on someone: a queued message waits on the agent, a folded
+    /// surface waits on the reader. They are one row (`queueItem`), so the band owns the only
+    /// spacing — `gap-0.5` between rows — and no padding of its own, whichever rows it holds.
+    let queue = "shrink-0 flex flex-col gap-0.5"
 
     /// The same band holding nothing. Padding is what a band spends on the rows inside it, and
     /// with no rows the `pt-4` was 16px of ground between whatever sits above it and the
