@@ -14,8 +14,10 @@ Audience: an engineer on a product team who uses Claude Code alone today.
 Job: decide in under a minute to copy one prompt into their own agent. The prompt points at
 `docs/try.md`.
 
-Proof: the product itself, drawn as a demo: four private chats become one session, and the
-session shows five things it does. No testimonials, logos or prices.
+Proof: the product itself, drawn: four private chats become one session, and the session
+shows four things it does. The picture answers no pointer, and no caption calls it a demo.
+The subscription is told in a sentence under the story, not shown. No testimonials, logos or
+prices.
 
 Constraints: the visual world is the product's (`docs/visual-design.md`, `app/tokens.css`).
 WCAG 2.0 AA. The page is complete with JavaScript off. Claims stay inside `docs/GAPS.md`.
@@ -38,7 +40,8 @@ line of text, with marks hung in the gutter left of it.
 
 **STORY:** The visitor recognises the question and reads the answer. They copy the prompt, or
 they scroll: four chats with four plans become one session with one shared draft, and the
-session then shows five things it does, one at a time. The prompt is there again at the end.
+session then shows four things it does, one at a time. A sentence says whose plan pays for
+it. The prompt is there again at the end.
 
 **FIRST VIEWPORT:** A band with the mark in the gutter, the wordmark on the rail and three
 links. A draft box from the gutter's edge across all twelve columns, with the blue-to-green
@@ -59,9 +62,24 @@ one by one after that, transitioning the page to show it." "No author byline on 
 columns and align logo and body text. Be an excellent typographer. Line up baselines. Balance
 hero and subhead. Use the animated agent icon for the left of the subhead. Maybe a very subtle
 very huge version of the logo animation can be in the background bottom right to balance the
-text. Laser edge lines instead of filled, subtler movement."
+text. Laser edge lines instead of filled, subtler movement." "'A demo, drawn from the
+product' is ham-fisted. Cut copy like that. I don't think we need to show the connect to
+Claude, describing it is fine." "Double check alignments. Draw column lines and make sure
+things look slick."
+
+The grid inside the stage: a name, a message and a command each start on a column line, and
+an avatar hangs left of its line. The roster is on the rail and ends on the second column.
+The session's title and its conversation are on the fourth. The terminal takes the last four,
+with its lines on the ninth. A display line that starts with a stem or a bowl is pulled back
+by its side bearing, so its first letter stands on the rail.
 
 **FINISH:** "unreviewed and undocumented is unfinished; this build ends with the finish review, the verdict, DESIGN.md, and every shipping raster carrying its provenance"
+
+This surface writes no `DESIGN.md`: its world is the product's, which `docs/visual-design.md`
+and `app/tokens.css` own. What is new here (the gutter and the twelve columns, three display
+steps, the story's one number) is written where it is used, at the head of
+`tools/Yession.Site/site.css`. The page ships no raster of its own making: the mark and the
+icons are the product's files.
 
 Signature interaction: the story. One number, how far the reader has scrolled through it,
 drives four chats into one session and then each feature in turn.

@@ -5,8 +5,9 @@ module Yession.Site.Content
 // the record of what is not built, and a claim that contradicts it is a bug in this file.
 //
 // The people are the names a first session really shows (`PeerName` gives each browser an
-// adjective and an animal), so the demo on the page is what a person sees a minute after they
-// follow docs/try.md. The work in the demo is invented, and the page says so.
+// adjective and an animal), so the session on the page is what a person sees a minute after
+// they follow docs/try.md. The work in it is invented. The page draws it as a picture: it
+// answers no pointer, and a reader who hears the page is told it is a picture.
 
 /// Where the site answers.
 let origin = "https://yession.dev"
@@ -151,12 +152,14 @@ let terminal =
     { Title = "One terminal. Everyone's in it."
       Line = "People and the agent run commands in the same place, and you all watch the output." }
 
+/// What the session does, in the order the story shows it.
+let features = [ writeTogether; talk; asks; terminal ]
+
+/// What it costs to run, which the page says and does not show: there is nothing to see in
+/// whose account a turn ran on.
 let subscription =
     { Title = "Your subscription, not tokens."
       Line = "Each person connects the Claude plan they already pay for. An API key works too. On a team setup, a turn runs on the account of whoever asked." }
-
-/// What the session does, in the order the story shows it.
-let features = [ writeTogether; talk; asks; terminal; subscription ]
 
 // --- The session on the stage ---------------------------------------------------------------
 
@@ -164,11 +167,10 @@ let sessionTitle = "reports export"
 let sessionId = "local-session"
 let roster = "In this session"
 let agentName = "agent"
-let writing = "WRITING"
-let demoNote = "A demo, drawn from the product."
+let writing = "writing"
 
 let stageLabel =
-    "A demo of a Yession session: four separate chats become one session with a shared draft, a question the agent asks, and a shared terminal."
+    "A picture of a Yession session: four separate chats become one session with a shared draft, a question the agent asks, and a shared terminal."
 
 /// The shared draft: what its author wrote, then what two others add to it, word by word.
 type Draft =
@@ -236,25 +238,6 @@ let agentOutput =
 let personCommand = "$ git diff --stat"
 let personOutput = " 3 files changed, 84 insertions(+)"
 
-/// The product's own Connections sheet, in its words (`View.fs`).
-type Connections =
-    { Heading: string
-      Line: string
-      Provider: string
-      Mine: string
-      Everyone: string
-      Connect: string
-      Token: string }
-
-let connections =
-    { Heading = "Connections"
-      Line = "Used in turns you start."
-      Provider = "Claude"
-      Mine = "All sessions"
-      Everyone = "Everyone in this session"
-      Connect = "Connect Claude"
-      Token = "use a token instead" }
-
 // --- The facts ------------------------------------------------------------------------------
 
 /// Whether a thing works now.
@@ -287,7 +270,7 @@ let whereItIsAt =
       Line = "Beta. Built for one team that shares its work: everyone on a deployment can open every session." }
 
 let closing = "Try it with your own agent."
-let closingNote = "It takes one directory and a few minutes."
+let closingNote = "It installs into one directory."
 
 let independence =
     "Yession is an independent open source project. It is not affiliated with Anthropic."

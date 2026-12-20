@@ -52,10 +52,15 @@ img{display:block}
   --column:65rem;              /* the text column, from the rail */
   --gap:1.5rem;                /* between two of the twelve columns */
   --line:.5rem;                /* the rhythm every line box is a multiple of */
+  --av:1.25rem;                /* an avatar */
+  --hang:1.875rem;             /* an avatar and the space after it: how far a mark hangs left of its line */
   --ease-out:cubic-bezier(.16,1,.3,1);
   --ease-in-out:cubic-bezier(.65,0,.35,1);
-  /* How wide the text column is on this screen. */
+  /* How wide the text column is on this screen, one of its twelve columns, and one column
+     with the gap after it: the step from one column line to the next. */
   --measure:min(var(--column),100vw - var(--rail)*2 - var(--gutter));
+  --col:calc((var(--measure) - 11*var(--gap))/12);
+  --step:calc(var(--col) + var(--gap));
   /* Display steps: above the product's ramp, for this page only. The first is a share of the
      measure, so a line of the question ends on the eighth column at any width. The second is
      set from the first so that the answer is as wide as that line: three lines, one measure,
@@ -64,7 +69,7 @@ img{display:block}
   --display-2:calc(var(--display-1)*.7);
   --display-3:clamp(1.625rem,3vw,2.5rem);
 }
-@media (max-width:47.5rem){:root{--rail:1rem;--gutter:2rem;--gap:1rem}}
+@media (max-width:47.5rem){:root{--rail:1rem;--gutter:2rem;--gap:1rem;--hang:1.5rem}}
 
 .wrap{width:min(calc(var(--column) + var(--gutter)),100% - var(--rail)*2);margin-inline:auto;padding-left:var(--gutter)}
 .cols{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));column-gap:var(--gap)}
@@ -85,17 +90,19 @@ img{display:block}
 .word{font:200 1.625rem/2rem var(--font-ui);letter-spacing:var(--tracking-wordmark)}
 .band nav{margin-left:auto;display:flex;gap:1.75rem;color:var(--color-ink-dim)}
 .band nav a:hover{color:var(--color-ink)}
+/* A bare link grows its hit area to the touch target and nothing else: the band keeps its height. */
+.band nav a,.foot nav a{padding-block:.625rem;margin-block:-.625rem}
 @media (max-width:47.5rem){.band nav{gap:1.25rem}.band nav .wide{display:none}.band .hang{width:1.5rem;height:1.5rem}}
 
 /* --- People and the agent --------------------------------------------------------------- */
-.av{width:1.25rem;height:1.25rem;display:grid;grid-template-columns:1fr 1fr;flex:none;--c:var(--color-person-1)}
+.av{width:var(--av);height:var(--av);display:grid;grid-template-columns:1fr 1fr;flex:none;--c:var(--color-person-1)}
 .av i{display:block;background:var(--c)}
 .av i:nth-child(1){background:color-mix(in oklab,var(--c),#000 55%)}
 .av i:nth-child(4){background:color-mix(in oklab,var(--c),#000 30%)}
-.ag{width:1.25rem;height:1.25rem;background:var(--color-agent-ground);display:grid;place-items:center;flex:none}
-.ag i{width:.5rem;height:.5rem;background:var(--color-agent);rotate:45deg}
+.ag{width:var(--av);height:var(--av);background:var(--color-agent-ground);display:grid;place-items:center;flex:none}
+.ag i{width:calc(var(--av)*.4);height:calc(var(--av)*.4);background:var(--color-agent);rotate:45deg}
 .p1{--c:var(--color-person-1)}.p2{--c:var(--color-person-2)}.p3{--c:var(--color-person-3)}.p4{--c:var(--color-person-4)}
-.who{display:flex;align-items:center;gap:.625rem;white-space:nowrap}
+.who{display:flex;align-items:center;gap:calc(var(--hang) - var(--av));white-space:nowrap}
 
 /* Somebody else's caret in a draft, with their name on it. It takes no room in the line. */
 .flag{position:relative;display:inline-block;width:0;height:1.05em;vertical-align:-.16em}
@@ -114,18 +121,23 @@ img{display:block}
 .q{font:350 var(--display-1)/1.1 var(--font-human);line-height:round(nearest,1.1em,var(--line));letter-spacing:var(--tracking-display);white-space:pre-line;min-height:2lh}
 .answer{position:relative;margin-top:clamp(1.5rem,4vh,2.5rem);font:200 var(--display-2)/1.2 var(--font-ui);line-height:round(nearest,1.2em,var(--line));letter-spacing:var(--tracking-wordmark)}
 .answer h2{font:inherit;letter-spacing:inherit}
+/* A light sans sets a stem or a bowl in from the edge of its box, and at display size that
+   reads as an indent. These pull a line's first letter back onto the rail (`Page.optical`). */
+.o-stem{text-indent:-.085em}
+.o-bowl{text-indent:-.055em}
 .lede{grid-column:1/span 8;font:300 clamp(1.0625rem,1.5vw,1.3125rem)/2rem var(--font-ui);color:var(--color-ink-dim);margin-top:1rem;text-wrap:pretty}
 .act{grid-column:1/span 8;margin-top:clamp(1.5rem,4vh,2.5rem)}
 .cta{display:flex;align-items:stretch;margin-left:calc(var(--gutter)*-1)}
 .prompt{flex:1;min-width:0;border:1px solid var(--color-edge);border-right:0;background:var(--color-panel);padding:.75rem 1.25rem .75rem calc(var(--gutter) - 1px);font:400 .8125rem/1.5rem var(--font-terminal);color:var(--color-ink);user-select:all;overflow-wrap:anywhere}
 .prompt span{color:var(--color-ink-faint)}
-.copy{flex:none;background:var(--color-blue);color:#000;padding:0 1.75rem;min-height:3rem;transition:background-color .15s,rotate .12s var(--ease-out)}
+/* The label stands on the prompt's first line, so the two share a baseline. */
+.copy{flex:none;display:flex;align-items:flex-start;background:var(--color-blue);color:#000;padding:.75rem 1.75rem;line-height:1.5rem;min-height:3rem;transition:background-color .15s,rotate .12s var(--ease-out)}
 .copy:hover{background:color-mix(in oklab,var(--color-blue),#fff 15%)}
 .copy:active{rotate:-1deg}
 .copy[data-said]{background:var(--color-green)}
 .note{font:400 .8125rem/1.5rem var(--font-ui);color:var(--color-ink-dim);margin-top:.5rem}
 @media (max-width:60rem){.lede,.act{grid-column:1/-1}}
-@media (max-width:35rem){.cta{flex-direction:column}.prompt{border-right:1px solid var(--color-edge);border-bottom:0}}
+@media (max-width:35rem){.cta{flex-direction:column}.prompt{border-right:1px solid var(--color-edge);border-bottom:0}.copy{padding-left:var(--gutter)}}
 
 /* The mark, drawn in lines: the cube that is the agent, and the two panels that are the
    people, as docs/brand/README.md builds them (a block 1 wide and 1.3 tall, panels half as
@@ -158,98 +170,116 @@ img{display:block}
 @media (max-width:60rem){.laser{--u:clamp(7rem,30vw,12rem);opacity:.3;right:calc(var(--u)*.3);bottom:calc(var(--u)*-.35)}}
 @media (max-height:32rem){.laser{--u:7rem}}
 
-/* --- The story: four chats become one session, then the session shows what it does ---- */
-.story{--p:1;--b:calc(var(--p)*7);padding-block:4rem}
+/* --- The story: four chats become one session, then the session shows what it does ----
+   The stage is a picture of the product, and the page's grid runs through it: a name, a
+   message and a command each start on a column line, and an avatar hangs left of its line as
+   the logo hangs left of the rail. So a caption, the roster under it and the first chat all
+   share the rail, and the terminal opens on the ninth column. */
+.story{--p:1;--b:calc(var(--p)*6);padding-block:4rem}
 .captions{display:none}
-.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(11rem,1fr));gap:2rem var(--gap);margin-top:3rem}
+.steps{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:2rem var(--gap);margin-top:3rem}
+.steps li{grid-column:span 3}
 .steps h3{font:300 1.1875rem/1.5rem var(--font-ui)}
-.steps p{color:var(--color-ink-dim);margin-top:.5rem;max-width:22rem}
-.intro h2,.cap h3{font:200 var(--display-3)/1.2 var(--font-ui);line-height:round(nearest,1.2em,var(--line));letter-spacing:var(--tracking-wordmark)}
-.intro p,.cap p{color:var(--color-ink-dim);font:300 clamp(1rem,1.4vw,1.1875rem)/1.5rem var(--font-ui);margin-top:.5rem;max-width:40rem}
+.steps p{color:var(--color-ink-dim);margin-top:.5rem}
+.intro h2,.cap h3{font:200 var(--display-3)/1.2 var(--font-ui);line-height:round(nearest,1.2em,var(--line));letter-spacing:var(--tracking-wordmark);text-wrap:balance}
+.intro p,.cap p{color:var(--color-ink-dim);font:300 clamp(1rem,1.4vw,1.1875rem)/1.5rem var(--font-ui);margin-top:.5rem;max-width:calc(10*var(--step) - var(--gap));text-wrap:pretty}
 .intro{margin-bottom:2rem}
+@media (max-width:60rem){.steps li{grid-column:span 6}}
+@media (max-width:47.5rem){.intro p,.cap p{max-width:none}}
+@media (max-width:35rem){.steps li{grid-column:1/-1}}
 
 .stage{position:relative}
-/* The stage is a picture of the product, so nothing in it answers a pointer or can be selected. */
+/* Nothing in the picture answers a pointer or can be selected. */
 .box{position:relative;margin-left:calc(var(--gutter)*-1);pointer-events:none;user-select:none}
-.before{display:grid;grid-template-columns:1fr 1fr;gap:1px;background:var(--color-hair);border:1px solid var(--color-hair);margin-bottom:2.5rem}
-.card{background:var(--color-bg);padding:1rem 1.25rem 1.25rem;min-width:0}
+.box .who{margin-left:calc(var(--hang)*-1)}
+
+/* The four chats: two columns, each chat's words on a column line (the rail, and the seventh). */
+.before{display:grid;grid-template-columns:calc(6*var(--step) - 1rem) minmax(0,1fr);gap:1rem;margin-bottom:2.5rem}
+.card{position:relative;border:1px solid var(--color-hair);padding:1.25rem var(--gap) 1.5rem calc(var(--gutter) - 1px);min-width:0}
 .card .who{font:400 .9375rem/1.5rem var(--font-ui)}
-.ask{font:350 clamp(1rem,1.7vw,1.3125rem)/1.4 var(--font-human);margin:.5rem 0 .875rem 1.875rem}
-.reply{display:flex;gap:.625rem;align-items:flex-start;font:400 .8125rem/1.25rem var(--font-ui);color:var(--color-ink-dim)}
-.reply code{display:block;font:400 .75rem/1.125rem var(--font-terminal);color:var(--color-ink-faint);margin-top:.25rem}
+.ask{font:350 clamp(1rem,1.7vw,1.3125rem)/1.75rem var(--font-human);margin:.5rem 0 1rem}
+.reply{display:flex;gap:calc(var(--hang) - var(--av));align-items:flex-start;margin-left:calc(var(--hang)*-1);font:400 .8125rem/1.25rem var(--font-ui);color:var(--color-ink-dim)}
+.reply code{display:block;font:400 .75rem/1.25rem var(--font-terminal);color:var(--color-ink-faint)}
 .reply code b{font-weight:400;color:var(--color-term-green)}
 
-.session{position:relative;display:grid;grid-template-columns:13.75rem minmax(0,1fr);border:1px solid var(--color-hair);height:clamp(26rem,60vh,35rem);overflow:hidden}
+/* The session. Its roster ends on the second column, its conversation on the eighth. */
+.session{position:relative;display:grid;grid-template-columns:calc(var(--gutter) + 2*var(--step) - var(--gap) - 1px) minmax(0,1fr);border:1px solid var(--color-hair);height:clamp(26rem,60vh,35rem);overflow:hidden}
 .session>.side{grid-column:1;grid-row:1}
 .session>.main{grid-column:2;grid-row:1}
-.side{background:var(--color-panel);border-right:1px solid var(--color-hair);padding:1rem 1.25rem;position:relative;min-width:0}
-.side .caps,.sheet .caps{color:var(--color-ink-dim);display:block;margin-bottom:.75rem}
+.side{background:var(--color-panel);border-right:1px solid var(--color-hair);padding:1rem var(--gap) 1rem calc(var(--gutter) - 1px);position:relative;min-width:0}
+.side .caps{color:var(--color-ink-dim);display:block;margin-bottom:.75rem}
 .people li{display:flex;align-items:center;min-height:2rem;font:400 .9375rem/1.5rem var(--font-ui)}
-.people .st{margin-left:auto;color:var(--color-ink-dim);font:600 .625rem/1rem var(--font-ui);letter-spacing:var(--tracking-caps)}
+.people .st{margin-left:auto;padding-left:.5rem;color:var(--color-ink-dim);font:400 .75rem/1rem var(--font-ui)}
 .people .agentrow{color:var(--color-ink-dim)}
-.sheet{display:none;grid-column:1;grid-row:1;position:relative;z-index:2;background:var(--color-panel);border-right:1px solid var(--color-hair);padding:1rem 1.25rem;min-width:0}
-.sheet p{font:400 .8125rem/1.25rem var(--font-ui);color:var(--color-ink-dim);margin-bottom:1rem}
-.sheet .row{display:flex;gap:.5rem;flex-wrap:wrap;margin:.5rem 0 1rem}
-.sheet .opt{border:1px solid var(--color-edge);padding:3px 10px;font:400 .8125rem/1.25rem var(--font-ui)}
-.sheet .opt.on{border-color:var(--color-ink-dim)}
-.sheet .verb{display:inline-block;border:1px solid var(--color-edge);padding:calc(.5rem - 1px) .875rem}
-.sheet .tok{display:block;margin-top:.75rem;font:400 .8125rem/1.25rem var(--font-ui);color:var(--color-blue)}
 
-.main{position:relative;display:grid;grid-template-rows:2.75rem minmax(0,1fr);min-width:0}
-.head{display:flex;align-items:baseline;gap:.75rem;padding:calc(.5rem - 1px) 1.5rem .5rem;border-bottom:1px solid var(--color-hair);white-space:nowrap;overflow:hidden}
+/* Its title and its words start on the fourth column, with room left of them for an avatar to hang. */
+.main{--inset:calc(var(--gap) + var(--step));position:relative;display:grid;grid-template-rows:2.75rem minmax(0,1fr);min-width:0}
+.head{display:flex;align-items:baseline;gap:.75rem;padding:calc(.5rem - 1px) var(--gap) .5rem var(--inset);border-bottom:1px solid var(--color-hair);white-space:nowrap;overflow:hidden}
 .head b{font:300 1.1875rem/1.75rem var(--font-ui)}
 .head code{font:400 .6875rem/1rem var(--font-terminal);color:var(--color-ink-dim)}
 .body{position:relative;min-height:0;overflow:hidden}
-.conv{position:absolute;inset:0 21.5rem 0 0;display:flex;flex-direction:column;justify-content:flex-end;padding:0 1.5rem}
-.msgs{display:flex;flex-direction:column;justify-content:flex-end;min-height:0;overflow:hidden;padding-bottom:1rem}
-.msg{padding-top:.875rem;overflow:hidden;flex:none}
+.conv{position:absolute;inset:0 calc(4*var(--step)) 0 0;display:flex;flex-direction:column;justify-content:flex-end;padding:0 var(--gap) 0 var(--inset)}
+/* A message is clipped as it comes, so its box reaches left to take in the avatar that hangs. */
+.msgs{display:flex;flex-direction:column;justify-content:flex-end;min-height:0;overflow:hidden;margin-left:calc(var(--hang)*-1);padding:0 0 1rem var(--hang)}
+.msg{margin-left:calc(var(--hang)*-1);padding:1rem 0 0 var(--hang);overflow:hidden;flex:none}
 .msg .who{font:600 .6875rem/1rem var(--font-ui);letter-spacing:var(--tracking-caps);text-transform:uppercase}
-.msg>p{margin:.375rem 0 0 1.875rem;font:350 1.0625rem/1.5rem var(--font-human)}
+.msg>p{margin-top:.5rem;font:350 1.0625rem/1.5rem var(--font-human)}
 .msg>p b{font-weight:400;color:var(--c)}
-.asks{margin:.5rem 0 0 1.875rem;background:var(--color-panel);border-left:2px solid var(--color-blue);padding:.75rem 1rem .875rem}
+/* A question is a surface: it starts where the avatar hangs, and its words are on the line. */
+.asks{margin:.5rem 0 0 calc(var(--hang)*-1);background:var(--color-panel);border-left:2px solid var(--color-blue);padding:.75rem 1rem 1rem calc(var(--hang) - 2px)}
 .asks .q2{font:300 1.3125rem/1.75rem var(--font-ui)}
-.asks .opts{display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.625rem}
-.asks .opt{border:1px solid var(--color-edge);padding:4px 12px;font:400 .8125rem/1.25rem var(--font-ui)}
+.asks .opts{display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.5rem}
+.asks .opt{border:1px solid var(--color-edge);padding:calc(.25rem - 1px) .75rem;font:400 .8125rem/1.5rem var(--font-ui)}
 .asks .opt.on{background:var(--color-surface-2);border-color:var(--color-ink-dim)}
-.asks .by{display:flex;align-items:center;gap:.5rem;margin-top:.625rem;font:400 .8125rem/1.25rem var(--font-ui);color:var(--color-ink-dim)}
+.asks .by{display:flex;align-items:center;gap:.5rem;margin-top:.5rem;font:400 .8125rem/1.5rem var(--font-ui);color:var(--color-ink-dim)}
 .asks .by .av{width:.875rem;height:.875rem}
-.session .draft{margin-inline:-1.5rem;padding:.75rem 1.5rem 1rem;position:relative;min-height:5.75rem}
+.session .draft{margin-inline:calc(var(--inset)*-1) calc(var(--gap)*-1);padding:.75rem var(--gap) 1rem var(--inset);position:relative;min-height:5.75rem}
 .session .draft .caps{color:var(--color-ink-dim)}
 .session .draft .text{display:none;font:350 1.0625rem/1.75rem var(--font-human);margin-top:.25rem}
 .session .draft .ph{display:block;font:350 1.0625rem/1.75rem var(--font-human);margin-top:.25rem;color:var(--color-ink-faint)}
 .session .draft .by0{display:none}
 .add{display:inline}
 .nb{white-space:nowrap}
-.term{position:absolute;inset:0 0 0 auto;width:21.5rem;border-left:1px solid var(--color-hair);background:color-mix(in oklab,var(--color-panel) 50%,var(--color-surface));font:400 .75rem/1.125rem var(--font-terminal)}
-.term .tab{height:2.5rem;border-bottom:1px solid var(--color-hair);display:flex;align-items:center;gap:.5rem;padding:0 1rem;font:400 .8125rem/1.25rem var(--font-ui)}
+/* The terminal takes the last four columns, and its lines start on the ninth. */
+.term{position:absolute;inset:0 0 0 auto;width:calc(4*var(--step));border-left:1px solid var(--color-hair);background:color-mix(in oklab,var(--color-panel) 50%,var(--color-surface));font:400 .75rem/1.25rem var(--font-terminal)}
+.term .tab{height:2.5rem;border-bottom:1px solid var(--color-hair);display:flex;align-items:center;gap:.5rem;padding:0 var(--gap);font:400 .8125rem/1.25rem var(--font-ui)}
 .term .tab::after{content:'';width:6px;height:6px;border-radius:50%;background:var(--color-green)}
-.blk{padding:.75rem 1rem 0}
-.blk .who{font:600 .6875rem/1rem var(--font-ui);letter-spacing:var(--tracking-caps);text-transform:uppercase;margin-bottom:.375rem}
+/* Its margin is one gap wide, so the mark that hangs in it is a small one. */
+.blk{--av:.75rem;--hang:1.125rem;padding:.75rem var(--gap) 0}
+.blk .who{font:600 .6875rem/1rem var(--font-ui);letter-spacing:var(--tracking-caps);text-transform:uppercase;margin-bottom:.5rem}
 .blk .out{color:var(--color-ink-dim);white-space:pre}
 .blk .ok{color:var(--color-term-green)}
-.demo{margin-top:.75rem;color:var(--color-ink-faint);font:400 .8125rem/1.5rem var(--font-ui)}
 
 /* Pieces only the moving page draws. */
 .frame,.rim,.sidebg,.only-moving{display:none}
 
+/* A phone has the rail and no columns. At rest the session is as tall as what it holds: the
+   conversation, then the terminal under it. */
 @media (max-width:47.5rem){
-  .session{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);height:clamp(26rem,64vh,36rem)}
-  .session>.main{grid-column:1;grid-row:2}
-  .side{border-right:0;border-bottom:1px solid var(--color-hair);padding:.625rem 1rem}
+  .box{--av:1rem}
+  .before{grid-template-columns:1fr 1fr;gap:.5rem}
+  .card{padding:.75rem .75rem .875rem calc(var(--gutter) - 1px)}
+  .reply code{display:none}
+  .session{grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto;height:auto}
+  .session>.main{grid-column:1;grid-row:2;grid-template-rows:2.75rem auto}
+  .side{border-right:0;border-bottom:1px solid var(--color-hair);padding-block:.625rem}
   .side .caps{margin-bottom:.375rem}
-  .people{display:flex;flex-wrap:wrap;gap:0 1rem}
+  .people{display:flex;flex-wrap:wrap;gap:0 calc(.75rem + var(--hang))}
   .people li{min-height:1.75rem;font-size:.8125rem}
   .people .st{display:none}
-  .head{padding:0 1rem}.conv{inset:0;padding:0 1rem}
-  .session .draft{margin-inline:-1rem;padding-inline:1rem;min-height:4.5rem}
-  /* On a phone the terminal is the whole pane, as it is in the product. */
-  .term{inset:0;width:auto;border-left:0}
-  .card{padding:.75rem .75rem .875rem}
-  .ask{margin-left:0}
-  .reply{display:none}
+  .main{--inset:calc(var(--gutter) - 1px)}
+  .body{overflow:visible}
+  .conv{position:static;padding-right:1rem}
+  .session .draft{margin-right:-1rem;padding-right:1rem;min-height:4.5rem}
+  .term{position:static;width:auto;border-left:0;border-top:1px solid var(--color-hair);padding-bottom:1rem}
+  .term .tab,.blk{padding-left:calc(var(--gutter) - 1px)}
 }
 
-/* --- The facts and the close ------------------------------------------------------------ */
+/* --- What it runs on, the facts and the close ------------------------------------------- */
+.claim{padding-block:clamp(4rem,12vh,8rem) clamp(3rem,8vh,5rem)}
+.claim h2{grid-column:1/-1;font:200 var(--display-3)/1.2 var(--font-ui);line-height:round(nearest,1.2em,var(--line));letter-spacing:var(--tracking-wordmark)}
+.claim p{grid-column:1/span 8;font:300 clamp(1.0625rem,1.5vw,1.3125rem)/2rem var(--font-ui);color:var(--color-ink-dim);margin-top:1rem;text-wrap:pretty}
+@media (max-width:60rem){.claim p{grid-column:1/-1}}
 .facts{row-gap:3rem;padding-block:5rem;border-top:1px solid var(--color-hair)}
 .facts>div{grid-column:span 3}
 .facts h3{font:600 .6875rem/1rem var(--font-ui);letter-spacing:var(--tracking-caps);text-transform:uppercase;color:var(--color-ink-dim);margin-bottom:1rem}
@@ -273,7 +303,7 @@ img{display:block}
    (`browser/Client.fs`), and only then does anything below apply.
 
    One number drives the story: `--p`, how far the reader has scrolled through it (0..1),
-   which the program writes. `--b` is the same in beats (0..7). Each moving thing names the
+   which the program writes. `--b` is the same in beats (0..6). Each moving thing names the
    beat it starts on (`--from`) and how long it takes (`--span`), in `Page.fs`, and plays a
    paused animation whose clock is that window: a negative delay is a position on the clock.
    The hero has a number of its own, `--h`, how far it has left the screen, which turns the
@@ -307,16 +337,18 @@ html.moving .laser{position:fixed;opacity:calc(.45*clamp(0,1 - var(--h,0)*1.6,1)
 html.moving .laser-turn{animation:laser-in 2.6s var(--ease-out) both}
 html.moving .laser-box{animation:laser-join 2.6s var(--ease-out) both}
 
-html.moving .story{height:760vh;padding-block:0;--p:0}
+html.moving .story{height:660vh;padding-block:0;--p:0}
 html.moving .pin{position:sticky;top:0;height:100vh;height:100svh;display:flex;flex-direction:column;justify-content:center;gap:clamp(1rem,3vh,2rem);overflow:clip;padding-block:1.5rem}
 /* The words stay for a reader who hears the page. The captions are the same words, timed. */
 html.moving .intro,html.moving .steps{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-html.moving .captions{display:block;position:relative;height:clamp(5.5rem,14vh,7.5rem)}
-html.moving .cap{position:absolute;inset:auto 0 0 0}
-html.moving .before{position:absolute;inset:0;margin:0;z-index:2;background:none;border:0;gap:1rem;pointer-events:none;align-content:center}
-html.moving .card{border:1px solid transparent;background:none;position:relative;padding:1.25rem 1.5rem 1.5rem}
+/* Every caption starts on one line, and the line under it grows down into room kept for
+   it, so the stage and the heading stay where they are from beat to beat. */
+html.moving .captions{display:block;position:relative;height:6.5rem}
+html.moving .cap{position:absolute;inset:0 0 auto 0}
+html.moving .before{position:absolute;inset:0;margin:0;z-index:2;align-content:center}
+html.moving .card{border-color:transparent}
 html.moving .card .who{visibility:hidden}
-html.moving .frame{display:block;position:absolute;inset:0;border:1px solid var(--color-hair)}
+html.moving .frame{display:block;position:absolute;inset:-1px;border:1px solid var(--color-hair)}
 html.moving .rim{display:block;position:absolute;inset:0;border:1px solid var(--color-hair);pointer-events:none;z-index:4}
 html.moving .sidebg{display:block;position:absolute;inset:0;background:var(--color-panel);border-right:1px solid var(--color-hair);z-index:0}
 html.moving .only-moving{display:block}
@@ -324,11 +356,12 @@ html.moving span.only-moving{display:inline-block}
 html.moving .session{border-color:transparent}
 html.moving .side{background:none;border-color:transparent}
 html.moving .side>*:not(.sidebg){position:relative;z-index:1}
-html.moving .sheet{display:block}
 html.moving .who[data-fly]{position:relative;z-index:3}
 html.moving .session .draft .text,html.moving .session .draft .by0{display:block}
-html.moving .session .draft .ph{position:absolute;left:1.5rem;top:2rem;margin:0}
+html.moving .session .draft .ph{position:absolute;left:var(--inset);top:2rem;margin:0}
 html.moving .add{display:inline-block;overflow:hidden;white-space:pre;vertical-align:bottom}
+/* When the conversation is taller than its pane, the oldest message goes under the head. */
+html.moving .msgs{mask-image:linear-gradient(transparent,#000 1.25rem)}
 html.moving .ease{animation-timing-function:var(--ease-in-out)}
 
 html.moving [data-m]{animation:var(--k) 1s linear both paused;animation-delay:calc(clamp(0,(var(--b) - var(--from))/var(--span),1)*-1s)}
@@ -336,6 +369,7 @@ html.moving .term{animation-timing-function:var(--ease-out)}
 html.measuring [data-m]{animation:none!important}
 
 @keyframes out{to{opacity:0}}
+@keyframes sent{to{opacity:0;margin-bottom:-1.75rem}}
 @keyframes in{from{opacity:0}}
 @keyframes rise{from{opacity:0;translate:0 14px}}
 @keyframes clear{from{opacity:0;filter:blur(6px)}}
@@ -350,23 +384,23 @@ html.measuring [data-m]{animation:none!important}
 @keyframes visit{0%{opacity:0;max-height:0;translate:0 10px}18%,82%{opacity:1;max-height:14rem;translate:0 0}100%{opacity:0;max-height:0}}
 @keyframes slidein{from{translate:100% 0}}
 @keyframes slideup{from{translate:0 100%}}
-@keyframes centre{from{translate:10.75rem 0}}
+@keyframes centre{from{translate:calc(2*var(--step)) 0}}
 @keyframes pick{to{background:var(--color-surface-2);border-color:var(--color-ink-dim)}}
 
 @media (max-width:47.5rem){
-  html.moving .story{height:720vh}
+  html.moving .story{height:620vh}
+  html.moving .pin{gap:1rem;padding-block:1rem}
+  html.moving .captions{height:9rem}
+  html.moving .side .caps{display:none}
   html.moving .before{gap:.5rem}
-  html.moving .term{--k:slideup!important}
-  html.moving .conv{--k:none!important}
+  /* What is left of the screen under the caption. */
+  html.moving .session{grid-template-rows:auto minmax(0,1fr);height:clamp(22rem,100svh - 12rem,36rem)}
+  html.moving .session>.main{grid-template-rows:2.75rem minmax(0,1fr)}
+  html.moving .body{overflow:hidden}
+  html.moving .conv{position:absolute;inset:0;--k:none!important}
+  /* On a phone the terminal is the whole pane, as it is in the product. */
+  html.moving .term{position:absolute;inset:0;border-top:0;padding-bottom:0;--k:slideup!important}
   html.moving .people .st{display:none}
-  html.moving .session .draft .ph{left:1rem}
   html.moving .sidebg{border-right:0;border-bottom:1px solid var(--color-hair)}
-  /* The roster is one short row here, so the sheet is a pane: under the roster and the
-     session's head, which stay, so that it reads as a sheet of the session in the picture
-     and not as a form of this page. */
-  html.moving .sheet{grid-row:2;margin-top:2.75rem;border-right:0}
-  html.moving .roster{--k:none!important}
-  /* The captions are longer on a narrow screen, so they get more of it. */
-  html.moving .captions{height:clamp(8.5rem,20vh,11rem)}
 }
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
