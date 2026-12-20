@@ -45,3 +45,28 @@ module MeProbe =
     let toJson (response: Response) : string = response |> encoder |> Encode.toString 0
 
     let ofJson (json: string) : Result<Response, string> = Decode.fromString decoder json
+
+/// What `/me` answers, with its 401, a browser that holds no sign-in for this launch of the
+/// session: the address of the Manager's authorize endpoint for a sign-in in the background
+/// (`Yession.Domain.Access.BackgroundSignIn`). The session has begun that sign-in already, and
+/// its state and PKCE verifier are pending (`Yession.Session.PendingLogins`), so the page's next
+/// request is the Manager's. It used to ask the session's `/login` for this address first: one
+/// more round trip, after a probe that could have said it.
+///
+/// The same codec at both ends, for the reason `MeProbe` gives.
+module MeRefusal =
+
+    type Response =
+        { /// The authorize address, with the state, the PKCE challenge and the response mode
+          /// that asks for the code in the body of the answer.
+          Authorize: string }
+
+    let private encoder (response: Response) =
+        Encode.object [ "authorize", Encode.string response.Authorize ]
+
+    let private decoder: Decoder<Response> =
+        Decode.object (fun get -> { Authorize = get.Required.Field "authorize" Decode.string })
+
+    let toJson (response: Response) : string = response |> encoder |> Encode.toString 0
+
+    let ofJson (json: string) : Result<Response, string> = Decode.fromString decoder json

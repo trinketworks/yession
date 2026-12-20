@@ -774,8 +774,9 @@ The last section holds trust boundaries as sharp as the first section's.
   input and the body editors) with each peer's caret, selection, colour and name, relayed over
   ephemeral `Presence` frames (never durable). Invariant 4 (clean send) has a dedicated Hedgehog
   property. Broader draft-op schedules (participation, offline rejoin) are the follow-up.
-- **A 401 from `/me` goes to `/login` unconditionally.** No in-app "signed out" state exists. The
-  client rides the OIDC bounce again. An unreachable session keeps the cached shell local-first,
+- **A 401 from `/me` signs in again, unconditionally.** No in-app "signed out" state exists. The
+  client signs in in the background, at the address the 401 names, and rides the OIDC bounce
+  through `/login` where that cannot finish. An unreachable session keeps the cached shell local-first,
   and once the disconnection settles the client offers the `/sessions/{id}/open` card.
 - **No browser support matrix.** Tests run on Chromium (headless, in CI). The ICE gathering
   settle-fallback should cover Safari and Firefox mDNS behaviour, but nobody tests those browsers.

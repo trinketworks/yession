@@ -421,6 +421,11 @@ let private writeClipboard (text: string) : Async<bool> =
 // checked against the route table — and resolved against the base this page declared —
 // rather than living as a literal only the runtime can see.
 //
+// A 401 from the session itself names where to sign in (`MeRefusal`): the session began that
+// sign-in when it answered, so the page's next request can be the Manager's. A 401 or 403
+// that names nothing (a proxy in front of the session said it) is still a refusal, with no
+// background sign-in to try.
+//
 // A REFUSAL is 401/403 and nothing else. Every other error status — a 502 from the
 // operator's proxy standing in front of a session that is gone, a 503 from one still
 // starting — is the session not being there, which is the other axis entirely. Reading them
@@ -439,7 +444,9 @@ let private writeClipboard (text: string) : Async<bool> =
 /// unrepresentable instead of merely undocumented. Not reaching it at all is the `Error` of
 /// `fetchMe`, because it is the one answer that means "ask again" (`SessionLifecycle.reach`).
 type private ProbeAnswer =
-    | ProbeUnauthorized
+    /// Refused, with the Manager's authorize address for a sign-in in the background when the
+    /// session named one.
+    | ProbeUnauthorized of authorize: string option
     | ProbeAuthorized of MeProbe.Response
 
 let private fetchMe (url: string) (deadlineMs: float) : Async<Result<ProbeAnswer, string>> =
@@ -465,7 +472,15 @@ let private fetchMe (url: string) (deadlineMs: float) : Async<Result<ProbeAnswer
             match MeProbe.ofJson body with
             | Ok me -> return Ok (ProbeAuthorized me)
             | Error err -> return Error err
-        | Choice1Of2 response when response.Status = 401 || response.Status = 403 -> return Ok ProbeUnauthorized
+        | Choice1Of2 response when response.Status = 401 || response.Status = 403 ->
+            // A body that does not read names no address, and only costs the background try:
+            // the page navigates to the sign-in, which needs none.
+            let! body = response.text () |> Async.AwaitPromise |> Async.Catch
+            let authorize =
+                match body with
+                | Choice1Of2 text -> MeRefusal.ofJson text |> Result.toOption |> Option.map (fun refusal -> refusal.Authorize)
+                | Choice2Of2 _ -> None
+            return Ok (ProbeUnauthorized authorize)
         | Choice1Of2 response -> return Error (sprintf "HTTP %d" response.Status)
     }
 
@@ -868,32 +883,30 @@ let private urlEncode (value: string) : string = JS.encodeURIComponent value
 
 // --- The sign-in in the background ---------------------------------------------------------
 
-/// Sign this browser in to the session with no navigation (`BackgroundSignIn` says the three
-/// requests and why they are three). `true` when the browser holds a good cookie at the end.
+/// Sign this browser in to the session with no navigation, from the authorize address that
+/// the session's `/me` answered its 401 with (`BackgroundSignIn` says the requests and why).
+/// `true` when the browser holds a good cookie at the end.
 ///
-/// `false` is each other end: the session has no provider, the Manager wants a person to do
-/// something this page cannot do for them, a proxy between the two refused the request, or
-/// the network failed. The caller then navigates to the sign-in, as the page did before, so
-/// this path can only remove a page load and cannot lose a sign-in.
+/// `false` is each other end: the Manager wants a person to do something this page cannot do
+/// for them, a proxy between the two refused the request, the login expired, or the network
+/// failed. The caller then navigates to the sign-in, as the page did before, so this path can
+/// only remove a page load and cannot lose a sign-in.
 ///
-/// The second request carries credentials, because a deployment can put its Manager behind
-/// a proxy that knows the person by a cookie.
-let private signInInTheBackground () : Async<bool> =
+/// The first request carries credentials, because a deployment can put its Manager behind a
+/// proxy that knows the person by a cookie. The second answers 204 with the cookie, and no
+/// redirect to the shell this page already is.
+let private signInInTheBackground (authorize: string) : Async<bool> =
     async {
         let fresh = Fetch.Types.RequestProperties.Cache Fetch.Types.RequestCache.Nostore
-        let! begun = answered [ fresh ] (Page.href Login + "?" + Access.BackgroundSignIn.loginQuery)
-        if begun.Status = 204 then return true
-        elif not begun.Ok then return false
+        let! granted =
+            answered
+                [ fresh
+                  Fetch.Types.RequestProperties.Credentials Fetch.Types.RequestCredentials.Include ]
+                authorize
+        if not granted.Ok then return false
         else
-            let! granted =
-                answered
-                    [ fresh
-                      Fetch.Types.RequestProperties.Credentials Fetch.Types.RequestCredentials.Include ]
-                    begun.Body
-            if not granted.Ok then return false
-            else
-                let! back = answered [ fresh ] (Page.href Callback + "?" + granted.Body)
-                return back.Ok
+            let! back = answered [ fresh ] (Page.href Callback + "?" + granted.Body)
+            return back.Ok
     }
 
 // --- Claude connection panel round-trips (Plan 08) --------------------------------------
@@ -1506,21 +1519,22 @@ let private start () =
         let! first = reach ()
         // A session keeps its sign-ins for one launch, so a first visit to this launch, and
         // the page of a session that relaunched, is signed out here. It signs in in the
-        // background and asks again, and the person sees one page and no second load. Where
-        // that does not work, the page leaves for the sign-in (`/login`: code + PKCE via the
-        // Manager), which lands back on this shell, loaded a second time.
+        // background, at the address the refusal named, and asks again, and the person sees
+        // one page and no second load. Where that does not work, or the refusal named no
+        // address, the page leaves for the sign-in (`/login`: code + PKCE via the Manager),
+        // which lands back on this shell, loaded a second time.
         let! reached =
             async {
                 match first with
-                | Some ProbeUnauthorized ->
-                    match! signInInTheBackground () with
+                | Some (ProbeUnauthorized (Some authorize)) ->
+                    match! signInInTheBackground authorize with
                     | true -> return! reach ()
                     | false -> return first
                 | other -> return other
             }
         match reached with
         | None -> ()
-        | Some ProbeUnauthorized -> renavigateTo (Page.href Login)
+        | Some (ProbeUnauthorized _) -> renavigateTo (Page.href Login)
         | Some (ProbeAuthorized me) ->
             Opening.reached [ OpenMark.Authorized ]
             // Authenticated: the read stream has a cookie that will be accepted, and its

@@ -3,27 +3,55 @@ namespace Yession.Session
 open Yession.Domain
 
 // Pure per-session authorization state (the RP side's bookkeeping): pending logins
-// (OAuth `state` → PKCE verifier), established cookie sessions, and minted peer tokens.
+// (OAuth `state` → PKCE verifier, and how the sign-in was begun), established cookie sessions, and minted peer tokens.
 // Randomness and the clock are injected, so the cheap test tier covers the lifecycle
 // (single-use, expiry) deterministically. Everything is in-memory and dies with the
 // session process — matching the cookies (no Max-Age) and the Manager's own state.
 
-/// Logins that have been redirected to the provider and not yet called back.
+/// How the browser carries a sign-in to the Manager and back.
+[<RequireQualifiedAccess>]
+type SignInBy =
+    /// The browser navigates, and each step is a redirect.
+    | Navigation
+    /// The page asks in the background and stays where it is (`BackgroundSignIn`).
+    | Background
+
+/// A login that was begun and not yet called back: the PKCE verifier that redeems its code,
+/// and how the browser carries it. The callback answers by the second: a redirect to the
+/// shell for a navigation, and no redirect for a page that asked in the background, which is
+/// on the shell already.
+type PendingLogin = { Verifier : string; By : SignInBy }
+
+/// Logins that have been sent to the provider and not yet called back.
 /// Single-use and short-lived: a state is consumed on first take, and an abandoned
 /// login expires after five minutes.
+///
+/// Each login added forgets the ones that have expired. A login is begun for every browser
+/// that asks `/me` with no sign-in, not only for one that asks `/login`, and one that is never
+/// called back (a page closed during its sign-in, a probe that nobody follows) is never taken.
+/// Without the sweep each one stayed until the process exited. With it, what is held is the
+/// logins begun in the last five minutes. The sweep reads each of those, and each was a request
+/// that this process answered, so its cost grows with the requests and with nothing else.
 type PendingLogins (nowUnix: unit -> int64) =
     let lifetimeSeconds = 300L
-    let mutable pending : Map<string, string * int64> = Map.empty
+    let mutable pending : Map<string, PendingLogin * int64> = Map.empty
 
-    member _.Add (state: string) (verifier: string) : unit =
-        pending <- Map.add state (verifier, nowUnix ()) pending
+    member _.Add (state: string) (login: PendingLogin) : unit =
+        let now = nowUnix ()
+        pending <-
+            pending
+            |> Map.filter (fun _ (_, issuedAt) -> now - issuedAt <= lifetimeSeconds)
+            |> Map.add state (login, now)
 
-    member _.Take (state: string) : string option =
+    member _.Take (state: string) : PendingLogin option =
         match Map.tryFind state pending with
         | None -> None
-        | Some (verifier, issuedAt) ->
+        | Some (login, issuedAt) ->
             pending <- Map.remove state pending
-            if nowUnix () - issuedAt > lifetimeSeconds then None else Some verifier
+            if nowUnix () - issuedAt > lifetimeSeconds then None else Some login
+
+    /// How many logins are held: what the sweep in `Add` bounds.
+    member _.Count : int = pending.Count
 
 /// What a connection is attributed to: a Manager-verified user when the
 /// strategy attributed one, or shared access with no user behind it (trust-localhost).
