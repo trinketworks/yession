@@ -1,0 +1,321 @@
+module Yession.Site.Page
+
+// The landing page, as markup. Copy comes from `Content.fs` and file names from `Files.fs`.
+// What is here is structure, and the clock of the story.
+//
+// The page is the product's own surfaces at rest, so it reads without a script. The page's
+// program (`browser/Client.fs`) adds motion on top: it writes one number on the story, how
+// far the reader has scrolled through it, and the stylesheet plays everything else from that.
+// An element that moves says so here with `data-m` and three values:
+//
+//   --k      the keyframes it plays (declared in site.css)
+//   --from   the beat of the story it starts on
+//   --span   how many beats it takes
+//
+// A beat is one seventh of the story. Beats 0 and 1 are the four chats coming together. Each
+// beat after that names one thing the session does. The numbers are here, beside the element
+// they move, because a number in a stylesheet cannot say what it waits for.
+//
+// A hook the program reads is a `data-` attribute. `Hooks.fs` names each one for the program,
+// and the suite checks that every name there is on the page: a template cannot take a hole in
+// an attribute's name, so the page spells each hook out.
+
+open Lit
+open Yession.Host
+open Yession.Site.Content
+
+// --- Small pieces -----------------------------------------------------------------------
+
+let private seat (person: Person) : string =
+    match person.Seat with
+    | Seat.First -> "p1"
+    | Seat.Second -> "p2"
+    | Seat.Third -> "p3"
+    | Seat.Fourth -> "p4"
+
+/// A person's square avatar, in their seat's colour.
+let private avatar (person: Person) : TemplateResult =
+    html $"""<span class="av {seat person}"><i></i><i></i><i></i><i></i></span>"""
+
+/// The agent's mark: its diamond on its own ground.
+let private agentMark : TemplateResult = html $"""<span class="ag"><i></i></span>"""
+
+/// A number as a stylesheet reads one. Fable prints a float as JavaScript does, which is
+/// already that. This keeps two decimals, so a sum of steps does not print its rounding.
+let private number (value: float) : string = string (System.Math.Round (value, 2))
+
+/// What moves an element: its keyframes and its window of the story, as custom properties.
+let private motion (keyframes: string) (from: float) (span: float) : string =
+    sprintf "--k:%s;--from:%s;--span:%s" keyframes (number from) (number span)
+
+/// Somebody else's caret in a draft, with their name on it.
+let private flag (person: Person) (extra: string) (style: string) : TemplateResult =
+    html $"""<span class="flag {seat person} {extra}" data-m style="{style}"><b>{person.Name}</b></span>"""
+
+let private promptBox : TemplateResult =
+    html $"""<code class="prompt" data-prompt>{prompt.Ask} <span>{prompt.Care}</span></code>"""
+
+let private copyControl : TemplateResult =
+    html $"""<button class="copy caps" type="button" data-copy data-copied="{copiedLabel}">{copyLabel}</button>"""
+
+let private links : TemplateResult =
+    html $"""<a href="{tryFile}">try.md</a><a class="wide" href="{deployment}">deployment</a><a href="{repository}">github</a>"""
+
+let private band : TemplateResult =
+    html $"""<header class="band"><img src="{Files.mark}" width="34" height="34" alt=""><span class="word">yession</span><nav>{links}</nav></header>"""
+
+// --- The hero ---------------------------------------------------------------------------
+
+/// The question as a draft with a second person in it. At rest it is the finished sentence,
+/// with the editor's word selected. The program writes it out from the start, once.
+let private hero : TemplateResult =
+    let q = question
+    html $"""
+<section class="hero wrap">
+  <div class="draft meet">
+    <div class="draft-by caps">{avatar q.Author}{q.Author.Name}'s message</div>
+    <h1 class="q" aria-label="{questionText}"><span aria-hidden="true" data-question data-first="{q.First}"><span data-before>{q.Before}</span><span class="{seat q.Editor}" data-word data-selected>{q.Second}</span><span class="flag {seat q.Editor}" data-theirs><b>{q.Editor.Name}</b></span><span data-after>{q.After}</span><span class="flag {seat q.Author}" data-mine hidden></span></span></h1>
+  </div>
+  <div class="answer" data-arrive>{agentMark}<h2>{answer}</h2></div>
+  <p class="lede" data-arrive>{lede}</p>
+  <div class="act" data-arrive>
+    <div class="cta">{promptBox}{copyControl}</div>
+    <p class="note">{promptNote} <a href="{tryFile}">{readFirst}</a></p>
+  </div>
+</section>"""
+
+// --- The story --------------------------------------------------------------------------
+
+/// The caption of one beat, for the page that moves. `keyframes` is `capfirst` for the one
+/// that is there when the story starts, `caplast` for the one it ends on, `cap` between.
+let private caption (keyframes: string) (from: float) (span: float) (beat: Beat) : TemplateResult =
+    html $"""<div class="cap" data-m style="{motion keyframes from span}"><h3>{beat.Title}</h3><p>{beat.Line}</p></div>"""
+
+/// One caption for each beat, in order. A caption's window ends where the next begins.
+let private captions : TemplateResult list =
+    [ caption "capfirst" 0.0 1.15 apart
+      caption "cap" 1.15 0.9 together
+      caption "cap" 2.05 0.95 writeTogether
+      caption "cap" 3.0 1.0 talk
+      caption "cap" 4.0 1.0 asks
+      caption "cap" 5.0 1.0 terminal
+      caption "caplast" 6.0 1.0 subscription ]
+
+/// One of the four chats. The person's name is a slot: on the page that moves, the person
+/// drawn there is the roster's own row, away from home. The prompt gathers into the draft.
+let private solo (index: int) (chat: Solo) : TemplateResult =
+    html $"""
+<div class="card"><i class="frame" data-m style="{motion "out" 0.5 0.45}"></i>
+  <div class="who" data-slot="{string index}">{avatar chat.Person}{chat.Person.Name}</div>
+  <p class="ask" data-m data-gather style="{motion "gather" 0.7 0.8}">{chat.Ask}</p>
+  <div class="reply" data-m style="{motion "out" 0.3 0.35}">{agentMark}<span>{chat.Reply}<code>{chat.File} <b>+{chat.Added}</b></code></span></div>
+</div>"""
+
+/// The beat on which an addition to the draft starts: the second begins as the first ends.
+let private additionStart (index: int) : float = 2.15 + 0.35 * float index
+
+/// A person in the roster. `status` is what the row says beside the name, while it says it.
+let private rosterRow (index: int) (person: Person) : TemplateResult =
+    let status =
+        draft.Additions
+        |> List.tryFindIndex (fun (who, _) -> who = person)
+        |> Option.map (fun addition ->
+            let from = additionStart addition - 0.1
+            html $"""<span class="st only-moving" data-m style="{motion "during" from (3.0 - from)}">{writing}</span>""")
+        |> Option.toList
+    html $"""<li><span class="who ease" data-m data-fly="{string index}" style="{motion "fly" 0.5 1.0}">{avatar person}{person.Name}</span>{status}</li>"""
+
+/// A piece of the draft that was there before anybody else came: it clears as the draft does.
+let private settled (text: string) : TemplateResult =
+    html $"""<span data-m style="{motion "clear" 1.45 0.45}">{text}</span>"""
+
+/// The shared draft's text. The author's sentence clears into view, and then each addition is
+/// typed a word at a time, with its writer's caret after the last word they have typed.
+///
+/// A word is a box of its own, so a line breaks between words and never inside one. A comma
+/// stays on the line of the word before it: `nb` holds the two together.
+let private draftText : TemplateResult =
+    let word (from: float) (text: string) : TemplateResult =
+        html $"""<span class="add" data-m style="{motion "type" from 0.05}">{text}</span>"""
+    let together (pieces: TemplateResult list) : TemplateResult = html $"""<span class="nb">{pieces}</span>"""
+    /// `held` is what the next piece must stay on a line with: the last word so far, and the
+    /// caret of whoever typed it.
+    let folder (held: TemplateResult list, written: TemplateResult list) (index: int, (person: Person, words: string list)) =
+        let start = additionStart index
+        let step = 0.3 / float (max 1 (List.length words))
+        let typed = words |> List.mapi (fun at text -> word (start + step * float at) text)
+        let caret = flag person "only-moving" (motion "during" (start - 0.05) (3.0 - (start - 0.05)))
+        match typed with
+        | [] -> held, written
+        | [ only ] -> held @ [ only; caret ], written
+        | first :: rest ->
+            let middle = rest |> List.take (List.length rest - 1)
+            [ List.last rest; caret ], written @ [ together (held @ [ first ]) ] @ middle
+    let held, written =
+        draft.Additions |> List.indexed |> List.fold folder ([ settled draft.Last ], [])
+    html $"""<p class="text" data-m style="{motion "out" 4.05 0.15}"><span data-m data-draft style="{motion "clear" 1.45 0.45}">{draft.Base}</span>{written}{together (held @ [ settled draft.End ])}</p>"""
+
+/// A message from one person to another. It comes while its beat does, then leaves.
+let private note (from: float) (span: float) (message: Note) : TemplateResult =
+    html $"""
+<div class="msg only-moving" data-m style="{motion "visit" from span}">
+  <div class="who">{avatar message.From}{message.From.Name}</div>
+  <p><b class="{seat message.To}">@{message.To.Name}</b> {message.Text}</p>
+</div>"""
+
+let private terminalLine (index: int) (line: Line) : TemplateResult =
+    let from = 5.5 + 0.07 * float index
+    match line with
+    | Line.Plain text -> html $"""<div class="out" data-m style="{motion "in" from 0.06}">{text}</div>"""
+    | Line.Passed text -> html $"""<div class="out" data-m style="{motion "in" from 0.06}">  <span class="ok">ok</span> {text}</div>"""
+
+let private sheet : TemplateResult =
+    let c = connections
+    html $"""
+<div class="sheet" data-m style="{motion "in" 6.2 0.25}">
+  <span class="caps">{c.Heading}</span>
+  <p>{c.Line}</p>
+  <span class="caps">{c.Provider}</span>
+  <div class="row"><span class="opt on">{c.Mine}</span><span class="opt">{c.Everyone}</span></div>
+  <span class="fill caps">{c.Connect}</span>
+  <span class="tok">{c.Token}</span>
+</div>"""
+
+/// The session the four chats become, with everything the story shows in it. At rest it is
+/// the session after the story: the prompt sent, the question answered, the terminal open.
+let private session : TemplateResult =
+    let notes =
+        match notes with
+        | [ first; second ] -> [ note 3.1 1.15 first; note 3.5 0.8 second ]
+        | others -> others |> List.mapi (fun index message -> note (3.1 + 0.4 * float index) 0.8 message)
+    html $"""
+<div class="session">
+  <i class="rim" data-m style="{motion "in" 1.0 0.5}"></i>
+  <aside class="side">
+    <i class="sidebg" data-m style="{motion "in" 1.0 0.5}"></i>
+    <div class="roster" data-m style="{motion "out" 6.05 0.2}">
+      <span class="caps" data-m style="{motion "in" 1.1 0.4}">{roster}</span>
+      <ul class="people">
+        {people |> List.mapi rosterRow}
+        <li class="agentrow" data-m style="{motion "in" 1.3 0.4}"><span class="who">{agentMark}{agentName}</span></li>
+      </ul>
+    </div>
+    {sheet}
+  </aside>
+  <div class="main">
+    <div class="head" data-m style="{motion "in" 1.1 0.4}"><b>{sessionTitle}</b><code>{sessionId}</code></div>
+    <div class="body">
+      <div class="conv ease" data-m style="{motion "centre" 5.05 0.4}">
+        <div class="msgs">
+          {notes}
+          <div class="msg" data-m style="{motion "enter" 4.12 0.2}"><div class="who">{avatar draft.Author}{draft.Author.Name}</div><p>{Content.draftText}</p></div>
+          <div class="msg" data-m style="{motion "enter" 4.4 0.25}"><div class="who dim">{agentMark}{ask.Label}</div>
+            <div class="asks"><p class="q2">{ask.Question}</p>
+              <div class="opts"><span class="opt on" data-m style="{motion "pick" 4.72 0.1}">{ask.Chosen}</span><span class="opt">{ask.Other}</span></div>
+              <div class="by" data-m style="{motion "in" 4.78 0.12}">{avatar ask.By}{ask.By.Name} {ask.Answered}</div></div></div>
+        </div>
+        <div class="draft" data-m style="{motion "rise" 1.25 0.45}">
+          <span class="caps by0" data-m style="{motion "out" 4.05 0.15}">{draft.Author.Name}'s message</span>
+          {draftText}
+          <p class="ph" data-m style="{motion "in" 4.2 0.15}">{placeholder}</p>
+        </div>
+      </div>
+      <div class="term" data-m style="{motion "slidein" 5.05 0.4}">
+        <div class="tab">{terminalName}</div>
+        <div class="blk"><div class="who dim" data-m style="{motion "in" 5.4 0.08}">{agentMark}{agentName}</div>
+          <div data-m style="{motion "in" 5.42 0.08}">{agentCommand}</div>
+          {agentOutput |> List.mapi terminalLine}</div>
+        <div class="blk" data-m style="{motion "rise" 5.8 0.12}"><div class="who">{avatar draft.Author}{draft.Author.Name}</div>
+          <div>{personCommand}</div><div class="out">{personOutput}</div></div>
+      </div>
+    </div>
+  </div>
+</div>"""
+
+let private step (beat: Beat) : TemplateResult = html $"""<li><h3>{beat.Title}</h3><p>{beat.Line}</p></li>"""
+
+/// The story. The captions are for the page that moves, and are hidden from a reader who
+/// hears the page: the same words are in `intro` and `steps`, which stay.
+let private story : TemplateResult =
+    html $"""
+<section class="story" data-story aria-label="{intro.Title}">
+  <div class="pin wrap">
+    <div class="intro"><h2>{intro.Title}</h2><p>{intro.Line}</p></div>
+    <div class="captions" aria-hidden="true">{captions}</div>
+    <figure class="stage" role="img" aria-label="{stageLabel}">
+      <div class="box">
+        <div class="before" aria-hidden="true">{solos |> List.mapi solo}</div>
+        {session}
+      </div>
+      <figcaption class="demo">{demoNote}</figcaption>
+    </figure>
+    <ol class="steps">{features |> List.map step}</ol>
+  </div>
+</section>"""
+
+// --- The facts and the close --------------------------------------------------------------
+
+let private standing (support: Support) : TemplateResult =
+    match support.Standing with
+    | Standing.Today -> html $"""<li><span>{support.What}</span><span class="live">today</span></li>"""
+    | Standing.Soon -> html $"""<li><span class="dim">{support.What}</span><span>soon</span></li>"""
+    | Standing.Later -> html $"""<li><span class="dim">{support.What}</span><span>later</span></li>"""
+
+let private facts : TemplateResult =
+    html $"""
+<section class="facts wrap">
+  <div><h3>{agentsHeading}</h3><ul>{agents |> List.map standing}</ul></div>
+  <div><h3>{hostingHeading}</h3><ul>{hosting |> List.map standing}</ul></div>
+  <div><h3>{whatItIs.Title}</h3><p>{whatItIs.Line}</p></div>
+  <div><h3>{whereItIsAt.Title}</h3><p>{whereItIsAt.Line}</p></div>
+</section>"""
+
+let private close : TemplateResult =
+    html $"""
+<section class="close wrap">
+  <h2>{closing}</h2>
+  <div class="act">
+    <div class="cta">{promptBox}{copyControl}</div>
+    <p class="note">{closingNote} <a href="{tryFile}">{readFirst}</a></p>
+  </div>
+</section>"""
+
+let private foot : TemplateResult =
+    html $"""<footer class="foot wrap"><span>{independence}</span><nav>{links}</nav></footer>"""
+
+// --- The documents ------------------------------------------------------------------------
+
+/// A whole document around a body. The head is written as a string, as the Manager's pages
+/// are (`ManagerUi.page`): it holds no value from outside this build, and every string in it
+/// still goes through the renderer's escapers.
+let private document (pageTitle: string) (body: TemplateResult) (withProgram: bool) (atRoot: bool) : string =
+    String.concat "" [
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
+        // Before anything with an address, because it governs how each one resolves.
+        (if atRoot then "<base href=\"/\">" else "")
+        "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
+        sprintf "<title>%s</title>" (Ssr.escapeText pageTitle)
+        sprintf "<meta name=\"description\" content=\"%s\">" (Ssr.escapeAttr description)
+        "<meta name=\"theme-color\" content=\"#000000\">"
+        sprintf "<meta property=\"og:title\" content=\"%s\">" (Ssr.escapeAttr pageTitle)
+        sprintf "<meta property=\"og:description\" content=\"%s\">" (Ssr.escapeAttr description)
+        sprintf "<meta property=\"og:url\" content=\"%s/\">" (Ssr.escapeAttr origin)
+        sprintf "<link rel=\"icon\" href=\"%s\">" (Ssr.escapeAttr Files.favicon)
+        sprintf "<link rel=\"apple-touch-icon\" href=\"%s\">" (Ssr.escapeAttr Files.touchIcon)
+        sprintf "<link rel=\"stylesheet\" href=\"%s\">" (Ssr.escapeAttr Files.styleSheet)
+        "</head><body>"
+        Ssr.render body
+        (if withProgram then sprintf "<script type=\"module\" src=\"%s\"></script>" (Ssr.escapeAttr Files.program) else "")
+        "</body></html>"
+    ]
+
+/// The landing page.
+let index : string =
+    document title (html $"""{band}<main>{hero}{story}{facts}{close}</main>{foot}""") true false
+
+/// What the host serves for an address the site does not have. It is served AT that address,
+/// whatever it was, so the document resolves its own addresses from the root.
+let notFound : string =
+    let body =
+        html $"""{band}<main><section class="hero wrap"><div class="answer">{agentMark}<h2>{Content.notFound.Title}</h2></div><p class="lede">{Content.notFound.Line} <a class="link" href="./">{home}</a></p></section></main>"""
+    document Content.notFound.Title body false true

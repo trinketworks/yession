@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The entry that writes the site: `dotnet fsi tasks.fsx site`. Fable compiles it to
+       JavaScript and Node runs it. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Main.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Fable.Core" />
+    <PackageReference Include="Fable.Node" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Yession.Site.fsproj" />
+    <ProjectReference Include="../../../src/Fable.NodeExtras/Fable.NodeExtras.fsproj" />
+  </ItemGroup>
+
+</Project>

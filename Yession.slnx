@@ -48,5 +48,8 @@
     <Project Path="tests/Yession.Tests/Yession.Tests.fsproj" />
     <Project Path="tools/Yession.Probe/Yession.Probe.fsproj" />
     <Project Path="tools/Yession.Frames/Yession.Frames.fsproj" />
+    <Project Path="tools/Yession.Site/Yession.Site.fsproj" />
+    <Project Path="tools/Yession.Site/main/Yession.Site.Main.fsproj" />
+    <Project Path="tools/Yession.Site/browser/Yession.Site.Browser.fsproj" />
   </Folder>
 </Solution>
