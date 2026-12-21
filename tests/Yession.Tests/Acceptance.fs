@@ -1671,6 +1671,12 @@ let private uiChecklistTests =
             Expect.equal (quoting "hello\n") "hello\n> two\n> lines\n" "a draft at the start of a line takes it straight"
             Expect.equal (quoting "hello") "hello\n> two\n> lines\n" "a draft mid-line gets the line break first"
 
+        testCase "a quote after a quote closes the first with a blank line, so it stays a quote of its own" <| fun () ->
+            let quoting = Yession.App.Collab.DraftInsert.quoting "next"
+            Expect.equal (quoting "> one\n") "> one\n\n> next\n" "at the end of a quote's line"
+            Expect.equal (quoting "> one") "> one\n\n> next\n" "mid-line in a quote"
+            Expect.equal (quoting "> one\n\n") "> one\n\n> next\n" "an already closed quote needs no more"
+
         testCase "a client that cannot keep history says so; one that can says nothing" <| fun () ->
             // The availability invariant, not the wording: a client whose context denies it a
             // store keeps no history, and the alternative to saying so is a session that
