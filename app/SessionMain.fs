@@ -1820,7 +1820,7 @@ Async.StartImmediate (
                             // The API: refused under srt, and nothing to set up anywhere else.
                             // Decided first, so a refused start grants the gateway nothing.
                             let api =
-                                if List.contains ConnectionRoute.Api routes then CredentialProxy.forwardApi (sandboxBackend sandbox)
+                                if List.contains ConnectionRoute.Api routes then CredentialProxy.forwardApi seatbeltEgressByYession (sandboxBackend sandbox)
                                 else WorkSandboxes.CredentialForwarding.Forwarded WorkSandboxes.Provision.empty
                             // The gateway's handler, through the door this sandbox's
                             // backend has (`GitHubAccess.gitDoor`).

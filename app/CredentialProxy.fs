@@ -46,6 +46,13 @@ module Yession.Host.CredentialProxy
 //   refuses each other `CONNECT`, and each other request on a handled host, in words. The
 //   sandbox dials the door on loopback, past its own proxy, because its profile holds a rule
 //   for this door's port (`provide`) and for no other.
+// - A seatbelt sandbox can have this door as its one way out, in place of srt's proxy
+//   (`Carriage.Confined`, `YESSION_SESSION_SEATBELT_EGRESS=yession`). Then this proxy holds
+//   its policy. The door tunnels a host that the policy allows, and refuses each other host
+//   in words. For a sandbox that trusts this authority (`Intercept`), the door terminates a
+//   route's host as it does for a container. So such a sandbox gets the api route, and `gh`
+//   works there. The policy is the backend's to give and not the backend's to hold, so a
+//   sandbox on another backend can have it later.
 // - The door never admits an srt sandbox. Its egress is its policy too, and its one way out is
 //   srt's proxy. It has no rule to dial this door. srt does not get the api route at all
 //   (`forwardApi`). srt once had a door of its own, a UNIX socket that srt's `mitmProxy` handed
@@ -665,6 +672,10 @@ type Proxy =
       /// as far as `policy` allows (`Carriage.Confined`). The capability does not change if the
       /// sandbox has one.
       Confine : SandboxRef -> EgressPolicy -> string
+      /// The sandbox trusts this proxy's authority (it asked for `${proxy.ca-file}`). From now
+      /// on the door terminates a confined sandbox's `CONNECT` to a host that a route declares,
+      /// and swaps a stand-in there, as it does for a container.
+      Intercept : SandboxRef -> unit
       /// The sandbox's capability stops opening the door.
       Dismiss : SandboxRef -> unit
       /// PEM: the authority, and every root this process trusts besides.
@@ -993,6 +1004,8 @@ let start
 
     /// Capabilities admitted through the TCP door, and how far the door carries each, by sandbox.
     let mutable admitted : Map<SandboxRef, string * Carriage> = Map.empty
+    /// The confined sandboxes that trust this authority (`Intercept`).
+    let mutable trusting : Set<SandboxRef> = Set.empty
 
     let onPortConnect (request: ConnectRequest) (client: Duplex) (head: Buffer) =
         client.onError ignore
@@ -1014,6 +1027,10 @@ let start
                 | Carriage.Internet, Some route, _ -> intercept host (handle host route) client head
                 | _, None, Some handled -> intercept host (handOver host handled carriage sandbox) client head
                 | Carriage.Internet, None, None -> tunnel host port client head
+                // A confined sandbox that trusts this authority has a route's host terminated,
+                // and its stand-in swapped, as a container does. The route is its grant, so the
+                // allowlist does not have to name the host.
+                | Carriage.Confined _, Some route, None when Set.contains sandbox trusting -> intercept host (handle host route) client head
                 // A host that a route declares goes as each other host: the sandbox is lent no
                 // stand-in that this door swaps.
                 | Carriage.Confined policy, _, _ -> confinedTunnel policy sandbox host port client head
@@ -1106,7 +1123,11 @@ let start
                         | None -> randomSecret().Replace ("-", "")
                     admitted <- Map.add sandbox (capability, Carriage.Confined policy) admitted
                     capability
-              Dismiss = fun sandbox -> admitted <- Map.remove sandbox admitted
+              Intercept = fun sandbox -> trusting <- Set.add sandbox trusting
+              Dismiss =
+                fun sandbox ->
+                    admitted <- Map.remove sandbox admitted
+                    trusting <- Set.remove sandbox trusting
               TrustBundle = bundle
               TrustFile = trustFile
               AuthorityDir = authorityDir
@@ -1128,23 +1149,28 @@ let start
 /// set up for them here, and what they are lent is what they declared.
 ///
 /// srt is refused. Its sandbox is the session's `default`: a minimal place to check a repo out
-/// and commit, which takes GitHub by `git` through the gateway and nothing more. The API is a
-/// work sandbox's job — a container, where `gh` and its kind work. Under srt they did not: on
-/// macOS a Go client verifies TLS through the Security framework, which srt blocks, so `gh`
-/// failed every request; and Node there cannot resolve `localhost`, the name in srt's own
-/// proxy URL. Offering the route anyway made a sandbox that looked able to reach the API and
-/// was not. Refused in words, so a `uses:` says why at the start, and a `wants:` is had by its
-/// other routes and goes without this one, as a want does.
-let forwardApi (backend: SandboxBackend) : WorkSandboxes.CredentialForwarding =
+/// and commit, which takes GitHub by `git` through the gateway and nothing more. Under srt a
+/// Go client such as `gh` failed every request on macOS, because srt blocks the trust service
+/// that Go asks when `SSL_CERT_FILE` is not set. Node there cannot resolve `localhost`, the
+/// name in srt's own proxy URL. Refused in words, so a `uses:` says why at the start, and a
+/// `wants:` is had by its other routes and goes without this one, as a want does.
+///
+/// A seatbelt sandbox gets the route when this proxy is its egress (`seatbeltEgress`,
+/// `Carriage.Confined`). Its clients then reach a route's host through the door, and the door
+/// swaps a stand-in there for a sandbox that trusts this authority (`Proxy.Intercept`). `gh`
+/// works there when `SSL_CERT_FILE` names the trust bundle. Measured on macOS 26 with gh
+/// 2.103.3: with the variable, Go reads the file and not the trust service. Without the
+/// variable, Go asks the trust service, which the profile blocks. When srt's proxy is its
+/// egress, this function refuses the route, because srt's proxy cannot reach this door.
+let forwardApi (seatbeltEgress: bool) (backend: SandboxBackend) : WorkSandboxes.CredentialForwarding =
     match backend with
     | SrtBackend ->
         WorkSandboxes.CredentialForwarding.Unforwardable
             "an srt sandbox takes a connection by git alone. The api route (gh, the credential proxy) is for a container sandbox. A container sandbox reaches the proxy by '${proxy.https}'."
-    // srt's answer, for srt's reasons until they are measured away: the same proxy, and a
-    // profile that admits no more of the Security framework than srt's does.
-    | SeatbeltBackend ->
+    | SeatbeltBackend when not seatbeltEgress ->
         WorkSandboxes.CredentialForwarding.Unforwardable
-            "a seatbelt sandbox takes a connection by git alone. The api route (gh, the credential proxy) is for a container sandbox. A container sandbox reaches the proxy by '${proxy.https}'."
+            "a seatbelt sandbox takes the api route only when the credential proxy is its egress. The operator sets YESSION_SESSION_SEATBELT_EGRESS=yession for that. Until then it takes a connection by git alone."
+    | SeatbeltBackend
     | HostBackend
     | DockerBackend -> WorkSandboxes.CredentialForwarding.Forwarded WorkSandboxes.Provision.empty
 
@@ -1198,7 +1224,11 @@ let provide
         [ TemplatePart.Literal written ], given
     let one (value: ProxyValue) : Result<EnvTemplate * WorkSandboxes.Provision, string> =
         match value with
-        | ProxyValue.CaFile -> Ok (text (seen proxy.TrustFile (inContainer + "/bundle.pem")))
+        | ProxyValue.CaFile ->
+            // A seatbelt sandbox told to trust the authority has its route hosts terminated
+            // when the proxy is its egress (`Proxy.Intercept`). A container's always are.
+            if backend = SeatbeltBackend then proxy.Intercept sandbox
+            Ok (text (seen proxy.TrustFile (inContainer + "/bundle.pem")))
         | ProxyValue.CaDir -> Ok (text (seen proxy.AuthorityDir (inContainer + "/authority")))
         | ProxyValue.Https ->
             let door, dial =

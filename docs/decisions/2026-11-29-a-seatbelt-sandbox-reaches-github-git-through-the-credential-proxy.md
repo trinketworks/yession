@@ -1,6 +1,9 @@
 # A seatbelt sandbox reaches github.com's git through the credential proxy
 
-> Decided 2026-11-29 · Supersedes in part: the srt-and-seatbelt clause of
+> Decided 2026-11-29 · Superseded in part 2026-12-21: the proxy can be a seatbelt sandbox's
+> egress, and then gives it the api route
+> ([2026-12-21](2026-12-21-the-credential-proxy-can-be-the-egress-of-a-seatbelt-sandbox.md)) ·
+> Supersedes in part: the srt-and-seatbelt clause of
 > [2026-11-20](2026-11-20-a-container-reaches-github-git-through-the-credential-proxy.md) ·
 > Related: `Carriage` and `provide` in `app/CredentialProxy.fs`, `GitHubAccess.gitDoor` in
 > `app/GitHubAccess.fs`, `SeatbeltAllow.dialLoopback` in `src/Yession.Domain/Resources.fs`

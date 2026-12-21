@@ -66,13 +66,13 @@ let private startSandboxWith (egressFor: SandboxPolicy -> Async<Result<Sandboxes
         | Ok sandbox -> return sandbox
     }
 
-/// A credential proxy on loopback with no route and no handled host, as a session starts it,
+/// A credential proxy on loopback for `routes`, which reaches a route's host at `upstream`,
 /// and a way to close it.
-let private credentialProxy () : Async<CredentialProxy.Proxy * (unit -> Async<unit>)> =
+let private credentialProxyFor (routes: CredentialProxy.CredentialRoute list) (upstream: string -> string) : Async<CredentialProxy.Proxy * (unit -> Async<unit>)> =
     async {
         let dir = freshDir ()
         let! proxy =
-            CredentialProxy.start [ [ "127.0.0.1" ] ] [] [] CredentialProxy.Egress.internet CredentialProxy.direct (dir + "/trust.pem") ignore
+            CredentialProxy.start [ [ "127.0.0.1" ] ] routes [] CredentialProxy.Egress.internet upstream (dir + "/trust.pem") ignore
         let close () =
             async {
                 do! proxy.Close ()
@@ -80,6 +80,9 @@ let private credentialProxy () : Async<CredentialProxy.Proxy * (unit -> Async<un
             }
         return proxy, close
     }
+
+/// A credential proxy on loopback with no route and no handled host, as a session starts it.
+let private credentialProxy () = credentialProxyFor [] CredentialProxy.direct
 
 /// The egress that the session gives a seatbelt sandbox under
 /// `YESSION_SESSION_SEATBELT_EGRESS=yession`: the proxy, confined to the sandbox's allowlist.
@@ -316,6 +319,17 @@ let private listenHttpOnLoopback (body: string) : Async<int * (unit -> unit)> =
         createServer (fun _ res ->
             res.writeHead (200, [ ResponseHeader.ContentType "text/plain" ])
             res.``end`` body)
+    Async.FromContinuations (fun (cont, _, _) ->
+        server.listen (0, "127.0.0.1", fun () -> cont (serverPort server, fun () -> server.close (fun _ -> ()))) |> ignore)
+
+/// An HTTP listener on the loopback that records the `authorization` of each request in
+/// `seen` and answers `reached`.
+let private listenRecording (seen: ResizeArray<string option>) : Async<int * (unit -> unit)> =
+    let server =
+        createServer (fun req res ->
+            seen.Add (Interop.headerOf req "authorization")
+            res.writeHead (200, [ ResponseHeader.ContentType "text/plain" ])
+            res.``end`` "reached")
     Async.FromContinuations (fun (cont, _, _) ->
         server.listen (0, "127.0.0.1", fun () -> cont (serverPort server, fun () -> server.close (fun _ -> ()))) |> ignore)
 
@@ -1315,6 +1329,33 @@ let private supervisionCases () =
             closeListener ()
             Expect.equal plain "reached" "plain HTTP, carried by the policy"
             Expect.equal tunnelled "reached" "a tunnel, carried by the policy"
+        })
+
+        // The api route in a seatbelt sandbox: a client that trusts the bundle reaches a route's
+        // host through the door, and the provider gets the lender's credential and not the
+        // stand-in. curl stands for gh, and the route's host is a listener on loopback.
+        testCaseAsync "a sandbox whose egress is the credential proxy spends a stand-in on a route's host" (async {
+            let seen = ResizeArray<string option> ()
+            let! port, closeListener = listenRecording seen
+            let route : CredentialProxy.CredentialRoute = { Provider = "example"; Hosts = [ "api.example.test" ] }
+            let! proxy, closeProxy = credentialProxyFor [ route ] (fun _ -> sprintf "http://127.0.0.1:%d" port)
+            let sandboxRef = SandboxRef.parse "octo/hello:dev" |> expect
+            proxy.Intercept sandboxRef
+            let lender : CredentialProxy.Lender =
+                { Owner = CredentialFor.Person (Principal.User (UserId.create "ada" |> expect))
+                  Resolve = fun () -> async { return Some "ghu_real" }
+                  Refused = fun () -> async { return () } }
+            let standIn = proxy.Lend route (TerminalId.create "term-a" |> expect) lender
+            let workspace = freshDir ()
+            let! sandbox =
+                startSandboxWith (egressThrough proxy) { policyIn workspace with ReadPaths = [ workspace; proxy.TrustFile ] }
+            let! _, out, err =
+                shell sandbox (sprintf "/usr/bin/curl -s -S --cacert %s -H 'Authorization: token %s' https://api.example.test/user" (quoted proxy.TrustFile) standIn)
+            do! sandbox.Dispose ()
+            do! closeProxy ()
+            closeListener ()
+            Expect.equal (out + err) "reached" "the provider answered through the door"
+            Expect.equal (List.ofSeq seen) [ Some "token ghu_real" ] "with the lender's credential"
         })
 
         // The door refuses the CONNECT before it resolves the name, so nothing leaves this host.
