@@ -3,7 +3,9 @@
 This file is a procedure for a coding agent. The procedure starts Yession on the machine of
 one person, for a first look. A person can also do each step by hand.
 
-[deployment/README.md](deployment/README.md) describes the deployments for a team.
+Try is one of the deployments of Yession.
+[The deployment guide](https://github.com/trinketworks/yession/blob/master/docs/deployment/README.md)
+compares it with the deployments for a team.
 
 Status: we ran stage 1 on Linux x64 with release `16.12.4-beta.1`, without the sign-in to
 Claude. We did not yet run it on macOS or on WSL. We ran stage 2 as far as the clone of the
@@ -35,8 +37,9 @@ runs in a session then runs as the person, with the files and the network of the
 Your own coding agent has the same access.
 
 Yession confines commands by default. The confinement needs tools that a first look must
-not have to install. [deployment/sandboxes.md](deployment/sandboxes.md) lists the
-backends.
+not have to install.
+[sandboxes.md](https://github.com/trinketworks/yession/blob/master/docs/deployment/sandboxes.md)
+lists the backends.
 
 ## Stage 1: a session on this machine
 
@@ -254,7 +257,8 @@ A push or a pull request needs a GitHub sign-in. Tell the person to do these ste
 2. Select **use a token instead**, and paste a personal access token.
 
 This procedure registers no GitHub App, so **Connect GitHub** has no application to sign in
-with. [deployment/github.md](deployment/github.md) describes the GitHub App.
+with. [github.md](https://github.com/trinketworks/yession/blob/master/docs/deployment/github.md)
+describes the GitHub App.
 
 ## Stop and delete
 
@@ -279,5 +283,6 @@ with. [deployment/github.md](deployment/github.md) describes the GitHub App.
 ## Next
 
 A second person on a different machine needs a deployment that knows who each person is.
-[deployment/tailscale.md](deployment/tailscale.md) describes one on Tailscale. There, each person
-connects their own Claude account, and a turn runs on the account of the person who asked.
+[tailscale.md](https://github.com/trinketworks/yession/blob/master/docs/deployment/tailscale.md)
+describes one on Tailscale. There, each person connects their own Claude account, and a turn
+runs on the account of the person who asked.

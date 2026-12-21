@@ -3,7 +3,8 @@ name: pages
 # The landing page at yession.dev, published from master.
 #
 # A thin wrapper over the `site` verb (`Target.Site` in tasks.fsx), which writes the whole site
-# into `dist/site`: the page, its stylesheet and its program, and `try.md` copied from docs/.
+# into `dist/site`: the page, its stylesheet and its program, and `try.md` copied from
+# docs/deployment/.
 # This file adds nothing to that build. It uploads the directory and asks Pages to serve it.
 #
 # In its own file, and not a job of release.yml, because the page is not part of a release. A

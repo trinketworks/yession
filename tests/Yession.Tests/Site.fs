@@ -6,7 +6,9 @@ module Yession.Tests.Site
 // two can be read against each other without building anything: an address on a page, or in
 // the stylesheet, is either a path of the site or a broken link a visitor finds. The same goes
 // for the prompt, the one thing the page asks a visitor to copy: it sends their agent to an
-// address, and that address has to be a file the site serves.
+// address, and that address has to be a file the site serves. The site serves a copied
+// document at another path than the repository holds it at, so the links in it get the same
+// rule. So does each link to a file of the repository on GitHub: a move of the file breaks it.
 //
 // The hooks are here for the same reason. The page's program finds things by attributes that
 // `Hooks.fs` names, and the page has to spell each one out, because a template takes no hole
@@ -14,7 +16,7 @@ module Yession.Tests.Site
 // nothing and says nothing.
 //
 // Nothing here reads what the page SAYS or how it looks: copy and design change, and a test
-// of either goes red on every edit. Cheap tier: it renders strings and reads three files.
+// of either goes red on every edit. Cheap tier: it renders strings and reads a few files.
 
 open Fable.Pyxpecto
 open Yession.Site
@@ -48,6 +50,26 @@ let private pathOf (address: string) : string =
 /// The offenders, for a failure to name: a rule that says only that something is wrong sends
 /// its reader to find out what.
 let private listed (items: string list) : string = String.concat "; " items
+
+/// Every address a Markdown document names as the target of a link, `[text](address)`.
+let private links (document: string) : string list =
+    System.Text.RegularExpressions.Regex.Matches (document, "\\]\\(([^)\\s]+)\\)")
+    |> Seq.map (fun found -> found.Groups.[1].Value)
+    |> List.ofSeq
+
+/// The Markdown documents the site copies: each one's path in the site, and its path in the
+/// repository.
+let private documents : (string * string) list =
+    [ for (path, source) in Files.all do
+        match source with
+        | Files.Source.Copied from when from.EndsWith ".md" -> path, from
+        | _ -> () ]
+
+/// The file of this repository that an address on GitHub names, if it names one: its path on
+/// master, without the place in it.
+let private ofRepository (address: string) : string option =
+    let prefix = Content.repository + "/blob/master/"
+    if address.StartsWith prefix then Some (address.Substring(prefix.Length).Split('#').[0]) else None
 
 /// The stylesheet as it is written, which is where its addresses are: Tailwind passes a
 /// `url()` through as it finds it (`buildAssets` in tasks.fsx says the same of the app's).
@@ -95,6 +117,44 @@ let tests =
                 (sprintf
                     "The site copies a file that does not exist (%s). `Files.all` names it by its path from the repository's root."
                     (listed missing))
+
+        // A relative link in a copied document names one file on GitHub, and another file or
+        // none where the site serves the copy. So a copied document names each file of the
+        // repository by its full address on GitHub. The next rule checks that the file exists.
+        testCase "every address a document the site copies names is a file of the site" <| fun () ->
+            if List.isEmpty documents then
+                failwith "the site copies no Markdown document, so the rule below would hold over nothing"
+            let missing =
+                [ for (path, from) in documents do
+                    for address in links (TestFiles.read from) |> List.filter own do
+                        if not (List.contains (pathOf address) Output.paths) then path + " names " + address ]
+            Expect.isEmpty
+                missing
+                (sprintf
+                    "A document the site copies names an address that is not a path in `Output.paths` (%s). The site serves the copy at another path: name the file by its address on GitHub."
+                    (listed missing))
+
+        testCase "every file of the repository that the site links to exists" <| fun () ->
+            let named =
+                [ for (name, document) in Output.pages do
+                    for address in addresses document do
+                        name, address
+                  for (path, from) in documents do
+                    for address in links (TestFiles.read from) do
+                        path, address ]
+                |> List.choose (fun (name, address) -> ofRepository address |> Option.map (fun file -> name, file))
+            if List.isEmpty named then
+                failwith "the site links to no file of the repository, so the rule below would hold over nothing"
+            let missing =
+                named
+                |> List.filter (fun (_, file) -> not (TestFiles.exists file))
+                |> List.map (fun (name, file) -> name + " links " + file)
+            Expect.isEmpty
+                missing
+                (sprintf
+                    "The site links to a file of the repository that does not exist (%s). A link names %s/blob/master/ and then the file's path from the repository's root."
+                    (listed missing)
+                    Content.repository)
 
         testCase "the prompt sends an agent to a file of the site" <| fun () ->
             let address = Content.origin + "/" + Content.tryFile

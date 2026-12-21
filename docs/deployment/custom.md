@@ -1,6 +1,6 @@
 # Your own deployment
 
-Use this page for a deployment that is not [Try](../try.md) and not
+Use this page for a deployment that is not [Try](try.md) and not
 [Tailscale](tailscale.md): for example, a different proxy that authenticates people, or a
 different network. The page says what Yession asks of each part around it. Each part links to
 its exact rules, and to the part of the Tailscale deployment that does the same work.

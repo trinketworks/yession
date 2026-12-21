@@ -12,7 +12,7 @@ Scope: the one page at yession.dev, rendered by `tools/Yession.Site`. Mode: Pers
 Audience: an engineer on a product team who uses Claude Code alone today.
 
 Job: decide in under a minute to copy one prompt into their own agent. The prompt points at
-`docs/try.md`.
+`docs/deployment/try.md`.
 
 Proof: the product itself, drawn: four private chats become one session, and the session
 shows four things it does. The picture answers no pointer, and no caption calls it a demo.

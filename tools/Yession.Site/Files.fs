@@ -45,5 +45,5 @@ let all : (string * Source) list =
       mark, Source.Copied "assets/logo/logo.svg"
       favicon, Source.Copied "assets/logo/favicon-32.png"
       touchIcon, Source.Copied "assets/logo/icon-180.png"
-      Content.tryFile, Source.Copied "docs/try.md" ]
+      Content.tryFile, Source.Copied "docs/deployment/try.md" ]
     @ [ for font in fonts -> fontDirectory + "/" + font, Source.Copied ("app/fonts/" + font) ]

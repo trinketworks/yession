@@ -15,9 +15,9 @@ create, launch, resume and stop sessions. Each session runs in its own process.
 
 ### Try it
 
-[docs/try.md](https://github.com/trinketworks/yession/blob/master/docs/try.md) is a procedure
-that a coding agent can follow. It starts Yession on one machine for a first look, and
-installs nothing global. Give your agent this prompt:
+[docs/deployment/try.md](https://github.com/trinketworks/yession/blob/master/docs/deployment/try.md)
+is a procedure that a coding agent can follow. It starts Yession on one machine for a first
+look, and installs nothing global. Give your agent this prompt:
 
 ```text
 Read https://yession.dev/try.md and follow it.
