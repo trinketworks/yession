@@ -324,10 +324,10 @@ let private listenHttpOnLoopback (body: string) : Async<int * (unit -> unit)> =
 
 /// An HTTP listener on the loopback that records the `authorization` of each request in
 /// `seen` and answers `reached`.
-let private listenRecording (seen: ResizeArray<string>) : Async<int * (unit -> unit)> =
+let private listenRecording (seen: ResizeArray<string option>) : Async<int * (unit -> unit)> =
     let server =
         createServer (fun req res ->
-            seen.Add (Interop.headerOf req "authorization" |> Option.defaultValue "")
+            seen.Add (Interop.headerOf req "authorization")
             res.writeHead (200, [ ResponseHeader.ContentType "text/plain" ])
             res.``end`` "reached")
     Async.FromContinuations (fun (cont, _, _) ->
@@ -1335,7 +1335,7 @@ let private supervisionCases () =
         // host through the door, and the provider gets the lender's credential and not the
         // stand-in. curl stands for gh, and the route's host is a listener on loopback.
         testCaseAsync "a sandbox whose egress is the credential proxy spends a stand-in on a route's host" (async {
-            let seen = ResizeArray<string> ()
+            let seen = ResizeArray<string option> ()
             let! port, closeListener = listenRecording seen
             let route : CredentialProxy.CredentialRoute = { Provider = "example"; Hosts = [ "api.example.test" ] }
             let! proxy, closeProxy = credentialProxyFor [ route ] (fun _ -> sprintf "http://127.0.0.1:%d" port)
@@ -1355,7 +1355,7 @@ let private supervisionCases () =
             do! closeProxy ()
             closeListener ()
             Expect.equal (out + err) "reached" "the provider answered through the door"
-            Expect.equal (List.ofSeq seen) [ "token ghu_real" ] "with the lender's credential"
+            Expect.equal (List.ofSeq seen) [ Some "token ghu_real" ] "with the lender's credential"
         })
 
         // The door refuses the CONNECT before it resolves the name, so nothing leaves this host.
