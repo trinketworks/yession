@@ -83,6 +83,10 @@ let written = "written"
 /// place is where the element rests and not where it is on its way.
 let measuring = "measuring"
 
+/// The custom property the program writes on the root: a hundredth of the screen's height,
+/// held still while the reader scrolls (`site.css`, `--vh`).
+let screen = "--vh"
+
 /// The custom properties the program reads: on the story, how many beats long it is, and on
 /// a thing that moves, the beat its window starts on and how many beats the window lasts.
 let beats = "--beats"

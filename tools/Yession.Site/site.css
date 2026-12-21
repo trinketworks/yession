@@ -54,6 +54,11 @@ img{display:block}
   --line:.5rem;                /* the rhythm every line box is a multiple of */
   --av:1.25rem;                /* an avatar */
   --hang:1.875rem;             /* an avatar and the space after it: how far a mark hangs left of its line */
+  /* A hundredth of the screen's height, held still. The program sets it once, and again only
+     when the width changes: a phone's toolbar comes and goes as the reader scrolls, and a
+     height that followed it would change the length of everything above the reader, and move
+     what they are reading. Without the program it is the browser's own unit. */
+  --vh:1svh;
   --ease-out:cubic-bezier(.16,1,.3,1);
   --ease-in:cubic-bezier(.7,0,.84,0);
   --ease-in-out:cubic-bezier(.65,0,.35,1);
@@ -69,11 +74,22 @@ img{display:block}
      so the prompt and its control stay in the first screen: that matters more than where a
      line ends. On a phone the floor is the size at which the question's longer line still
      fits the draft, so the question stays on its two lines. */
-  --display-1:max(min(2.5rem,(100vw - 5rem)/7.7),min(var(--measure)*.0892,11.5vh));
+  --display-1:max(min(2.5rem,(100vw - 7rem)/7.7),min(var(--measure)*.0892,11.5*var(--vh)));
   --display-2:calc(var(--display-1)*.7);
   --display-3:clamp(1.625rem,3vw,2.5rem);
 }
 @media (max-width:47.5rem){:root{--rail:1rem;--gutter:2rem;--gap:1rem;--hang:1.5rem}}
+/* A phone has no columns to fill on the right, so the text keeps as wide a margin there as
+   the gutter it has on the left, and sits in the middle of the screen. A surface reaches the
+   same distance past it on both sides. */
+@media (max-width:47.5rem){
+  :root{--measure:calc(100vw - var(--rail)*2 - var(--gutter)*2)}
+  .wrap{padding-right:var(--gutter)}
+  .bleed,.cta,.box{margin-right:calc(var(--gutter)*-1)}
+  .hero .draft{padding-right:var(--gutter)}
+  .cta{padding-right:calc(var(--gutter) - 1px)}
+  .band nav{margin-right:calc(var(--gutter)*-1)}
+}
 
 .wrap{width:min(calc(var(--column) + var(--gutter)),100% - var(--rail)*2);margin-inline:auto;padding-left:var(--gutter)}
 .cols{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));column-gap:var(--gap)}
@@ -117,21 +133,21 @@ img{display:block}
 .sel,[data-selected]{background:color-mix(in oklab,var(--c) 32%,transparent);color:inherit}
 
 /* --- The hero -------------------------------------------------------------------------- */
-.hero{position:relative;overflow:clip;min-height:calc(100svh - 3rem - 1px);display:flex;flex-direction:column;justify-content:center;padding-block:clamp(1rem,16vh - 4.5rem,5rem)}
+.hero{position:relative;overflow:clip;min-height:calc(100*var(--vh) - 3rem - 1px);display:flex;flex-direction:column;justify-content:center;padding-block:clamp(1rem,16*var(--vh) - 4.5rem,5rem)}
 .hero>.wrap{position:relative}
 .draft{background:var(--color-panel);border-top:2px solid var(--color-edge)}
 .draft.meet{border-image:linear-gradient(90deg,var(--color-blue),var(--color-green)) 1}
-.hero .draft{padding-block:clamp(1rem,min(max(3.4vw,1.5rem),4.5vh),2.5rem);padding-right:clamp(1rem,3vw,2.5rem)}
+.hero .draft{padding-block:clamp(1rem,min(max(3.4vw,1.5rem),4.5*var(--vh)),2.5rem);padding-right:clamp(1rem,3vw,2.5rem)}
 /* The question keeps the line break its copy gives it (`Content.question`). */
 .q{font:350 var(--display-1)/1.1 var(--font-human);line-height:round(nearest,1.1em,var(--line));letter-spacing:var(--tracking-display);white-space:pre-line;min-height:2lh}
-.answer{position:relative;margin-top:clamp(1.5rem,4vh,2.5rem);font:200 var(--display-2)/1.2 var(--font-ui);line-height:round(nearest,1.2em,var(--line));letter-spacing:var(--tracking-wordmark)}
+.answer{position:relative;margin-top:clamp(1.5rem,4*var(--vh),2.5rem);font:200 var(--display-2)/1.2 var(--font-ui);line-height:round(nearest,1.2em,var(--line));letter-spacing:var(--tracking-wordmark)}
 .answer h2{font:inherit;letter-spacing:inherit}
 /* A light sans sets a stem or a bowl in from the edge of its box, and at display size that
    reads as an indent. These pull a line's first letter back onto the rail (`Page.optical`). */
 .o-stem{text-indent:-.085em}
 .o-bowl{text-indent:-.055em}
 .lede{grid-column:1/span 8;font:300 clamp(1.0625rem,1.5vw,1.3125rem)/2rem var(--font-ui);color:var(--color-ink-dim);margin-top:1rem;text-wrap:pretty}
-.act{grid-column:1/span 8;margin-top:clamp(1.5rem,4vh,2.5rem)}
+.act{grid-column:1/span 8;margin-top:clamp(1.5rem,4*var(--vh),2.5rem)}
 /* The prompt a visitor copies, as an agent's own input draws one: one surface from the
    gutter's edge, a prompt mark hanging in the gutter as an avatar hangs left of its name, a
    sentence to a line on the rail, and the control that copies them inside the surface,
@@ -289,7 +305,7 @@ img{display:block}
   .people{display:flex;flex-wrap:wrap;gap:0 calc(.75rem + var(--hang))}
   .people li{min-height:1.75rem;font-size:.8125rem}
   .people .st{display:none}
-  .main{--inset:calc(var(--gutter) - 1px);--aside:0px}
+  .main{--inset:calc(var(--gutter) - 1px);--aside:calc(var(--gutter) - var(--gap))}
   .body{overflow:visible}
   .conv{position:static}
   .session .draft{min-height:4.5rem}
@@ -298,7 +314,7 @@ img{display:block}
 }
 
 /* --- What it runs on, the facts and the close ------------------------------------------- */
-.claim{padding-block:clamp(4rem,12vh,8rem) clamp(3rem,8vh,5rem)}
+.claim{padding-block:clamp(4rem,12*var(--vh),8rem) clamp(3rem,8*var(--vh),5rem)}
 .claim h2{grid-column:1/-1;font:200 var(--display-3)/1.2 var(--font-ui);line-height:round(nearest,1.2em,var(--line));letter-spacing:var(--tracking-wordmark)}
 .claim p{grid-column:1/span 8;font:300 clamp(1.0625rem,1.5vw,1.3125rem)/2rem var(--font-ui);color:var(--color-ink-dim);margin-top:1rem;text-wrap:pretty}
 @media (max-width:60rem){.claim p{grid-column:1/-1}}
@@ -314,7 +330,7 @@ img{display:block}
 .facts p{color:var(--color-ink-dim);border-top:1px solid var(--color-hair);padding-top:calc(.25rem - 1px)}
 @media (max-width:60rem){.facts>div{grid-column:span 6}}
 @media (max-width:35rem){.facts>div{grid-column:1/-1}}
-.close{padding-block:clamp(4rem,12vh,8rem);border-top:1px solid var(--color-hair)}
+.close{padding-block:clamp(4rem,12*var(--vh),8rem);border-top:1px solid var(--color-hair)}
 .close h2{font:200 var(--display-2)/1.2 var(--font-ui);line-height:round(nearest,1.2em,var(--line));letter-spacing:var(--tracking-wordmark);margin-bottom:2rem}
 .close .act{margin-top:0}
 .foot{border-top:1px solid var(--color-hair);padding-block:1.5rem 3rem;color:var(--color-ink-faint);font:400 .8125rem/1.5rem var(--font-ui);display:flex;flex-wrap:wrap;align-items:baseline;gap:.5rem 2rem}
@@ -367,7 +383,7 @@ html.moving .laser-turn{animation:laser-in 2.6s var(--ease-out) both}
 html.moving .laser-box{animation:laser-join 2.6s var(--ease-out) both}
 
 /* The story is one screen to pin it in, and then a scroll for every beat of `Page.clock`. */
-html.moving .story{--per-beat:93vh;height:calc(100vh + var(--beats,6)*var(--per-beat));padding-block:0}
+html.moving .story{--per-beat:calc(93*var(--vh));height:calc(100*var(--vh) + var(--beats,6)*var(--per-beat));padding-block:0}
 html.moving .pin{position:sticky;top:0;height:100vh;height:100svh;display:flex;flex-direction:column;justify-content:center;gap:clamp(1rem,3vh,2rem);overflow:clip;padding-block:1.5rem}
 /* The words stay for a reader who hears the page. The captions are the same words, timed. */
 html.moving .intro,html.moving .steps{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
@@ -435,7 +451,7 @@ html.measuring [data-m]{animation:none!important}
 /* Between the stacked stage and the full measure the roster has no room for a status. */
 @media (max-width:72.5rem){html.moving .people .st{display:none}}
 @media (max-width:64rem){
-  html.moving .story{--per-beat:87vh}
+  html.moving .story{--per-beat:calc(87*var(--vh))}
   html.moving .pin{gap:1rem;padding-block:1rem}
   html.moving .captions{height:9rem}
   html.moving .side .caps{display:none}

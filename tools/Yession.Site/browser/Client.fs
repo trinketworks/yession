@@ -356,10 +356,31 @@ let private follow (numbers: Followed list) (measured: unit -> unit) : unit =
     window.addEventListener ("resize", fun _ -> again ())
     window.addEventListener ("load", fun _ -> measured (); wake ())
 
+// --- The screen's height ----------------------------------------------------------------
+
+/// Hold a hundredth of the screen's height still, as the stylesheet's `--vh`. A phone's
+/// toolbar comes and goes as the reader scrolls, and the page's lengths that are shares of the
+/// screen (the story above all, six screens long) would change with it and move what the
+/// reader is looking at. So the height is taken once, and again only when the width changes,
+/// which a turn of the phone does and a toolbar does not.
+let private holdScreen () : unit =
+    let mutable width = window.innerWidth
+    let take () = setProperty (root ()) Hooks.screen ((window.innerHeight / 100.0).ToString "F3" + "px")
+    take ()
+    window.addEventListener (
+        "resize",
+        fun _ ->
+            if window.innerWidth <> width then
+                width <- window.innerWidth
+                take ()
+    )
+
 // --- Start ------------------------------------------------------------------------------
 
 /// The stylesheet's own question, asked of the browser rather than decided again here.
 let private lessMotion = "(prefers-reduced-motion: reduce)"
+
+holdScreen ()
 
 for control in within (root ()) (has Hooks.copy) do
     control.addEventListener ("click", fun _ -> copy control)
