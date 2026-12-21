@@ -44,10 +44,15 @@ module DraftInsert =
 
     /// `block` on a line of its own at the end of `existing`: straight on when the draft is
     /// empty or already stops at the start of a line, behind a line break first when it stops
-    /// mid-line.
+    /// mid-line. A draft that ends inside a block quote gets a blank line first, which closes
+    /// that quote: otherwise a quoted block would continue it.
     let blockAtEnd (block: string) (existing: string) : string =
-        let atLineStart = existing = "" || existing.EndsWith "\n"
-        existing + (if atLineStart then "" else "\n") + block + "\n"
+        let endsInQuote = existing.TrimEnd('\n').Split('\n') |> Array.last |> fun line -> line.StartsWith ">"
+        let separator =
+            if endsInQuote then (if existing.EndsWith "\n\n" then "" elif existing.EndsWith "\n" then "\n" else "\n\n")
+            elif existing = "" || existing.EndsWith "\n" then ""
+            else "\n"
+        existing + separator + block + "\n"
 
     /// Words as a Markdown block quote, one `> ` to each of their lines.
     let quote (words: string) : string =
