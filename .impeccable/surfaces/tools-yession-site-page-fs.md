@@ -103,6 +103,15 @@ paced for a reader at about 240 words a minute: the setup typed just behind the 
 for it to land, the second caret (named "teammate", the owner's word) holding the word, the
 punchline typed slower, and a beat before the answer (`Client.pace`).
 
+From an iPhone 12 mini: "Scrolling back up when passed the story makes the page jump down";
+"Spacing on the right margin on mobile is off. I think it should be roughly centred but things
+like 'today' are too far right"; and the agent-asks line "should be like asking the expert,
+like each person brings their own expertise". So the page holds the screen's height still
+(`--vh`, taken once and again only when the width changes): a toolbar that comes and goes
+no longer changes the length of the six-screen story above the reader. On a phone the text
+keeps the gutter's width as its margin on both sides, and a surface reaches past it equally
+on both.
+
 **FINISH:** "unreviewed and undocumented is unfinished; this build ends with the finish review, the verdict, DESIGN.md, and every shipping raster carrying its provenance"
 
 This surface writes no `DESIGN.md`: its world is the product's, which `docs/visual-design.md`
