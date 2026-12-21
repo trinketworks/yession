@@ -237,7 +237,7 @@ and SecretsMode =
     | RequireDurable
     /// In-memory only, even where a credential manager is available. The posture for a
     /// deployment whose credentials should not outlive the Manager — see
-    /// `docs/deployment.md` on `--auth localhost`.
+    /// `docs/deployment/authorizing.md` on `--auth localhost`.
     | ForceEphemeral
 
 module Options =

@@ -89,7 +89,7 @@ comes from the tool, and it does not say what the operator can change.
 - **A sandbox sees names in the data directory.** These are the ids of the other sessions
   and the names of the Manager's files. It reads none of them.
 - **An operator moves the data directory.** While the data directory is in a home, a
-  sandbox under the seatbelt backend does not start. [deployment.md](../deployment.md) says
-  where to put it, and what docker under Colima then needs.
+  sandbox under the seatbelt backend does not start. [seatbelt.md](../deployment/seatbelt.md)
+  says where to put it, and what docker under Colima then needs.
 - **The test is the mode.** An access control list can make a directory private while its
   mode stays open. The rule does not read the list.

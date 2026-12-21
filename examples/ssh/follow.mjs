@@ -3,7 +3,7 @@
 // does not.
 //
 // A session tells the hosts of a deployment what it has, as announcements on the Manager's
-// registry stream (docs/deployment.md, "Announcements"). A deployment often wants one process
+// registry stream (docs/deployment/addressing.md, "Announcements"). A deployment often wants one process
 // beside each such thing: a listener for each sandbox, a route for each port. This program
 // holds `/sessions/stream` open and keeps that set of processes equal to the set of
 // announcements that match.

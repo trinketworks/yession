@@ -18,7 +18,7 @@ let tryFile = "try.md"
 
 let repository = "https://github.com/trinketworks/yession"
 
-let deployment = repository + "/blob/master/docs/deployment.md"
+let deployment = repository + "/blob/master/docs/deployment/README.md"
 
 let title = "Yession. Multiplayer Claude Code."
 

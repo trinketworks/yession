@@ -1305,7 +1305,7 @@ let private shrinkwrapOf (dir: string) = Path.Combine (dir, "npm-shrinkwrap.json
 /// picks versions CI never ran, with install scripts on.
 ///
 /// Which is why the documented install is `npm ci --omit=dev` in the EXTRACTED tarball, then
-/// `npm i -g` of that directory (docs/deployment.md, "Installing a release"), and never
+/// `npm i -g` of that directory (docs/deployment/install.md, "Installing a release"), and never
 /// `npm i -g <tarball>`. npm honours a dependency's shrinkwrap only when its manifest carries
 /// `_hasShrinkwrap`, which only a registry packument sets: pacote strips `_` fields from a
 /// tarball's own package.json, so a tarball installed by path or URL floats, shrinkwrap or not.
@@ -1352,7 +1352,7 @@ let package (version: string) =
 
 // --- install-smoke: prove a clean npm install pulls the native deps and boots ----------------
 
-/// The install itself, as docs/deployment.md tells an operator to do it, retried: the tarball
+/// The install itself, as docs/deployment/install.md tells an operator to do it, retried: the tarball
 /// extracted into a directory of its own, `npm ci --omit=dev` there, and `npm i -g` of that
 /// directory into a scratch global prefix. Answers the install directory and the global `bin`.
 ///

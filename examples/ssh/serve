@@ -112,8 +112,8 @@ keys=${1:-${YESSION_SSH_AUTHORIZED_KEYS:-$here/authorized_keys}}
 #
 # Use it only when each connection to the listener comes from the part of the deployment
 # that proved the name. If another process on the host can dial the listener, that process
-# enters with a name of its choice and no key. docs/deployment.md says what the host must
-# then do.
+# enters with a name of its choice and no key. docs/deployment/tailscale.md ("Behind
+# an ingress") says what the host must then do.
 #
 # sshd accepts `none` only for an account whose password is empty. In a sandbox that runs
 # as root, this script empties the password of root (see "a sandbox that runs as root").

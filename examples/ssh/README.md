@@ -4,7 +4,8 @@ These pieces let a person connect to a sandbox of a session with a plain `ssh` c
 Remote-SSH, `scp` and `sftp` then work too. The person installs nothing.
 
 Yession holds no SSH, no tunnel and no VPN. It gives a deployment two documented facts
-([deployment.md](../../docs/deployment.md)):
+([addressing.md](../../docs/deployment/addressing.md#announcements),
+[doors.md](../../docs/deployment/doors.md)):
 
 - A session announces each sandbox that it has on the registry stream at `/sessions/stream`.
 - A session can have a door, and `yession-enter` runs one command in one sandbox through it.
@@ -103,8 +104,9 @@ node listen.mjs … --whois 'tailscale whois --json' -- /run/yession-ssh/serve -
   enters with a name of its choice and no key.
 - A listener on an address of the tailnet, with `--whois` and no `--proxy-protocol`, is
   such a deployment (Recipe B). A listener on a loopback port behind an ingress is not:
-  each process on the host can dial it. [docs/deployment.md](../../docs/deployment.md)
-  says more.
+  each process on the host can dial it.
+  [docs/deployment/tailscale.md](../../docs/deployment/tailscale.md#behind-an-ingress) says
+  more.
 - sshd accepts a login with no key only for an account that has an empty password. In a
   sandbox that runs as root, `serve` empties the password of root. Each process in the
   sandbox can then become root.
@@ -239,7 +241,7 @@ the environment (`yession-enter --offer`). A person unfolds the sandbox and copi
 Recipe B with no keys, where the tailnet policy says who can enter which sandbox. The
 operator writes a grant in the policy. The tailnet gives it to the host as an app capability
 of the peer, `listen.mjs --whois` passes it on, and the session admits an entry only by it
-([deployment.md](../../docs/deployment.md#who-may-enter-grants-in-the-claims)).
+([doors.md](../../docs/deployment/doors.md#who-may-enter-grants-in-the-claims)).
 
 The policy of the tailnet:
 

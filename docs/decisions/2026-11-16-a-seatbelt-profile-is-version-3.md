@@ -97,10 +97,11 @@ the allow has no filter, as in version 1, and GAPS.md has the limit.
 
 - **`sandbox-exec` reads a rule of an operator as version 3.** A rule with a word that
   only version 1 knows stops the start of its sandbox, and the refusal shows the word.
-  [deployment.md](../deployment.md) lists the words, each with what to write in its place.
+  [deployment/seatbelt.md](../deployment/seatbelt.md) lists the words, each with what to
+  write in its place.
 - **A sandbox has fewer operations than before.** Version 3 refuses operations that a
-  sandbox had under version 1 and that no workload needed. deployment.md lists them. An
-  operator can allow one with a rule.
+  sandbox had under version 1 and that no workload needed. deployment/seatbelt.md lists
+  them. An operator can allow one with a rule.
 - **We measured one macOS.** Nobody measured macOS 13, 14 or 15, and the default of version
   3 can leave a different set of operations open there. Each word that this decision added
   to a profile is in Apple's own profiles of macOS 12, or stands behind a guard.
@@ -109,8 +110,8 @@ the allow has no filter, as in version 1, and GAPS.md has the limit.
   at the path, no socket at another path, and no TCP listener.
 - **The order of precedence has a first rule that we did not know.** A rule that names an
   operation wins over a rule that names a family with `*`, in either order. The header of
-  `Seatbelt.fs` has the three rules, and deployment.md tells an operator which rules open
-  an environment again.
+  `Seatbelt.fs` has the three rules, and deployment/seatbelt.md tells an operator which
+  rules open an environment again.
 - **[GAPS.md](../GAPS.md) says what a sandbox still learns**: the pid and the name of each
   process, the arguments with the rule for the process list, and whether a path exists.
 

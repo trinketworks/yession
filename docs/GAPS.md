@@ -97,7 +97,7 @@ The last section holds trust boundaries as sharp as the first section's.
     The session carries and records `UserClaims` but does not display them.
 - **BYO authorization trusts plaintext headers, over a socket only the proxy opens** (Plan 07).
   `--auth trusted-headers` trusts canonical `x-yession-*` identity headers from an operator-run
-  authenticating proxy ([deployment.md](deployment.md#the-header-scheme)). The Manager serves
+  authenticating proxy ([authorizing.md](deployment/authorizing.md#the-header-scheme)). The Manager serves
   it on a unix socket and refuses a TCP port at boot (`Listener.admits`), because every local
   process, and a container that reaches the host loopback, dials a loopback port as loopback.
   The example proxy listens on a socket too, so `serve` is the only peer that can assert
@@ -160,7 +160,7 @@ The last section holds trust boundaries as sharp as the first section's.
 - **Remote WebRTC has no relay fallback** (Plan 09). Sessions are remotely reachable through an
   operator's proxy. The `/sessions/stream` registry drives the serving binding.
   `YESSION_SESSION_URL` (Plan 10) threads the public address into open links and redirect URIs
-  ([deployment.md](deployment.md#sessions) shows each shape). Two limits remain:
+  ([addressing.md](deployment/addressing.md#sessions) shows each shape). Two limits remain:
   - The data channel connects peer-to-peer on host candidates only (no STUN/TURN). Remote use
     needs a network where the session host's addresses route directly, for example a tailnet,
     verified per deployment.
@@ -184,8 +184,8 @@ The last section holds trust boundaries as sharp as the first section's.
   same unattributed subject. One Claude/GitHub connection serves every session and browser that
   reaches the Manager, and every visitor's agent turn spends it. Those visitors can already drive
   every session, so the boundary is the same. Authors stay `PeerRef`, so event ATTRIBUTION does
-  not change. [deployment.md](deployment.md#what---auth-localhost-costs-here) gives both exits
-  (`--secrets ephemeral`, `--auth trusted-headers`).
+  not change. [authorizing.md](deployment/authorizing.md#what---auth-localhost-costs-behind-a-proxy)
+  gives both exits (`--secrets ephemeral`, `--auth trusted-headers`).
 - **Under `--auth trusted-headers` every member is an operator of every session.** The rule
   establishes who the caller is. Nothing decides what they may do.
   - Holds: identity is per human, and credential custody is per human. A turn and a lent token
@@ -203,7 +203,7 @@ The last section holds trust boundaries as sharp as the first section's.
     delivery goes to every session whose filter matches (`deliver`, `app/WebhookRelay.fs`).
   - Open: a session owner, a member list the owner edits, and a policy row for the Manager
     verbs and `/authorize`. Nothing is built.
-    [deployment.md](deployment.md#what-a-tailnet-member-can-do) tells operators the model as
+    [authorizing.md](deployment/authorizing.md#what-a-member-can-do) tells operators the model as
     it is.
 - **No transport encryption guarantees beyond WebRTC/DTLS.** The Manager and every session bind
   127.0.0.1, or a unix socket under `trusted-headers`. Loopback HTTP is the RFC 8252 pattern.
@@ -306,7 +306,7 @@ The last section holds trust boundaries as sharp as the first section's.
         can see its path: the command runs as the Manager's uid, which the socket's `0660`
         admits, and it could then assert any `x-yession-user`. srt's root deny hides the path
         unless a grant names its directory or one above it. Nothing refuses such a grant yet;
-        [deployment.md](deployment.md#where-the-manager-listens) tells the operator to keep
+        [authorizing.md](deployment/authorizing.md#where-the-manager-listens) tells the operator to keep
         the socket outside every granted path and outside `--data-dir`. A guard that refuses
         a policy whose paths cover the control socket is the recorded fix.
     - **The start-up checks cannot see a granted executable that cannot RUN.** Measured: the
@@ -330,7 +330,7 @@ The last section holds trust boundaries as sharp as the first section's.
     `YESSION_SESSION_AGENT_BACKEND=srt` is the answer this wants. #364 made it the default, the
     release gate's live turn then stalled for 90 seconds, and the default went back. The gate
     now passes under `=srt`. The default stays `host` until a macOS run under `=srt` is
-    measured: the deployment in [deployment.md](deployment.md) is macOS, and every run so far
+    measured: the deployment in [nix.md](deployment/nix.md) is macOS, and every run so far
     is Linux.
     - What #373 recorded: the CLI came up FULLY (MCP server connected, tools listed, credential
       accepted, `init` emitted), then every request to `api.anthropic.com` failed in about 3ms
@@ -402,7 +402,7 @@ The last section holds trust boundaries as sharp as the first section's.
     measured macOS 13, 14 or 15, where the default of version 3 can leave a different set of
     operations open. Nobody measured Rust, Go, Python with native modules, a browser or
     the tools of Xcode. Version 3 refuses operations that a sandbox had under version 1
-    (docs/deployment.md lists them). A tool that needs one of them stops, the system log
+    (docs/deployment/seatbelt.md lists them). A tool that needs one of them stops, the system log
     names the operation, and an operator can allow it with a rule.
   - **Only work sandboxes can use it.** These are the session's own work sandbox
     (`YESSION_SESSION_WORK_BACKEND`) and a repo's `host:` sandbox
@@ -474,10 +474,10 @@ The last section holds trust boundaries as sharp as the first section's.
     access control list can close a directory whose mode is open, and the rule does not
     read the list.
   - **Nothing closes a data directory that is out of a home.** The Manager writes its files
-    with the default mode. [deployment.md](deployment.md) tells the operator to close the
+    with the default mode. [seatbelt.md](deployment/seatbelt.md) tells the operator to close the
     directory (mode 700). No check does it.
   - **The model does not read a rule that an operator wrote.** A resource can hold Seatbelt
-    rules as text (`seatbelt:`, [deployment.md](deployment.md)). `SeatbeltProfile.allows`
+    rules as text (`seatbelt:`, [seatbelt.md](deployment/seatbelt.md)). `SeatbeltProfile.allows`
     answers for the rules that a policy decides, and the kernel tier compares only those
     with the kernel. With a written rule, the kernel allows what the model says and also
     what the rule says. `SeatbeltAllow.parse` checks the shape of a rule. It stops a
@@ -583,7 +583,7 @@ The last section holds trust boundaries as sharp as the first section's.
     host. `--keystore exec:<helper>` hands the key to a helper the operator wrote, over a
     git-credential-helper protocol, so a server with a KMS, a Vault or a TPM has a durable store
     without yession knowing any of them
-    ([deployment.md](deployment.md#your-own-key-store)). The `Keyring` capability covers the
+    ([credentials.md](deployment/credentials.md#your-own-key-store)). The `Keyring` capability covers the
     real keyring in tests; `Ports` covers the helper.
   - **No AMBIENT scope.** `LocalScope` is deployment-wide but not ambient: the Manager authorizes
     it against unattributed access it recorded for that run. It holds connection credentials
@@ -1121,7 +1121,7 @@ After the fixes land, one pass rewrites it to what still reproduces.
   github.com can reach, which the loopback default is not. Accepted:
   - **Polling latency: a short interval while a suite is in flight, a longer one otherwise**
     (`PendingIntervalMs`, `SettledIntervalMs` in `app/PrWatches.fs`).
-    A declared hook endpoint with the App's webhook pointed at it (deployment.md §Webhooks) drops
+    A declared hook endpoint with the App's webhook pointed at it (deployment/webhooks.md) drops
     this to seconds. Otherwise, only an edit to those constants lowers it. The
     hosted dispatching service the ADR names as the exit does not exist.
   - **Check runs only.** Yession does not read the legacy commit-status API. A repo whose CI
@@ -1465,7 +1465,7 @@ After the fixes land, one pass rewrites it to what still reproduces.
 
 - **Node is a required runtime.** Yession ships as one npm package with two bins
   (`yession-manager`, `yession-session`). `npm ci --omit=dev` in the extracted tarball
-  (docs/deployment.md, "Installing a release") pulls the platform-native deps through npm's
+  (docs/deployment/install.md, "Installing a release") pulls the platform-native deps through npm's
   optional dependencies (`node-datachannel`'s addon AND the SDK's native `claude`),
   so after install the agent works offline. No self-contained binary exists anymore: a machine
   without Node ≥24 cannot run Yession from npm. (The Nix installable wraps `nodejs_24`, at the

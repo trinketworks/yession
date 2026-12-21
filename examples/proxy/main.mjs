@@ -2,7 +2,7 @@
 // sessions-map — the Manager's session registry, rendered into whatever your reverse proxy
 // reads, and kept there.
 //
-// A fronted deployment (docs/deployment.md §Addressing) answers for its sessions at
+// A fronted deployment (docs/deployment/addressing.md) answers for its sessions at
 // `YESSION_SESSION_URL`, a template over `{id}` and `{port}`. Something has to turn that
 // template into the proxy's own routing, and the port half changes on every launch — so it is
 // a process rather than a file somebody edits. This is that process: it holds
