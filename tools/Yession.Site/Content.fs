@@ -6,14 +6,14 @@ module Yession.Site.Content
 //
 // The people are the names a first session really shows (`PeerName` gives each browser an
 // adjective and an animal), so the session on the page is what a person sees a minute after
-// they follow docs/try.md. The work in it is invented. The page draws it as a picture: it
-// answers no pointer, and a reader who hears the page is told it is a picture.
+// they follow docs/deployment/try.md. The work in it is invented. The page draws it as a
+// picture: it answers no pointer, and a reader who hears the page is told it is a picture.
 
 /// Where the site answers.
 let origin = "https://yession.dev"
 
 /// The procedure the prompt points at, as a path of the site. `Output.files` copies
-/// docs/try.md to it, so the prompt names a file the site holds.
+/// docs/deployment/try.md to it, so the prompt names a file the site holds.
 let tryFile = "try.md"
 
 let repository = "https://github.com/trinketworks/yession"

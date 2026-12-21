@@ -46,7 +46,7 @@ Success is a team that agrees on a plan before the agent builds it.
 - Work runs in sandboxes that a repository declares in `yession.yaml`. A session clones
   repositories, and opens, watches and merges pull requests.
 - A person evaluates Yession by giving their own coding agent a prompt that points at
-  [docs/try.md](docs/try.md).
+  [docs/deployment/try.md](docs/deployment/try.md).
 
 ## Capabilities and Constraints
 
@@ -71,7 +71,8 @@ must not contradict it. Today:
 ## Evidence on Hand
 
 - The product, and pictures of a real session.
-- [docs/try.md](docs/try.md), [docs/deployment](docs/deployment/README.md) and the technical design.
+- [docs/deployment](docs/deployment/README.md), its [Try procedure](docs/deployment/try.md), and
+  the technical design.
 - A public repository, the MIT licence and the releases.
 
 There are no testimonials, customer names, benchmarks or prices. Do not invent any.

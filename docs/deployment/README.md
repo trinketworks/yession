@@ -13,7 +13,7 @@ reference page when a deployment page sends you to it.
 
 ## Choose a deployment
 
-| | [Try](../try.md) | [Tailscale](tailscale.md) | [Your own](custom.md) |
+| | [Try](try.md) | [Tailscale](tailscale.md) | [Your own](custom.md) |
 |---|---|---|---|
 | For | one person, for a first look | a team on one tailnet | a team behind a proxy of your own |
 | Who the humans are | one subject, `local`, for each visitor | each login of the tailnet | each user that your proxy asserts |
@@ -25,7 +25,7 @@ reference page when a deployment page sends you to it.
 
 ### Try
 
-[try.md](../try.md) is a procedure that a coding agent follows. A person can also do each step
+[try.md](try.md) is a procedure that a coding agent follows. A person can also do each step
 by hand. It starts the Manager on one machine, for a first look. It installs into one
 directory, and it installs no global command.
 
