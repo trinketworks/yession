@@ -1,6 +1,6 @@
 # The git sandbox has a backend of its own, and it is srt
 
-> Decided 2026-10-27 · Related: [deployment.md](../deployment.md),
+> Decided 2026-10-27 · Related: [deployment/sandboxes.md](../deployment/sandboxes.md),
 > [2026-10-27-repository-files-come-from-the-object-store.md](2026-10-27-repository-files-come-from-the-object-store.md),
 > rule 21 of [technical-design.md §5](../technical-design.md#5-architectural-invariants)
 
@@ -42,4 +42,5 @@ the weaker default win for both.
 - A smudge filter that a work sandbox plants runs with the git sandbox's reach, which the
   writing sandbox already had.
 - A host without srt's tools must set `YESSION_SESSION_GIT_BACKEND=host` too, as it must for the
-  work sandbox. That is the operator's explicit choice, and docs/deployment.md says what it costs.
+  work sandbox. That is the operator's explicit choice, and docs/deployment/sandboxes.md says
+  what it costs.

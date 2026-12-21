@@ -2,7 +2,7 @@
 // listen: a listener in front of the door of one sandbox. Each connection becomes one entry.
 //
 // `yession-enter` connects its own input and output to a command in a sandbox
-// (docs/deployment.md, "The door of a session"). A person arrives on a network connection.
+// (docs/deployment/doors.md, "The door of a session"). A person arrives on a network connection.
 // This program is the piece between the two: it accepts a connection and runs one
 // `yession-enter` with that connection as its input and output.
 //
@@ -34,7 +34,7 @@
 // app capabilities that the tailnet policy grants the peer, or `claims` in the answer of
 // another command. This program passes them, unchanged, as `yession-enter --claims`. A
 // session whose operator set `YESSION_SESSION_GRANT_CLAIM` admits the entry only by a grant
-// in them (docs/deployment.md, "Who may enter"). An answer with neither gives no claims.
+// in them (docs/deployment/doors.md, "Who may enter"). An answer with neither gives no claims.
 //
 // Node only, no dependencies.
 

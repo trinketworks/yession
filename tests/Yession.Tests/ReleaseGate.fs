@@ -624,7 +624,7 @@ let tests =
             let jobs = jobsIn "a release.yml" "jobs:\n  package-npm:\n    permissions:\n      contents: write\n"
             Expect.isNonEmpty (unexpectedWrites jobs) "a package job's `contents: write` is reported"
 
-        // What an operator checks a download against (docs/deployment.md, "Checking a release").
+        // What an operator checks a download against (docs/deployment/install.md, "Checking a release").
         testCase "the release attests its assets" <| fun () ->
             match releaseJob () with
             | None -> ()   // the population case above is what says this

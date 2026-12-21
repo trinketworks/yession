@@ -71,7 +71,7 @@ must not contradict it. Today:
 ## Evidence on Hand
 
 - The product, and pictures of a real session.
-- [docs/try.md](docs/try.md), [docs/deployment.md](docs/deployment.md) and the technical design.
+- [docs/try.md](docs/try.md), [docs/deployment](docs/deployment/README.md) and the technical design.
 - A public repository, the MIT licence and the releases.
 
 There are no testimonials, customer names, benchmarks or prices. Do not invent any.

@@ -3,7 +3,8 @@
 > Decided 2026-08-10 · Superseded in part 2026-09-14: `PeerScope` left the secrets vocabulary
 > altogether, together with the peer witnessing that served it. No deployment held an entry. ·
 > Supersedes in part: decisions 1–2 of the connections design, and peer-scoped secrets from the
-> trusted-header identity design · Related: [deployment.md](../deployment.md) `--auth localhost`,
+> trusted-header identity design · Related:
+> [deployment/authorizing.md](../deployment/authorizing.md) `--auth localhost`,
 > `--secrets`
 
 ## Context

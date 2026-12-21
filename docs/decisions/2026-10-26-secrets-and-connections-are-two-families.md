@@ -76,7 +76,7 @@ stays generic.
   too.** A Manager older than this change cannot refuse a version 2 file. It reads `entries`
   only, and its first write saves the file as version 1 with no `connections`. So roll back only
   together with a copy of `secrets.json` taken before the upgrade
-  ([deployment.md](../deployment.md#credentials)). This build and every later one refuse a file a
+  ([credentials.md](../deployment/credentials.md)). This build and every later one refuse a file a
   newer build wrote (`WrittenByNewerBuild`), as `ManagerState` does, so the hazard ends here.
   The store keeps no automatic copy in the data directory: a copy would outlive `Disconnect`,
   and a deleted credential would not be gone.

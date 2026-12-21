@@ -3,7 +3,7 @@
 > Decided 2026-08-29 · Supersedes nothing · Related:
 > [src/Yession.Domain/Webhooks.fs](../../src/Yession.Domain/Webhooks.fs) — the filter.
 > [app/WebhookRelay.fs](../../app/WebhookRelay.fs) — the endpoints and the fan-out.
-> [deployment.md](../deployment.md) §Webhooks — how an operator declares one.
+> [deployment/webhooks.md](../deployment/webhooks.md) — how an operator declares one.
 > [2026-08-27-pr-state-by-polling.md](2026-08-27-pr-state-by-polling.md) — this decision answers its
 > third reason for refusing webhooks
 

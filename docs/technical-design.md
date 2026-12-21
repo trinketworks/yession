@@ -395,7 +395,7 @@ Command-to-container encryption is designed for but not implemented yet.
 The Manager authorizes user access to a session as an OIDC provider (authorization code +
 PKCE). Each Session registers as a client with its per-launch control secret. The `--auth`
 argument selects one of three authentication strategies at Manager start: `none` (the
-default), `localhost` or `trusted-headers`. [deployment.md](deployment.md#authorizing) says
+default), `localhost` or `trusted-headers`. [authorizing.md](deployment/authorizing.md) says
 what each one does. `localhost` matches this threat model. Under `trusted-headers`, the
 operator's authenticating proxy must be the only non-local path in, and it must strip the
 `x-yession-*` headers from client requests. Further schemes are strategy swaps, not
@@ -499,7 +499,7 @@ that runs the session, and holds only `entrypoint`. A repo's sandbox must name o
 two. The session refuses a sandbox that names both, and a repo's sandbox that names none.
 
 A file does not name what confines a `host:` sandbox. The operator names that backend
-(`YESSION_SESSION_REPO_BACKEND`, [deployment.md](deployment.md)). Seatbelt on a Mac and
+(`YESSION_SESSION_REPO_BACKEND`, [sandboxes.md](deployment/sandboxes.md#a-repos-host-sandbox)). Seatbelt on a Mac and
 bubblewrap on Linux are mechanism. A file that named one would work on one kind of host
 only. A host whose operator named no backend refuses a repo's `host:` sandbox. `SandboxBody`
 in `src/Yession.Domain/Config.fs` holds the rule for a third body.

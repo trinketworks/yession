@@ -38,7 +38,7 @@ yession-manager
 ```
 
 The directory is the install, and the global commands link into it. `npm ci` installs the
-dependency versions the release was tested with. [docs/deployment.md](docs/deployment.md#installing-a-release)
+dependency versions the release was tested with. [docs/deployment/install.md](docs/deployment/install.md#installing-a-release)
 says how to check the download first, and why the install takes these steps.
 
 ### Install with Nix
@@ -67,8 +67,9 @@ yession-manager --auth trusted-headers \
   --socket /var/lib/yession/manager.sock         # only the proxy opens it; or --auth localhost on one machine
 ```
 
-[docs/deployment.md](https://github.com/trinketworks/yession/blob/master/docs/deployment.md)
-has the trust rules, the header scheme and a worked Tailscale binding.
+[docs/deployment](https://github.com/trinketworks/yession/blob/master/docs/deployment/README.md)
+helps you choose a deployment, and has the trust rules, the header scheme and a worked
+Tailscale binding.
 
 `yession-manager --version` and `yession-session --version` print the build. Every green
 push to master publishes `1.0.0-beta.<n>`.

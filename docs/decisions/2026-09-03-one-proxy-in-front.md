@@ -1,8 +1,8 @@
 # One reverse proxy in front, and the map that feeds it
 
 > Decided 2026-09-03 · Supersedes the per-session `tailscale serve --set-path` binding that
-> `deployment.md` §Tailscale used to prescribe · Related: [deployment.md](../deployment.md)
-> §Tailscale, [examples/proxy](../../examples/proxy),
+> `deployment.md` §Tailscale used to prescribe · Related:
+> [deployment/tailscale.md](../deployment/tailscale.md), [examples/proxy](../../examples/proxy),
 > [2026-08-28-deployment-fronts-everything-or-nothing.md](2026-08-28-deployment-fronts-everything-or-nothing.md)
 
 ## Context
@@ -50,8 +50,9 @@ For a proxy to front Yession, it needs:
 4. Loopback callers inside that boundary (the map, a health check, a tracker) assert a subject of
    their own on management routes. The gate is the same for them.
 
-[deployment.md](../deployment.md) §Tailscale describes what the example implements, for a deployment
-on another proxy.
+[deployment/tailscale.md](../deployment/tailscale.md) describes what the example implements.
+[deployment/custom.md](../deployment/custom.md) describes the same parts for a deployment on
+another proxy.
 
 ## Alternatives rejected
 

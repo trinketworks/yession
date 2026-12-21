@@ -78,7 +78,7 @@ sandboxes:
       # standard values are the ones this repo wants.
       #
       # The pool cgroup that holds every session's containers is the operator's to name
-      # (`cgroup_parent` in the operator profile, docs/deployment.md), not this file's.
+      # (`cgroup_parent` in the operator profile, docs/deployment/resources.md), not this file's.
       mem_limit: 5g
     # Wishes, not needs. `github` is the operator's GitHub connection, so `git push` works
     # from a terminal where one is offered. Where the operator offers a warm nix store

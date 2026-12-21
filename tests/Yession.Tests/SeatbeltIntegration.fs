@@ -1068,8 +1068,8 @@ kill('TERM', $pid);"""
 
         // Two rules of an operator that DO open the environment again, pinned as what the
         // kernel does. Between two rules that both have a filter, or that both have none, the
-        // later rule wins, and a rule of an operator comes after the head. docs/deployment.md
-        // tells an operator what these two rules give a sandbox.
+        // later rule wins, and a rule of an operator comes after the head.
+        // docs/deployment/seatbelt.md tells an operator what these two rules give a sandbox.
         testCaseAsync "a rule that allows process information with no filter opens the environment of a process outside the sandbox" (async {
             let rule = SeatbeltAllow.parse "(allow process-info*)" |> expect
             let! read, err = withOutside "outside" (readsUnder { policyIn (freshDir ()) with SeatbeltRules = [ rule ] })

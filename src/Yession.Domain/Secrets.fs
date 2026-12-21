@@ -33,7 +33,7 @@ type SecretScope =
     /// Its reach IS the whole deployment, and that is the honest reading of the trust rule
     /// behind it: anyone who can reach a `localhost` Manager can already manage every
     /// session on it. Under an attributed strategy no launch is ever granted this, so
-    /// nothing can read it. See `docs/deployment.md` on what `--auth localhost` costs.
+    /// nothing can read it. See `docs/deployment/authorizing.md` on what `--auth localhost` costs.
     | LocalScope
 
 module SecretScope =

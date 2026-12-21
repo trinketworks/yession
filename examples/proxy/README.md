@@ -6,7 +6,7 @@ identity that the caller's authenticator established arrives at the Manager as t
 `x-yession-*` headers that it reads.
 
 Nothing here knows about Yession beyond two documented facts
-([deployment.md](../../docs/deployment.md)): the registry stream at `/sessions/stream`, and the
+([addressing.md](../../docs/deployment/addressing.md)): the registry stream at `/sessions/stream`, and the
 two placeholders, `{id}` and `{port}`, that a session template uses. A deployment in another
 environment keeps `main.mjs` and swaps the Caddyfile.
 
@@ -87,7 +87,7 @@ sudo tailscale serve --bg --https=8321 --accept-app-caps=example.com/cap/yession
 ```
 
 Tailscale 1.98.9 and later run a socket target only from a root `serve`, and the sandboxed
-macOS app cannot dial one. [deployment.md](../../docs/deployment.md#authorizing-1) gives both
+macOS app cannot dial one. [tailscale.md](../../docs/deployment/tailscale.md#authorizing) gives both
 constraints and the alternative for a host that keeps the sandboxed app.
 
 A proxy that does not watch its own config needs `--reload '<command>'` on `main.mjs`.
@@ -99,14 +99,14 @@ The rules that this example follows are written down once, next to what they gov
 
 - **The map is level-based, and each kind of silence from the stream means something
   different.** The header comment of [main.mjs](main.mjs) states the reasons.
-  [deployment.md](../../docs/deployment.md#keeping-the-session-routes-in-step) gives the three
-  rules for any reconciler.
+  [addressing.md](../../docs/deployment/addressing.md#keeping-the-session-routes-in-step) gives
+  the three rules for any reconciler.
 - **The identity translation has one home, and an ordering trap.** The comments in
   [caddy/Caddyfile](caddy/Caddyfile) explain both.
-  [deployment.md](../../docs/deployment.md#tailscale) describes the translation for a
+  [custom.md](../../docs/deployment/custom.md) describes the translation for a
   deployment on another proxy. It also states that sessions get no identity.
 
-[deployment.md](../../docs/deployment.md#tailscale) records the verification against a live
+[tailscale.md](../../docs/deployment/tailscale.md#authorizing) records the verification against a live
 tailnet. Two suites re-verify the Caddy half on every pull request, against whichever Caddy
 the dev shell pins. `tests/Yession.Tests/ProxyMap.fs` drives `main.mjs` against a real Manager
 and a real session. The fronted case in `tests/Yession.Tests/Browser.fs` runs this Caddyfile

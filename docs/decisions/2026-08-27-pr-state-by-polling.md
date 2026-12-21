@@ -4,7 +4,7 @@
 > the poll, the verbs and the query. [app/GitHubPrs.fs](../../app/GitHubPrs.fs) — the two endpoints
 > behind them. [src/Yession.Domain/PrFacts.fs](../../src/Yession.Domain/PrFacts.fs) — the
 > vocabulary. [src/Yession.Domain/PrWatches.fs](../../src/Yession.Domain/PrWatches.fs) — the durable
-> baseline. [deployment.md](../deployment.md) §GitHub — how an operator registers the App
+> baseline. [deployment/github.md](../deployment/github.md) — how an operator registers the App
 
 ## Context
 
@@ -77,7 +77,7 @@ not the fallback. The Manager has since answered the third (see below).
   that you do not administer. There, `POST /repos/{o}/{r}/hooks` is simply refused. A feature that
   works only on repos you own is not the feature.
 - **Inbound delivery needs a deployment that GitHub can reach.** The zero-configuration deployment
-  is loopback (`http://127.0.0.1:{port}`, see deployment.md §Addressing), and github.com cannot POST
+  is loopback (`http://127.0.0.1:{port}`, see deployment/addressing.md), and github.com cannot POST
   to it. Webhooks would have served the fronted deployments and silently not the default one.
 - **It would have put GitHub in the Manager.** Only the Manager has a stable public origin, so
   ingress would have landed there. The Manager is the one component that has never learned which

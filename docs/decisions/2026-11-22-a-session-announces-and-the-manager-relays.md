@@ -73,6 +73,6 @@ operator's resources that the sandbox holds on this host.
 - Each change of a set sends a whole frame to each subscriber. A session sends a set only when
   the set changed.
 - A reader must ignore a kind that it does not know, and a field of `data` that it does not
-  know. The section "The registry stream" of `docs/deployment.md` gives the rules.
+  know. The section "The registry stream" of `docs/deployment/addressing.md` gives the rules.
 - A session sends its set on a best-effort call, as it sends its standings. When the call
   fails, the stream keeps the last set until the next change.

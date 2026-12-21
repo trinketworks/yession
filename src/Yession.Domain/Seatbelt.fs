@@ -54,12 +54,12 @@ namespace Yession.Domain.Sandboxes
 // `(target pgrp)`, such a rule opens each process in the process group of the command, and
 // a process outside the sandbox can be one of them. The second is an allow of `sysctl-read`
 // with a filter that covers `kern.procargs`. The operator answers for such a rule, as for
-// each rule that it writes, and docs/deployment.md names these two.
+// each rule that it writes, and docs/deployment/seatbelt.md names these two.
 //
 // An operator writes a rule in version 3 too, because one profile has one version.
 // `sandbox-exec` does not know some words of version 1: the operations `ipc-posix-shm`,
 // `ipc-posix-sem` and `iokit-open`, and the filter `unix-socket`. A rule with such a word
-// stops the start of its sandbox. docs/deployment.md gives the word of version 3 for each.
+// stops the start of its sandbox. docs/deployment/seatbelt.md gives the word of version 3 for each.
 //
 // The rules come from two places, and the two stay apart. `essentials` is what any process
 // needs before it can run at all (fork, a few Mach services, the sysctls a runtime reads at

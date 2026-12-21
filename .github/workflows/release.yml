@@ -2,7 +2,7 @@ name: release
 
 # Trunk-based delivery: master is always production. Every push to master runs the full
 # verification gate and, when green, publishes a GitHub release with the npm package
-# tarball (extract it, `npm ci --omit=dev`, `npm i -g` the directory: docs/deployment.md; npm
+# tarball (extract it, `npm ci --omit=dev`, `npm i -g` the directory: docs/deployment/install.md; npm
 # pulls the platform-native deps on install). Versions are
 # continuous delivery — 1.0.0-beta.<n>, auto-incrementing — with the major/minor/patch
 # triple moved by a `+semver:` marker in a commit message. The policy lives in tasks.fsx.
@@ -399,7 +399,7 @@ jobs:
           name: bench
           path: dist
       # A checksum for every asset the release publishes, published beside them, so an operator
-      # can check a download with `sha256sum -c` (docs/deployment.md, "Checking a release").
+      # can check a download with `sha256sum -c` (docs/deployment/install.md, "Checking a release").
       # Over the same list as `files` below, and a pattern that matched nothing is skipped
       # rather than listed, as action-gh-release skips it.
       - name: Checksum the release assets
@@ -414,7 +414,7 @@ jobs:
           cat SHA256SUMS
       # Signed build provenance for the tarball and the checksums: which workflow, on which commit
       # of this repository, made these bytes. `gh attestation verify` checks it
-      # (docs/deployment.md, "Checking a release"). The chart is a picture and is left out; the
+      # (docs/deployment/install.md, "Checking a release"). The chart is a picture and is left out; the
       # checksums cover it.
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:

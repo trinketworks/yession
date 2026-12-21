@@ -1,7 +1,7 @@
 # Keeping a shared Nix store bounded
 
 This example has a `pin` and a `sweep` for the warm store that an operator shares between
-sandboxes ([deployment.md](../../docs/deployment.md#keeping-the-warm-store-bounded)). The warm
+sandboxes ([resources.md](../../docs/deployment/resources.md#keeping-the-warm-store-bounded)). The warm
 store is the volume mounted at `/nix`. Every sandbox builds into it, so the next session starts
 warm. Nothing else ever collects it.
 

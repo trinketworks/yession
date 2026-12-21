@@ -3,7 +3,7 @@
 > Decided 2026-08-28 · Supersedes the `ManagerOnly` shape, which served the remote management of
 > Plan 07 and stayed through Plan 09. Related:
 > [src/Yession.Domain/PublicAccess.fs](../../src/Yession.Domain/PublicAccess.fs),
-> [deployment.md](../deployment.md) §Addressing,
+> [deployment/addressing.md](../deployment/addressing.md),
 > [2026-08-27-pr-state-by-polling.md](2026-08-27-pr-state-by-polling.md) — whose webhook reasoning
 > leaned on the deleted shape
 
