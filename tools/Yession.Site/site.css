@@ -78,7 +78,12 @@ img{display:block}
   --display-2:calc(var(--display-1)*.7);
   --display-3:clamp(1.625rem,3vw,2.5rem);
 }
-@media (max-width:47.5rem){:root{--rail:1rem;--gutter:2rem;--gap:1rem;--hang:1.5rem}}
+/* A phone keeps the text 3rem in from each edge. A surface reaches nearly to the edge (the
+   rail is half a rem), so that a mark hanging left of a line inside one (an avatar, the
+   agent's diamond, the bar of a question) stands a clear rem inside its border rather than
+   against it. A mark that hangs on the page itself stands half a rem in from the rail, a rem
+   from the screen's edge. */
+@media (max-width:47.5rem){:root{--rail:.5rem;--gutter:2.5rem;--gap:1rem;--hang:1.5rem}}
 /* A phone has no columns to fill on the right, so the text keeps as wide a margin there as
    the gutter it has on the left, and sits in the middle of the screen. A surface reaches the
    same distance past it on both sides. */
@@ -88,7 +93,7 @@ img{display:block}
   .bleed,.cta,.box{margin-right:calc(var(--gutter)*-1)}
   .hero .draft{padding-right:var(--gutter)}
   .cta{padding-right:calc(var(--gutter) - 1px)}
-  .band nav{margin-right:calc(var(--gutter)*-1)}
+  .band nav{margin-right:calc(.5rem - var(--gutter))}
 }
 
 .wrap{width:min(calc(var(--column) + var(--gutter)),100% - var(--rail)*2);margin-inline:auto;padding-left:var(--gutter)}
@@ -98,6 +103,7 @@ img{display:block}
 /* A mark in the gutter. It sits in a line of its own text, so it stands on that line's
    baseline whatever the size. */
 .hang{position:absolute;left:calc(var(--gutter)*-1)}
+@media (max-width:47.5rem){.hang{left:calc(.5rem - var(--gutter))}}
 
 .caps{font:600 .6875rem/1rem var(--font-ui);letter-spacing:var(--tracking-caps);text-transform:uppercase}
 .dim{color:var(--color-ink-dim)}
@@ -112,7 +118,7 @@ img{display:block}
 .band nav a:hover{color:var(--color-ink)}
 /* A bare link grows its hit area to the touch target and nothing else: the band keeps its height. */
 .band nav a,.foot nav a{padding-block:.625rem;margin-block:-.625rem}
-@media (max-width:47.5rem){.band nav{gap:1.25rem}.band nav .wide{display:none}.band .hang{width:1.5rem;height:1.5rem}}
+@media (max-width:47.5rem){.band nav{gap:1.25rem}.band nav .wide{display:none}.band .hang{left:.5rem;width:1.5rem;height:1.5rem}}
 
 /* --- People and the agent --------------------------------------------------------------- */
 .av{width:var(--av);height:var(--av);display:grid;grid-template-columns:1fr 1fr;flex:none;--c:var(--color-person-1)}
@@ -264,6 +270,9 @@ img{display:block}
 .msg>p b{font-weight:400;color:var(--c)}
 /* A question is a surface: it starts where the avatar hangs, and its words are on the line. */
 .asks{margin:.5rem 0 0 calc(var(--hang)*-1);background:var(--color-panel);border-left:2px solid var(--color-blue);padding:.75rem 1rem 1rem calc(var(--hang) - 2px)}
+/* On a phone, a question reaches as far past its words on the right as its bar does on the
+   left, so the card stands the same distance inside the session on both sides. */
+@media (max-width:47.5rem){.asks{margin-right:calc(var(--hang)*-1)}}
 .asks .q2{font:300 1.3125rem/1.75rem var(--font-ui)}
 .asks .opts{display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.5rem}
 .asks .opt{border:1px solid var(--color-edge);padding:calc(.25rem - 1px) .75rem;font:400 .8125rem/1.5rem var(--font-ui)}

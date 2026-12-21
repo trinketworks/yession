@@ -112,6 +112,13 @@ no longer changes the length of the six-screen story above the reader. On a phon
 keeps the gutter's width as its margin on both sides, and a surface reaches past it equally
 on both.
 
+Then a screenshot at about 690 px with the first avatar circled against the session's left
+border, and the slack on its right circled: a mark hung 8 px inside its surface. So on a phone
+the rail is half a rem and the gutter two and a half: the text stays 3 rem from each edge, a
+surface reaches to half a rem from it, every mark hanging inside a surface stands a rem in
+from the border, and a mark on the page itself a rem from the screen's edge. A question card
+reaches as far right of its words as its bar does left of them.
+
 **FINISH:** "unreviewed and undocumented is unfinished; this build ends with the finish review, the verdict, DESIGN.md, and every shipping raster carrying its provenance"
 
 This surface writes no `DESIGN.md`: its world is the product's, which `docs/visual-design.md`
