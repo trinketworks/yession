@@ -92,6 +92,19 @@ module IdTokenAttribution =
 
 module Wire =
 
+    /// The one JWS algorithm this provider signs with, and so the one its discovery document
+    /// advertises and its key set publishes. RS256 is the one algorithm that every common
+    /// relying party accepts: AWS STS takes RS and ES only, Entra takes RS256 only, and GCP,
+    /// Vault and Kubernetes all take it. A relying party that this repository never sees
+    /// reads it, so it is spelled once, here.
+    [<Literal>]
+    let signingAlgorithm = "RS256"
+
+    /// The claims a token from this provider can carry, as discovery lists them
+    /// (`claims_supported`). AWS refuses a provider whose document leaves the list out.
+    let claimsSupported =
+        [ "iss"; "sub"; "aud"; "iat"; "exp"; "name"; "email"; "picture"; "yession_attribution" ]
+
     /// A parameter written only when it has a value: OMITTED otherwise rather than written
     /// `null`, which a reader is entitled to treat as a value.
     let private optional (name: string) (value: string option) =
@@ -118,9 +131,14 @@ module Wire =
                   RegisterClientResponse.ClientSecret = get.Required.Field "clientSecret" Decode.string
                   RegisterClientResponse.Issuer = get.Required.Field "issuer" Decode.string }) }
 
-    /// The discovery document. Encoding also asserts what the provider supports —
-    /// `code` + PKCE `S256` + `EdDSA`, nothing else — per OIDC Discovery §3; the decoder
-    /// reads only what the RP config needs.
+    /// The discovery document. Encoding also asserts what the provider supports, per OIDC
+    /// Discovery §3: the `code` flow, PKCE `S256` and `signingAlgorithm`. The decoder reads
+    /// only what the RP config needs.
+    ///
+    /// One value is listed that the provider does not serve: the `id_token` response type.
+    /// AWS's list of required fields names it, and `/authorize` still refuses it
+    /// (`unsupported_response_type`). A provider that a cloud cannot register is of no use
+    /// to a workload, and the cost of the extra word is nothing.
     let discovery : Codec<Discovery> =
         { Encode =
             fun (d: Discovery) ->
@@ -129,10 +147,11 @@ module Wire =
                       "authorization_endpoint", Encode.string d.AuthorizationEndpoint
                       "token_endpoint", Encode.string d.TokenEndpoint
                       "jwks_uri", Encode.string d.JwksUri
-                      "response_types_supported", Encode.list [ Encode.string "code" ]
+                      "response_types_supported", Encode.list [ Encode.string "code"; Encode.string "id_token" ]
                       "grant_types_supported", Encode.list [ Encode.string "authorization_code" ]
                       "code_challenge_methods_supported", Encode.list [ Encode.string "S256" ]
-                      "id_token_signing_alg_values_supported", Encode.list [ Encode.string "EdDSA" ]
+                      "id_token_signing_alg_values_supported", Encode.list [ Encode.string signingAlgorithm ]
+                      "claims_supported", claimsSupported |> List.map Encode.string |> Encode.list
                       "subject_types_supported", Encode.list [ Encode.string "public" ]
                       "scopes_supported", Encode.list [ Encode.string "openid" ]
                       "token_endpoint_auth_methods_supported", Encode.list [ Encode.string "client_secret_post" ] ]

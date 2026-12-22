@@ -363,7 +363,7 @@ let private wireTests =
                 "the parameters this key does not have are absent, not null"
 
         testCase "a key set round-trips every parameter a key type can carry" <| fun () ->
-            // Ed25519 is what this Manager signs with, but the shape is RFC 7517's and an
+            // RSA is what this Manager signs with, but the shape is RFC 7517's and an
             // EC or RSA key fills different parameters — the decoder reads whichever the
             // encoder wrote.
             let document =
@@ -392,7 +392,9 @@ let private wireTests =
                   "\"response_types_supported\""; "\"subject_types_supported\""; "\"id_token_signing_alg_values_supported\"" ] do
                 Expect.isTrue (json.Contains required) (sprintf "%s is REQUIRED by OIDC Discovery §3" required)
             Expect.isTrue (json.Contains "\"S256\"") "PKCE S256 is advertised"
-            Expect.isTrue (json.Contains "\"EdDSA\"") "the signing alg is advertised"
+            Expect.isTrue (json.Contains "\"RS256\"") "the signing alg is advertised"
+            Expect.isTrue (json.Contains "\"claims_supported\"") "the claims are listed (AWS requires the list)"
+            Expect.isTrue (json.Contains "\"id_token\"") "the id_token response type is listed (AWS requires it)"
             Expect.isFalse (json.Contains "\"plain\"") "the plain PKCE method is NOT advertised"
 
         testCase "each ID-token attribution reads back as the one written" <| fun () ->
@@ -473,7 +475,7 @@ let private keyTests =
         testCaseAsync "a jose keypair generated extractable=false refuses to export its private half" <|
             async {
                 let! keys =
-                    Fable.Jose.generateKeyPair "EdDSA" (jsOptions<Fable.Jose.GenerateKeyPairOptions> (fun o -> o.extractable <- false))
+                    Fable.Jose.generateKeyPair Wire.signingAlgorithm (jsOptions<Fable.Jose.GenerateKeyPairOptions> (fun o -> o.extractable <- false))
                     |> Interop.awaitPromise
                 Expect.isFalse keys.privateKey.extractable "the private key is non-extractable"
                 let! publicRefused = refuses (fun () -> Fable.Jose.exportJWK keys.publicKey)
@@ -527,8 +529,9 @@ let private opTests =
                 let! jwks = OidcHttp.getWithJar jar decoded.JwksUri
                 let published = Wire.fromString Wire.jwks jwks.Body |> expect
                 let signing = List.exactlyOne published.Keys
-                Expect.equal (signing.Kty, signing.Crv, signing.Alg) ("OKP", Some "Ed25519", "EdDSA") "an Ed25519 public JWK"
-                Expect.isSome signing.X "carrying the public parameter a verifier needs"
+                Expect.equal (signing.Kty, signing.Crv, signing.Alg) ("RSA", None, "RS256") "an RSA public JWK"
+                Expect.isSome signing.N "carrying the modulus a verifier needs"
+                Expect.equal signing.Kid.Length 43 "named by its RFC 7638 thumbprint (SHA-256, base64url)"
                 Expect.isFalse (jwks.Body.Contains "\"d\"") "the private key parameter must NEVER appear"
 
                 let authorizeUrl () =

@@ -44,7 +44,7 @@ let private jwksJson (publicJwk: Fable.Jose.Jwk) (kid: string) : string =
                 JwksKey.N = publicJwk.n
                 JwksKey.E = publicJwk.e
                 JwksKey.Kid = kid
-                JwksKey.Alg = "EdDSA"
+                JwksKey.Alg = Wire.signingAlgorithm
                 JwksKey.Use = "sig" } ] }
 
 let private respond (res: ServerResponse) (status: int) (contentType: string) (body: string) =
@@ -77,12 +77,17 @@ let create
     (onTokenIssued: string -> SessionId -> UserId -> UserClaims option -> unit)
     : Async<Provider> =
     async {
-        // Ed25519 via WebCrypto; the `false` here is the non-extractability invariant.
+        // RSA via WebCrypto; the `false` here is the non-extractability invariant.
         let! keys =
-            Fable.Jose.generateKeyPair "EdDSA" (jsOptions<Fable.Jose.GenerateKeyPairOptions> (fun o -> o.extractable <- false))
+            Fable.Jose.generateKeyPair
+                Wire.signingAlgorithm
+                (jsOptions<Fable.Jose.GenerateKeyPairOptions> (fun o -> o.extractable <- false))
             |> Interop.awaitPromise
         let! publicJwk = Fable.Jose.exportJWK keys.publicKey |> Interop.awaitPromise
-        let kid = randomSecret ()
+        // The key's thumbprint names it. A relying party that caches keys by id (AWS STS)
+        // fetches the set again for an id it has not seen, so a new key at each start is
+        // picked up with no step.
+        let! kid = Fable.Jose.calculateJwkThumbprint publicJwk |> Interop.awaitPromise
 
         let registry = ClientRegistry (randomSecret)
         let nowUnix () = System.DateTimeOffset.UtcNow.ToUnixTimeSeconds ()
@@ -172,7 +177,7 @@ let create
                                 (Fable.Jose.signJwt payload)
                                     .setProtectedHeader(
                                         jsOptions<Fable.Jose.JwsHeaderParameters> (fun h ->
-                                            h.alg <- "EdDSA"
+                                            h.alg <- Wire.signingAlgorithm
                                             h.kid <- kid))
                                     .setIssuer(issuerOf ())
                                     .setSubject(grant.Identity.Subject)
