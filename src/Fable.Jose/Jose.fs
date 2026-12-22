@@ -29,7 +29,8 @@ type GenerateKeyPairOptions =
     /// relies on; the public key stays exportable regardless (it must be, for JWKS).
     abstract extractable : bool with get, set
 
-/// Generate a keypair for the given JWS algorithm (e.g. "EdDSA" → Ed25519).
+/// Generate a keypair for the given JWS algorithm (e.g. "RS256" → RSASSA-PKCS1-v1_5 with a
+/// 2048-bit modulus, jose's default).
 [<Import("generateKeyPair", "jose")>]
 let generateKeyPair (alg: string) (options: GenerateKeyPairOptions) : JS.Promise<KeyPair> = jsNative
 
@@ -51,6 +52,11 @@ type [<AllowNullLiteral>] Jwk =
 /// invariant the provider relies on (only the public key can ever reach `/jwks`).
 [<Import("exportJWK", "jose")>]
 let exportJWK (key: CryptoKey) : JS.Promise<Jwk> = jsNative
+
+/// The RFC 7638 thumbprint of a public key (SHA-256, base64url): an id that names the key's
+/// parameters, so two publishers of one key give it one id.
+[<Import("calculateJwkThumbprint", "jose")>]
+let calculateJwkThumbprint (jwk: Jwk) : JS.Promise<string> = jsNative
 
 /// The claims a token is started with, before the builder's setters add the registered
 /// ones (`iss`, `sub`, `aud`, `iat`, `exp`). Opaque: which claims those are is the issuer's
