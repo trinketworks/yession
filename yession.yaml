@@ -92,11 +92,7 @@ sandboxes:
     # serves one connection, the keys that can log in, and the capabilities that sshd needs
     # in a container that runs as root. The dev shell brings sshd itself (devenv.nix).
     # Nothing listens in the container, and where nobody offers the name, nothing changes.
-    #
-    # `aws-read` is a wish too. Where the operator offers it, the sandbox holds a token
-    # that names this repository. The AWS tools exchange the token for the credentials of
-    # a role that trusts this repository (docs/deployment/resources/aws.md).
-    wants: [ github, nix-container-store, remote-ssh, aws-read ]
+    wants: [ github, nix-container-store, remote-ssh ]
 
     # Which nix features this repo's build needs, plus where its artifacts substitute
     # from. In the container this is the whole nix configuration the devshell sees —
