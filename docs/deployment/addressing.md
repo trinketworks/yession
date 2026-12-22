@@ -27,6 +27,28 @@ the origin. It must also resolve **from this host**. Every session runs OIDC dis
 and token requests against it at boot, and refuses to half-start if it cannot. Split-horizon
 DNS or a proxy on an external interface only fails registration.
 
+## The issuer
+
+The Manager's origin is its OIDC issuer by default. A relying party outside the deployment,
+such as a cloud's token service, must fetch the issuer's discovery document and keys from the
+public internet. Do not make the Manager's own origin public for that. Its routes trust the
+headers of the proxy ([authorizing.md](authorizing.md#where-the-manager-listens)).
+
+Publish the issuer apart instead, with two options:
+
+- `--issuer <url>` is the issuer's identifier: an `https://` origin, with no path. Use no
+  port. AWS accepts no port in a provider URL.
+- `--issuer-socket <path>` is a second listener. It answers `GET` and `HEAD` of
+  `/.well-known/openid-configuration` and `/jwks`, and 404 for everything else. It believes
+  no header.
+
+Each option needs the other. Map the issuer's origin to the socket, and to nothing else.
+People still sign in at the Manager's origin: the discovery document names it for
+`/authorize` and `/token`. The Manager's own origin stops serving the two documents, so one
+address answers for the issuer. A session takes the issuer from its registration, so the
+issuer must resolve from this host too. [tailscale.md](tailscale.md#a-public-issuer) does
+this with Funnel.
+
 ## Sessions
 
 The URL is a template over `{id}` (the session id) and `{port}` (its OS-assigned port), which

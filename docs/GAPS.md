@@ -214,6 +214,12 @@ The last section holds trust boundaries as sharp as the first section's.
   tailnet reaches them there. A capability minted per sandbox admits a request. The headers of
   `app/GitGateway.fs` and `app/CredentialProxy.fs` say why. Nothing here is LAN-safe without
   the operator's proxy in front.
+- **A published issuer shows a little of the deployment.** Under `--issuer`, the issuer
+  socket serves two documents to anyone the operator's front admits
+  ([addressing.md](deployment/addressing.md#the-issuer)). They hold the signing key's public
+  half, and the URLs of `/authorize` and `/token`, which name the Manager's own address and
+  port. Nothing there signs anybody in: those URLs answer only where the Manager's own front
+  admits. The key changes at each start (the per-boot key).
 - **The Manager and Process read plaintext**, per the stated Phase 1–2 threat model. The design
   allows command-to-container encryption, but no code does it yet.
 - **The authentication strategy gates the management UI** (Plan 07). A `Denied` outcome is a 401

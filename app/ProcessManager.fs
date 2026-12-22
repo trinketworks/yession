@@ -149,6 +149,16 @@ type Listener =
     /// nothing a sandbox or a container holds a path to.
     | Socket of path: string
 
+/// Where the Manager's OIDC issuer is published when it is not the Manager's own origin
+/// (`--issuer`, `--issuer-socket`): the issuer's identifier, and the socket of the listener
+/// that serves its two public documents. The pair is one value because half of it is
+/// always broken: an issuer that nothing serves, or a listener that names nobody's keys.
+type PublishedIssuer =
+    { Origin : IssuerOrigin
+      /// Serves `/.well-known/openid-configuration` and `/jwks`, and 404 for everything
+      /// else. A public front such as Tailscale Funnel maps it.
+      Socket : string }
+
 type Options =
     { /// This Manager instance's data directory (state file + session stores).
       DataDir : string
@@ -203,7 +213,10 @@ type Options =
       /// The hook endpoints this deployment serves, as declared (`--webhook`, once per
       /// endpoint). Empty = none, and the relay is inert: an endpoint is an inbound door,
       /// so it exists only where an operator asked for one by name.
-      Webhooks : WebhookRelay.EndpointSpec list }
+      Webhooks : WebhookRelay.EndpointSpec list
+      /// None = the issuer is the Manager's own origin (`PublicAccess`), and the endpoint
+      /// serves its documents itself.
+      Issuer : PublishedIssuer option }
 
 /// How the secret store is keyed on this host — the RESOLVED outcome, after the host has
 /// been probed for a credential manager.
@@ -255,7 +268,8 @@ module Options =
           Secrets = None
           IdleTimeout = None
           Clock = Clock.system
-          Webhooks = [] }
+          Webhooks = []
+          Issuer = None }
 
 module ManagerPort =
 
@@ -1033,10 +1047,16 @@ let createWithUi
                 probe.onError (fun _ ->
                     (try Node.Api.fs.unlinkSync (Fable.Core.U2.Case1 path) with _ -> ())
                     cont ()))
-    let issuerOf () =
+    // The origin people sign in at, and every URL a browser follows here is derived from.
+    let endpointOf () =
         match PublicAccess.managerUrl options.Public with
         | Some url -> url
         | None -> endpointUrl |> Option.defaultWith (fun () -> failwith "the manager endpoint URL is not known until the server is listening")
+    // The OIDC issuer's identifier: the published one when there is one, else the endpoint.
+    let issuerOf () =
+        match options.Issuer with
+        | Some published -> IssuerOrigin.value published.Origin
+        | None -> endpointOf ()
     // The Manager's audit sink (Plan 06 telemetry): one greppable audit line to stdout for
     // each authority decision. (Session telemetry is emitted directly by each process now —
     // there is no Manager-side collector; forwarding audit to a collector too is a follow-up.)
@@ -1203,7 +1223,7 @@ let createWithUi
     // The strategy gates both the OIDC bounce and (below) the management UI. The default
     // is deny-everything: authenticating anyone is an explicit operator choice.
     let strategy = defaultArg options.Strategy Strategy.none
-    let! provider = ManagerOidc.create issuerOf strategy recordTokenIssued
+    let! provider = ManagerOidc.create issuerOf endpointOf options.Issuer.IsSome strategy recordTokenIssued
 
     // What a control secret resolves to: WHICH launch is calling, with its verified
     // user bindings. The secrets/connections handlers apply their own policy.
@@ -1235,7 +1255,7 @@ let createWithUi
         secretStore
         |> Option.map (fun store ->
             Broker.create
-                (fun () -> issuerOf () + "/connections/callback")
+                (fun () -> endpointOf () + "/connections/callback")
                 store.Connections
                 (fun observation ->
                     // Two separate questions, so two separate statements: what this goes
@@ -1398,6 +1418,28 @@ let createWithUi
                 return Some listening
         }
     let controlUrl () = controlEndpoint
+
+    // The issuer's public listener, when the issuer is published apart. Its own server, not a
+    // route on the endpoint: a public front maps a whole host and port (Tailscale Funnel has
+    // no per-path rule), and the endpoint holds routes that trust a header. Owner and group,
+    // like the endpoint's socket: the front that maps it runs as one or the other, or as root.
+    let! issuerServer =
+        match options.Issuer with
+        | None -> async { return None }
+        | Some published ->
+            async {
+                let path = Node.Api.path.resolve published.Socket
+                do! clearStaleSocket path
+                let server = createServer provider.TryHandlePublic
+                let! listening =
+                    Async.FromContinuations (fun (cont, fail, _) ->
+                        server.onceError (fun error ->
+                            fail (exn (sprintf "the Manager cannot publish its issuer on %s: %s" path (StreamError.describe error))))
+                        let previous = ProcessMask.set 0o117
+                        try server.listen (path, fun () -> cont server) |> ignore
+                        finally ProcessMask.set previous |> ignore)
+                return Some listening
+            }
 
     let createSession (sessionId: string) (displayName: string) : Result<SessionRecord, string> =
         match SessionId.create sessionId with
@@ -1789,6 +1831,7 @@ let createWithUi
                             let! _ = stop record.SessionId
                             ()
                     controlServer |> Option.iter (fun s -> s.close ignore)
+                    issuerServer |> Option.iter (fun s -> s.close ignore)
                 } }
     self <- Some pm
     return pm

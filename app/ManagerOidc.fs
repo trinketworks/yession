@@ -15,6 +15,11 @@ module Yession.Host.ManagerOidc
 //   GET  /jwks                               the PUBLIC signing key
 //   GET  /authorize                          code + PKCE; user via the injected strategy
 //   POST /token                              code exchange -> signed ID token
+//
+// When the issuer is published apart from the Manager (`--issuer`), the first two routes
+// move to `TryHandlePublic`, which the Manager serves on its own listener
+// (`--issuer-socket`). That listener answers those two documents and nothing else, so a
+// public front can map it without exposing a route that trusts a header.
 
 open Fable.Core
 open Fable.Core.JsInterop
@@ -59,20 +64,29 @@ type Provider =
     { /// Handle an OIDC route; false when the path is not one, so the composing server
       /// (control RPC + management UI share the port) falls through.
       TryHandle : IncomingMessage -> ServerResponse -> bool
+      /// The public listener's whole handler: `GET` or `HEAD` of the discovery document and
+      /// the key set, and 404 for everything else. It reads no header, so nothing a client
+      /// sends can name a user. A relying party may cache both documents for five minutes.
+      TryHandlePublic : IncomingMessage -> ServerResponse -> unit
       /// Dynamic client registration, called from the control channel: bind a client to
       /// the calling launch's control secret. Re-registration replaces (relaunch).
       RegisterClient : string -> SessionId -> string -> RegisterClientResponse
       /// The launch died — its client registration dies with it.
       RevokeByControlSecret : string -> unit }
 
-/// Create the provider. `issuerOf` is read lazily per request because the Manager's
-/// endpoint port is only known once its server listens. `onTokenIssued` fires on every
+/// Create the provider. `issuerOf` (the issuer's identifier) and `endpointOf` (the origin
+/// that `/authorize` and `/token` answer at) are read lazily per request because the Manager's
+/// endpoint port is only known once its server listens. They are one origin unless the issuer
+/// is published apart (`publishedApart`): then people still sign in at the Manager's origin,
+/// and only the two public documents are at the issuer's. `onTokenIssued` fires on every
 /// successful /token redeem with the launch's control secret, the client session, the
 /// authenticated subject, and the verified claims behind it (None = unattributed) — the
 /// Manager's one chance to RECORD which user it verified into which launch (Plan 06: the
 /// bindings behind ABAC).
 let create
     (issuerOf: unit -> string)
+    (endpointOf: unit -> string)
+    (publishedApart: bool)
     (strategy: AuthenticationStrategy)
     (onTokenIssued: string -> SessionId -> UserId -> UserClaims option -> unit)
     : Async<Provider> =
@@ -95,12 +109,19 @@ let create
 
         let discoveryJson () =
             let issuer = issuerOf ()
+            let endpoint = endpointOf ()
             Wire.toString
                 Wire.discovery
                 { Issuer = issuer
-                  AuthorizationEndpoint = issuer + "/authorize"
-                  TokenEndpoint = issuer + "/token"
+                  AuthorizationEndpoint = endpoint + "/authorize"
+                  TokenEndpoint = endpoint + "/token"
                   JwksUri = issuer + "/jwks" }
+
+        let publicDocument (pathname: string) : string option =
+            match pathname with
+            | "/.well-known/openid-configuration" -> Some (discoveryJson ())
+            | "/jwks" -> Some (jwksJson publicJwk kid)
+            | _ -> None
 
         let handleAuthorize (req: IncomingMessage) (res: ServerResponse) =
             match Provider.authorize registry (queryParamOf req.url) with
@@ -201,11 +222,8 @@ let create
             { TryHandle =
                 fun req res ->
                     match req.``method``, pathnameOf req.url with
-                    | "GET", "/.well-known/openid-configuration" ->
-                        respond res 200 "application/json" (discoveryJson ())
-                        true
-                    | "GET", "/jwks" ->
-                        respond res 200 "application/json" (jwksJson publicJwk kid)
+                    | "GET", path when not publishedApart && (publicDocument path).IsSome ->
+                        respond res 200 "application/json" (publicDocument path).Value
                         true
                     | "GET", "/authorize" ->
                         handleAuthorize req res
@@ -214,6 +232,18 @@ let create
                         handleToken req res
                         true
                     | _ -> false
+              TryHandlePublic =
+                fun req res ->
+                    match req.``method``, publicDocument (pathnameOf req.url) with
+                    | ("GET" | "HEAD") as verb, Some body ->
+                        res.writeHead (
+                            200,
+                            [ ResponseHeader.ContentType "application/json"
+                              ResponseHeader.CacheControl "public, max-age=300" ])
+                        res.``end`` (if verb = "HEAD" then "" else body)
+                    | _ ->
+                        res.writeHead (404, [ ResponseHeader.ContentType "text/plain"; ResponseHeader.CacheControl "no-store" ])
+                        res.``end`` "not found"
               RegisterClient =
                 fun controlSecret sessionId redirectUri ->
                     let client = registry.Register controlSecret sessionId redirectUri

@@ -4127,6 +4127,18 @@ let private publicAccessTests =
         | Error e -> e
         | Ok _ -> "expected an error, got Ok"
     testList "Public access (Plan 09)" [
+        testCase "a published issuer is an https origin, and nothing else" <| fun () ->
+            Expect.equal
+                (IssuerOrigin.create "https://home.example.ts.net/" |> Result.map IssuerOrigin.value)
+                (Ok "https://home.example.ts.net")
+                "a trailing slash is dropped"
+            for refused, why in
+                [ "http://home.example.ts.net", "plain http: a relying party fetches keys only over TLS"
+                  "https://home.example.ts.net/oidc", "a path: the documents are served at an origin root"
+                  "https://", "no host"
+                  "https://home example", "whitespace" ] do
+                Expect.isError (IssuerOrigin.create refused) why
+
         testCase "unset means loopback: the Manager is its own endpoint, sessions their own ports" <| fun () ->
             let access = PublicAccess.create "" "" |> expect
             Expect.equal access Loopback "neither variable set"

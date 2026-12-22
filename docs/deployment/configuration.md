@@ -33,6 +33,7 @@ Each part's variables are on the page of that part:
 - the resources profile, `YESSION_SESSION_RESOURCES`: [resources.md](resources.md)
 - the door, `YESSION_SESSION_DOORS` and `YESSION_SESSION_GRANT_CLAIM`: [doors.md](doors.md)
 - the addresses, `YESSION_MANAGER_URL` and `YESSION_SESSION_URL`: [addressing.md](addressing.md)
+- the public issuer, `--issuer` and `--issuer-socket`: [addressing.md](addressing.md#the-issuer)
 - the GitHub App, `YESSION_GITHUB_CLIENT_ID`: [github.md](github.md)
 
 ## The launch secret

@@ -56,6 +56,23 @@ let socketOption =
         "path"
         "listen on this unix socket instead of a TCP port; --auth trusted-headers requires it"
 
+/// Decoded by the parse, so an issuer a relying party could not use refuses the command line.
+/// `IssuerOrigin.create` owns the rule.
+let issuerOption =
+    Cli.parsedValue
+        "issuer"
+        "url"
+        "publish the OIDC issuer at this https origin; needs --issuer-socket"
+        (function
+         | None -> Ok None
+         | Some given -> Yession.Domain.Link.IssuerOrigin.create given |> Result.map Some)
+
+let issuerSocketOption =
+    Cli.value
+        "issuer-socket"
+        "path"
+        "serve the issuer's two public documents on this unix socket, and nothing else; needs --issuer"
+
 let dataDirOption =
     Cli.value "data-dir" "path" "where this Manager keeps its state (default .yession)"
 
@@ -126,6 +143,8 @@ let spec =
     |> Cli.accepts keystoreOption
     |> Cli.accepts portOption
     |> Cli.accepts socketOption
+    |> Cli.accepts issuerOption
+    |> Cli.accepts issuerSocketOption
     |> Cli.accepts dataDirOption
     |> Cli.accepts idleTimeoutOption
     |> Cli.accepts defaultSessionOption
@@ -208,6 +227,9 @@ type Report =
       IdleTimeout : string * Origin
       Spawn : string * Origin
       Addressing : Addressing
+      /// Where the OIDC issuer is published, and the socket that serves it
+      /// (`--issuer`, `--issuer-socket`). None = at the Manager's own address.
+      Issuer : (string * string) option
       /// Canonicalised by `WebhookRelay.EndpointSpec.encode`, so what is printed is what
       /// could be typed back.
       Webhooks : string list
@@ -276,12 +298,22 @@ module Report =
                     "A browser reaches the Manager here. Every session sends its users here to sign in."
                   setting "sessions at" (sessions, Chosen)
                     "The Manager builds each session's own address from this template." ]
+        let issuer =
+            match report.Issuer with
+            | None ->
+                [ setting "issuer" ("the manager's address", Default)
+                    "Relying parties fetch the issuer's keys from the Manager's own address." ]
+            | Some (origin, socket) ->
+                [ setting "issuer" (origin, Chosen)
+                    "Relying parties outside this deployment fetch the issuer's keys here."
+                  setting "issuer socket" (socket, Chosen)
+                    "The Manager serves the issuer's two public documents on this socket, and nothing else." ]
         let webhooks =
             [ setting
                 "webhooks"
                 (listing "none declared" report.Webhooks, (if report.Webhooks.IsEmpty then Off else Chosen))
                 "The Manager serves these endpoints and gives each delivery to the sessions that asked for it." ]
-        head @ addressing @ webhooks
+        head @ addressing @ issuer @ webhooks
 
     /// The report. `detailed` adds what every setting and every state means.
     let render (detailed: bool) (report: Report) : string =

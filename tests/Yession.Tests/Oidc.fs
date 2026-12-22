@@ -510,7 +510,7 @@ let private opTests =
         testCaseAsync "authorize -> token issues a jose-verifiable ID token; replay, bad verifier, and bad secret are refused per spec" <|
             async {
                 let mutable issuer = ""
-                let! provider = ManagerOidc.create (fun () -> issuer) Strategy.localhost (fun _ _ _ _ -> ())
+                let! provider = ManagerOidc.create (fun () -> issuer) (fun () -> issuer) false Strategy.localhost (fun _ _ _ _ -> ())
                 let handler (req: IncomingMessage) (res: ServerResponse) =
                     if not (provider.TryHandle req res) then
                         res.writeHead (404, [ ResponseHeader.ContentType "text/plain" ])
@@ -602,6 +602,57 @@ let private opTests =
                 Expect.equal (Wire.fromString Wire.tokenError badSecret.Body) (Ok "invalid_client") "as invalid_client"
 
                 server.close ignore
+            }
+
+        // `--issuer`: the documents move to their own listener, which a public front maps.
+        // People still sign in at the Manager's origin, and the Manager's door no longer
+        // serves the documents, so one address answers for the issuer.
+        testCaseAsync "a published issuer is served apart: two documents, cached, no header believed; sign-in stays at the Manager" <|
+            async {
+                let published = "https://issuer.example"
+                let mutable endpoint = ""
+                let! provider = ManagerOidc.create (fun () -> published) (fun () -> endpoint) true Strategy.trustedHeaders (fun _ _ _ _ -> ())
+                let door (req: IncomingMessage) (res: ServerResponse) =
+                    if not (provider.TryHandle req res) then
+                        res.writeHead (404, [ ResponseHeader.ContentType "text/plain" ])
+                        res.``end`` "not found"
+                let listen handler =
+                    async {
+                        let server = createServer handler
+                        let! _ = Async.FromContinuations (fun (cont, _, _) -> server.listen (0, "127.0.0.1", fun () -> cont ()) |> ignore)
+                        return server, sprintf "http://127.0.0.1:%d" (serverPort server)
+                    }
+                let! manager, managerOrigin = listen door
+                endpoint <- managerOrigin
+                let! front, frontOrigin = listen provider.TryHandlePublic
+                let jar = OidcHttp.newJar ()
+
+                let! discovery = OidcHttp.getWithJar jar (frontOrigin + "/.well-known/openid-configuration")
+                Expect.equal discovery.Status 200 "the public listener serves discovery"
+                Expect.stringContains discovery.CacheControl "max-age=300" "which a relying party may cache"
+                let decoded = Wire.fromString Wire.discovery discovery.Body |> expect
+                Expect.equal decoded.Issuer published "the issuer is the published origin"
+                Expect.equal decoded.JwksUri (published + "/jwks") "and so are its keys"
+                Expect.equal decoded.AuthorizationEndpoint (managerOrigin + "/authorize") "people sign in at the Manager"
+                Expect.equal decoded.TokenEndpoint (managerOrigin + "/token") "and redeem there"
+
+                let! jwks = OidcHttp.getWithJar jar (frontOrigin + "/jwks")
+                Expect.equal jwks.Status 200 "the public listener serves the key set"
+                Expect.isOk (Wire.fromString Wire.jwks jwks.Body) "a key set"
+
+                // Everything else is 404, and a header that names a user changes nothing.
+                for path in [ "/authorize?client_id=x"; "/token"; "/"; "/control/register-client"; "/hooks/github" ] do
+                    let! reply = OidcHttp.getWithJarAs [ "x-yession-user", "mallory" ] jar (frontOrigin + path)
+                    Expect.equal reply.Status 404 (sprintf "%s is not on the public listener" path)
+
+                // The Manager's door keeps sign-in and drops the documents.
+                let! onDoor = OidcHttp.getWithJar jar (managerOrigin + "/.well-known/openid-configuration")
+                Expect.equal onDoor.Status 404 "one address answers for the issuer"
+                let client = provider.RegisterClient "ctl-secret" sessionId "http://127.0.0.1:9/callback"
+                Expect.equal client.Issuer published "a session learns the published issuer from its registration"
+
+                manager.close ignore
+                front.close ignore
             }
     ]
 
