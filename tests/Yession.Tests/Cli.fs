@@ -85,6 +85,7 @@ let private fronted : ManagerCli.Report =
       IdleTimeout = "30m", ManagerCli.Chosen
       Spawn = "/nix/store/x/bin/yession-session", ManagerCli.Chosen
       Addressing = ManagerCli.Addressing.Fronted ("https://host.ts.net:8321", "https://host.ts.net:8321/s/{id}")
+      Issuer = None
       Webhooks = [ "github"; "shop@1=x-shop-hmac:base64" ]
       Inherited = [ "YESSION_MANAGER_URL"; "YESSION_PROXY_PORT" ] }
 

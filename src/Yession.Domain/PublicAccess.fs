@@ -73,6 +73,31 @@ module private UrlShape =
     let hasWhitespace (raw: string) =
         raw |> Seq.exists System.Char.IsWhiteSpace
 
+/// Where the Manager's OIDC issuer is published, when that is not the Manager's own origin:
+/// an `https://` origin with no path. A relying party outside the deployment (a cloud's token
+/// service) fetches `<issuer>/.well-known/openid-configuration` and `<issuer>/jwks` from it.
+/// Private, so an unvalidated one cannot exist.
+type IssuerOrigin = private IssuerOrigin of string
+
+module IssuerOrigin =
+
+    let value (IssuerOrigin origin) = origin
+
+    /// Read `--issuer`. https only, because a relying party trusts the keys it fetches only
+    /// over TLS (AWS refuses anything else). No path, because the two documents are served at
+    /// an origin root.
+    let create (raw: string) : Result<IssuerOrigin, string> =
+        let trimmed = raw.Trim().TrimEnd '/'
+        if UrlShape.hasWhitespace trimmed then Error "--issuer contains whitespace"
+        else
+            match UrlShape.split trimmed with
+            | Error e -> Error (sprintf "--issuer %s" e)
+            | Ok (scheme, _, _) when scheme <> "https://" ->
+                Error "--issuer must start with https://. A relying party fetches the issuer's keys only over TLS"
+            | Ok (_, _, path) when path <> "" ->
+                Error (sprintf "--issuer has path %s. The issuer is published at an origin root" path)
+            | Ok (scheme, authority, _) -> Ok (IssuerOrigin (scheme + authority))
+
 module SessionTemplate =
 
     /// The placeholders a template may use. `{id}` and `{port}` are exactly the two facts

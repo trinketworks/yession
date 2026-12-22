@@ -146,6 +146,23 @@ A process writes the route of each session.
 command, and [addressing.md](addressing.md#keeping-the-session-routes-in-step) gives the
 rules that it keeps.
 
+## A public issuer
+
+A cloud's token service fetches the issuer's keys from the internet
+([addressing.md](addressing.md#the-issuer)). Funnel can publish them. Funnel opens a whole
+host and port, every path on it, so give it a port that holds the issuer socket and nothing
+else. Funnel listens only on 443, 8443 and 10000. Use 443, because AWS accepts no port in a
+provider URL.
+
+```sh
+tailscale funnel --bg --https=443 unix:/var/lib/yession/issuer.sock
+yession-manager … --issuer https://host.tailnet.ts.net --issuer-socket /var/lib/yession/issuer.sock
+```
+
+The tailnet policy must give the node the `funnel` attribute (`nodeAttrs`). Move anything
+else that serves on port 443 of that name first, or Funnel publishes it too. Inside the
+tailnet the name resolves to the node, so sessions reach the issuer without the internet.
+
 ## SSH into a sandbox
 
 This deployment runs on one host that is a node of a tailnet. A person runs

@@ -54,6 +54,11 @@ socket. A session dials the socket for its control channel (`ControlEndpoint.Soc
 `YESSION_LAUNCH`), and the public origin for OIDC discovery. A socket path is at most 104
 bytes on macOS and 108 on Linux.
 
+`--issuer-socket` is a second door, for the public front of the issuer
+([addressing.md](addressing.md#the-issuer)). It serves the two documents that a relying party
+fetches, and nothing that reads a header. So a front may map it to the internet. Never map the
+Manager's own door there.
+
 ## The header scheme
 
 The proxy translates its authenticator's output into these headers. Values are UTF-8. Node

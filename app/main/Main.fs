@@ -98,6 +98,17 @@ let private listener =
     | Ok listener -> listener
     | Error e -> Interop.abort e
 
+// Where the OIDC issuer is published, when apart from the Manager. Both options or neither:
+// an issuer that nothing serves, or a listener that names nobody's keys, is a refused boot.
+let private publishedIssuer : ProcessManager.PublishedIssuer option =
+    match Cli.valueOf ManagerCli.issuerOption args, Cli.valueOf ManagerCli.issuerSocketOption args with
+    | None, None -> None
+    | Some origin, Some socket -> Some { Origin = origin; Socket = socket }
+    | Some _, None ->
+        Interop.rejectValue cli "--issuer needs --issuer-socket. Nothing would serve the issuer's keys at that address."
+    | None, Some _ ->
+        Interop.rejectValue cli "--issuer-socket needs --issuer. The documents it serves must name the address relying parties fetch them from."
+
 let private nodePath : string = Node.Api.``process``.execPath
 
 // The session process command: this Node running the session entry. `--spawn-bin` overrides
@@ -151,6 +162,9 @@ let private checkReport () =
              | None -> "never", ManagerCli.Off)
           Spawn = String.concat " " (sessionCommand :: sessionArgs), origin ManagerCli.spawnBinOption
           Addressing = addressing
+          Issuer =
+            publishedIssuer
+            |> Option.map (fun published -> Yession.Domain.Link.IssuerOrigin.value published.Origin, published.Socket)
           // Re-encoded, so what is printed is what the relay will serve rather than what was
           // typed. A declaration that could not be decoded refused the COMMAND LINE, so this
           // report is only ever reached for endpoints that will be served — which is what
@@ -228,7 +242,8 @@ Async.StartImmediate(
                     OnTiming = telemetry.Time
                     Strategy = Some strategy
                     Secrets = Some secretsBacking
-                    Webhooks = Cli.valueOf ManagerCli.webhookOption args }
+                    Webhooks = Cli.valueOf ManagerCli.webhookOption args
+                    Issuer = publishedIssuer }
                 (Some ManagerUi.tryHandle)
 
         // Where it listens, said the moment it does. A Manager told `--port 0` is otherwise
