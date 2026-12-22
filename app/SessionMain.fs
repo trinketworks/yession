@@ -311,7 +311,7 @@ do
     | DockerBackend -> ()
 
 // The git sandbox's backend (`YESSION_SESSION_GIT_BACKEND`): where the session's own git
-// verbs run — clone, fetch, switch, status, log and diff. host or srt, default srt
+// verbs run — clone, fetch, switch, status, log and diff. host, srt or seatbelt, default srt
 // (`SandboxBackend.parseGit` says why), parsed here at boot and fail closed like the two
 // above. It is not the agent backend, which stays `host` until a macOS run under srt is
 // measured (docs/GAPS.md, the agent CLI entry, has the measurements). That reason is the
@@ -332,13 +332,14 @@ do
        || workBackend = SrtBackend
        || workBackend = SeatbeltBackend
        || gitBackend = SrtBackend
+       || gitBackend = SeatbeltBackend
        || Option.isSome repoHostBackend then
         match Sandboxes.SrtSandbox.toolsFrom (Sandboxes.ambientEnv ()) with
         | Ok _ -> ()
         | Error e -> failwithf "sandbox: %s" e
     // A backend only a Mac has is refused here too, for the same reason: at boot, in
     // words, and not at the first sandbox somebody asks for.
-    if workBackend = SeatbeltBackend || repoHostBackend = Some SeatbeltBackend then
+    if workBackend = SeatbeltBackend || gitBackend = SeatbeltBackend || repoHostBackend = Some SeatbeltBackend then
         match Sandboxes.SeatbeltSandbox.hostedHere () with
         | Ok () -> ()
         | Error e -> failwithf "sandbox: %s" e
@@ -1430,6 +1431,7 @@ Async.StartImmediate (
         do
             match Repos.create
                     { Backend = gitBackend
+                      Own = Some ownRoot
                       Network = dockerNetwork
                       ReposDir = reposDir
                       StartsAt =

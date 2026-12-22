@@ -8,7 +8,7 @@ fails closed: a value that it does not know stops the session.
 |---|---|---|---|
 | `YESSION_SESSION_WORK_BACKEND` | the agent's terminals, blocks and `setup:` | `host`, `srt`, `seatbelt`, `docker` | `srt` |
 | `YESSION_SESSION_AGENT_BACKEND` | the `claude` CLI | `host`, `srt` | `host` |
-| `YESSION_SESSION_GIT_BACKEND` | the session's own git verbs: clone, fetch, switch, status, log, diff | `host`, `srt` | `srt` |
+| `YESSION_SESSION_GIT_BACKEND` | the session's own git verbs: clone, fetch, switch, status, log, diff | `host`, `srt`, `seatbelt` | `srt` |
 | `YESSION_SESSION_REPO_BACKEND` | a repo's `host:` sandbox | `seatbelt`, `srt` | none |
 
 ## Seatbelt, on a Mac
@@ -54,3 +54,9 @@ The git verbs work on checkouts that every work sandbox can write, `.git/config`
 the git gateway as its only egress. `YESSION_SESSION_GIT_BACKEND=host` runs the verbs as you,
 unconfined, so a work sandbox can then run a program as you through a checkout's
 `filter.<driver>.smudge` ([GAPS.md](../GAPS.md)). Choose it only where srt cannot run.
+
+On a Mac, `YESSION_SESSION_GIT_BACKEND=seatbelt` gives the verbs the same reach under the
+profile that Yession writes. srt refuses some names of a work tree anywhere on the disk, such as
+`.vscode` and `.mcp.json`. So under `srt` the clone runs with the filesystem unconfined, and its
+egress stays the git gateway's route. Seatbelt refuses no name in the repos directory, so its
+clone is confined like the other verbs.

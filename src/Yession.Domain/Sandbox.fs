@@ -67,8 +67,10 @@ module SandboxBackend =
     /// The git sandbox runs the session's own git verbs: clone, fetch, switch, status, log and
     /// diff. They read and write checkouts that every work sandbox can also write, so the
     /// default is srt: a planted `filter.<driver>.smudge` then runs with the git sandbox's
-    /// reach, not the operator's. `host` is the operator's explicit choice. Docker is not a
-    /// git backend, for the agent sandbox's reason: a container per session boot.
+    /// reach, not the operator's. `host` is the operator's explicit choice. On a Mac, seatbelt
+    /// is the profile that this codebase writes. It confines the clone too, which srt cannot
+    /// (`FilesystemConfinement.forClone`). Docker is not a git backend, for the agent
+    /// sandbox's reason: a container per session boot.
     let parseGit (raw: string option) : Result<SandboxBackend, string> =
         match raw |> Option.map (fun r -> r.Trim ()) with
         | None | Some "" -> Ok SrtBackend
@@ -76,13 +78,10 @@ module SandboxBackend =
             parse value
             |> Result.bind (fun backend ->
                 match backend with
-                | DockerBackend -> Error "docker is a backend for the work sandbox only. The git sandbox is host or srt"
-                // The clone needs srt's whole-filesystem exemption (`FilesystemConfinement`)
-                // or a profile with no refusal it cannot outrank. Seatbelt's has none, and
-                // the git verbs have not been run under it.
-                | SeatbeltBackend -> Error "seatbelt is a backend for the work sandbox only. The git sandbox is host or srt"
+                | DockerBackend -> Error "docker is a backend for the work sandbox only. The git sandbox is host, srt or seatbelt"
                 | HostBackend
-                | SrtBackend -> Ok backend)
+                | SrtBackend
+                | SeatbeltBackend -> Ok backend)
 
     /// The backend a REPO's sandbox runs under when it declares the host's own userland
     /// (`host:`), from `YESSION_SESSION_REPO_BACKEND` as read (`None` = unset).
@@ -108,7 +107,7 @@ module SandboxBackend =
 /// Whether a sandbox confines the FILESYSTEM at all. Egress, env and process
 /// confinement are unaffected either way — this is only about paths.
 ///
-/// `Unconfined` exists for one caller: the repo clone. srt refuses writes to
+/// `Unconfined` exists for one caller: the repo clone under srt (`forClone`). srt refuses writes to
 /// `.git/hooks`, `.git/config`, `.vscode`, `.idea`, `.claude/commands|agents`,
 /// `.mcp.json`, `.gitmodules` and the shell rc names WHEREVER they appear, and no
 /// allow-path outranks that refusal — so a checkout containing any of them cannot be
@@ -129,6 +128,19 @@ module SandboxBackend =
 type FilesystemConfinement =
     | Confined
     | Unconfined
+
+module FilesystemConfinement =
+
+    /// The confinement of the one `git clone` on `backend`. Only srt refuses the names of a
+    /// work tree wherever they appear, so only srt needs `Unconfined`. Seatbelt's profile
+    /// grants the repos directory and refuses nothing under it, so its clone is confined like
+    /// every other verb. Host and docker do not read the value.
+    let forClone (backend: SandboxBackend) : FilesystemConfinement =
+        match backend with
+        | SrtBackend -> Unconfined
+        | HostBackend
+        | SeatbeltBackend
+        | DockerBackend -> Confined
 
 /// Everything a sandbox needs to know at creation. `Env` is the sandbox's WHOLE base
 /// environment — backends pass it verbatim and must never merge the parent process's

@@ -1574,6 +1574,7 @@ let private sessionRepos
     TestFiles.ensureDir reposDir
     Repos.create
         { Backend = HostBackend
+          Own = None
           Network = DockerFixture.quietNetwork ()
           ReposDir = reposDir
           StartsAt = fun () -> None

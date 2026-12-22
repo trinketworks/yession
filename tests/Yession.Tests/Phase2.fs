@@ -321,7 +321,7 @@ let private sandboxPolicyTests =
             Expect.equal (SandboxBackend.parseGit None) (Ok SrtBackend) "unset is srt"
 
         testCase "the git sandbox refuses docker" <| fun () ->
-            Expect.isError (SandboxBackend.parseGit (Some "docker")) "host or srt, nothing else"
+            Expect.isError (SandboxBackend.parseGit (Some "docker")) "host, srt or seatbelt, nothing else"
 
         testCase "the git sandbox refuses a backend it does not know" <| fun () ->
             Expect.isError (SandboxBackend.parseGit (Some "hots")) "a typo is a loud error, never a fallback"

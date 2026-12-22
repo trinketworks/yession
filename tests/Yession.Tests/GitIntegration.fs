@@ -329,6 +329,16 @@ let private makeBareFixtureArranged (root: string) (name: string) (arrange: stri
     hostGit [ "clone"; "--bare"; work; bare ] fixtures
     bare
 
+/// The directory that stands for Yession's own, for a backend that reads one. A seatbelt
+/// sandbox under a directory closed to other accounts does not start without it. A user's
+/// temp directory on a Mac is such a directory, and each case's tree is beneath it.
+let private ownFor (backend: SandboxBackend) : string option =
+    match backend with
+    | SeatbeltBackend -> Fs.canonical (Node.Api.os.tmpdir ())
+    | HostBackend
+    | SrtBackend
+    | DockerBackend -> None
+
 /// The service on a backend, over the protocols it may speak. What the cases about one
 /// backend's boundary, or about a remote that is not a file, are built on.
 let private serviceBuilt
@@ -353,6 +363,7 @@ let private serviceBuilt
     TestFiles.ensureDir fixtures
     Repos.create
         { Backend = backend
+          Own = ownFor backend
           Network = DockerFixture.quietNetwork ()
           ReposDir = reposDir
           StartsAt = fun () -> None
@@ -827,6 +838,7 @@ let private serviceWithNoTime (root: string) : Repos.ReposService =
     TestFiles.ensureDir reposDir
     Repos.create
         { Backend = SrtBackend
+          Own = None
           Network = DockerFixture.quietNetwork ()
           ReposDir = reposDir
           StartsAt = fun () -> None
@@ -1382,6 +1394,7 @@ let private srtTests =
             let service =
                 Repos.create
                     { Backend = SrtBackend
+                      Own = None
                       Network = DockerFixture.quietNetwork ()
                       ReposDir = relRepos
                       StartsAt = fun () -> None
@@ -1735,6 +1748,139 @@ let private nodeExecutable : string = Node.Api.``process``.execPath
 
 let private reposQueryDeadlineMs = 30_000
 
+/// The session's own verbs with the git sandbox under seatbelt. A Mac's cases only. srt
+/// refuses some names of a work tree anywhere on the disk, so its clone runs unconfined.
+/// Seatbelt's profile refuses nothing under the repos directory, so these cases show that
+/// the clone writes those names while it is confined.
+///
+/// A seatbelt sandbox has on its PATH only the directories that it is granted, so the cases
+/// name git by its path, as a session does (`YESSION_BIN_GIT`).
+let private seatbeltCases () =
+    let git =
+        let execPath = (sandboxGit [ "--exec-path" ] ".").Trim ()
+        TestFiles.canonical (Node.Api.path.join (execPath, "..", "..", "bin", "git"))
+    let onSeatbelt (root: string) (log: EventLog<SessionEvent>) : Repos.ReposService =
+        serviceBuilt SeatbeltBackend "file" Repos.GitRoute.none Telemetry.Tracer.Off git None (ResizeArray ()) (fun _ _ -> async { return None }) root log
+    // `octo/hello` added under seatbelt, then `body` with the service and the checkout.
+    let seatbeltVerb (name: string) (body: Repos.ReposService -> string -> Async<unit>) =
+        testCaseAsync name <| async {
+            let root = mkdtemp ()
+            makeBareFixture root "hello" |> ignore
+            let service = onSeatbelt root (freshLog ())
+            let! _ = service.AddRepo caller hello
+            do! body service (sprintf "%s/octo/hello" (reposIn root))
+            do! service.Close ()
+        }
+    [
+        testCaseAsync "under Seatbelt, a confined clone writes the names that srt refuses" <| async {
+            let root = mkdtemp ()
+            makeBareFixtureArranged root "hello" (fun work ->
+                writeIn work ".vscode/settings.json" "{}\n"
+                writeIn work ".mcp.json" "{}\n"
+                writeIn work ".claude/commands/go.md" "go\n"
+                writeIn work ".bashrc" "true\n")
+            |> ignore
+            let log = freshLog ()
+            let service = onSeatbelt root log
+            let! added = service.AddRepo caller hello
+            expect added |> ignore
+            let checkout = sprintf "%s/octo/hello" (reposIn root)
+            for path in [ ".vscode/settings.json"; ".mcp.json"; ".claude/commands/go.md"; ".bashrc"; ".git/config" ] do
+                Expect.isTrue (TestFiles.exists (sprintf "%s/%s" checkout path)) (sprintf "the clone wrote %s" path)
+            let! events = eventsOf log
+            Expect.isTrue (events |> List.exists (function SessionEvent.RepoCloned _ -> true | _ -> false)) "the clone is recorded"
+            do! service.Close ()
+        }
+
+        seatbeltVerb "under Seatbelt, status names a change in the checkout" (fun service checkout ->
+            async {
+                TestFiles.write (sprintf "%s/README.md" checkout) "changed\n"
+                let! status = service.RepoStatus hello
+                Expect.stringContains (expect status) "README.md" "status names the change"
+            })
+
+        seatbeltVerb "under Seatbelt, log names the commit" (fun service _ ->
+            async {
+                let! history = service.RepoLog hello
+                Expect.stringContains (expect history) "seed" "log names the commit"
+            })
+
+        seatbeltVerb "under Seatbelt, diff shows a change in the checkout" (fun service checkout ->
+            async {
+                TestFiles.write (sprintf "%s/README.md" checkout) "changed\n"
+                let! diff = service.RepoDiff hello
+                Expect.stringContains (expect diff) "changed" "diff shows the change"
+            })
+
+        seatbeltVerb "under Seatbelt, switch makes a branch and moves to it" (fun service _ ->
+            async {
+                let! switched = service.SwitchBranch caller hello "feature/x" true
+                Expect.equal (expect switched).Answer.Branch "feature/x" "on the new branch"
+            })
+
+        seatbeltVerb "under Seatbelt, fetch reads the remote" (fun service _ ->
+            async {
+                let! fetched = service.FetchRepo caller hello
+                Expect.isOk fetched "the fetch exits 0"
+            })
+
+        testCaseAsync "under Seatbelt, the session reads a committed file and the skills of a checkout" <| async {
+            let root = mkdtemp ()
+            makeBareFixtureArranged root "hello" (fun work -> writeIn work ".agents/skills/committed/SKILL.md" (skillText "committed"))
+            |> ignore
+            let service = onSeatbelt root (freshLog ())
+            let! _ = service.AddRepo caller hello
+            let! readme = service.ReadCommitted hello "README.md"
+            Expect.equal readme (Ok (Some "fixture\n")) "the file as HEAD commits it"
+            let! skills = service.SkillsOf hello
+            Expect.equal skills (Ok [ skillIn "committed" "committed" ]) "the skill of the commit"
+            do! service.Close ()
+        }
+
+        testCaseAsync "under Seatbelt, a hook and an fsmonitor planted in the checkout do not fire" <| async {
+            let root = mkdtemp ()
+            makeBareFixture root "hello" |> ignore
+            let service = onSeatbelt root (freshLog ())
+            let! _ = service.AddRepo caller hello
+            let checkout = sprintf "%s/octo/hello" (reposIn root)
+            let marker = sprintf "%s/PWNED" (reposIn root)
+            let hook = sprintf "#!/bin/sh\ntouch %s\n" marker
+            TestFiles.ensureDir (sprintf "%s/.git/hooks" checkout)
+            TestFiles.write (sprintf "%s/.git/hooks/post-checkout" checkout) hook
+            TestFiles.makeExecutable (sprintf "%s/.git/hooks/post-checkout" checkout)
+            TestFiles.write (sprintf "%s/.git/evil.sh" checkout) hook
+            TestFiles.makeExecutable (sprintf "%s/.git/evil.sh" checkout)
+            hostGit [ "config"; "core.fsmonitor"; sprintf "%s/.git/evil.sh" checkout ] checkout
+            hostGit [ "config"; "core.hooksPath"; sprintf "%s/.git/hooks" checkout ] checkout
+            let! _ = service.SwitchBranch caller hello "probe" true
+            let! status = service.RepoStatus hello
+            expect status |> ignore
+            Expect.isFalse (TestFiles.exists marker) "no planted code ran"
+            do! service.Close ()
+        }
+
+        testCaseAsync "under Seatbelt, a proxy the checkout's config names is never dialled" <| async {
+            let root = mkdtemp ()
+            makeBareFixture root "hello" |> ignore
+            let service =
+                serviceBuilt SeatbeltBackend "file:http" Repos.GitRoute.none Telemetry.Tracer.Off git None (ResizeArray ()) (fun _ _ -> async { return None }) root (freshLog ())
+            let! _ = service.AddRepo caller hello
+            let checkout = sprintf "%s/octo/hello" (reposIn root)
+            let! listener = listen ()
+            hostGit [ "config"; "remote.origin.url"; "http://example.invalid/octo/hello.git" ] checkout
+            hostGit [ "config"; "http.proxy"; sprintf "http://127.0.0.1:%d" listener.Port ] checkout
+            let! _ = service.FetchRepo caller hello
+            do! listener.Close ()
+            Expect.equal listener.Requests.Count 0 "the listener saw nothing"
+            do! service.Close ()
+        }
+    ]
+
+let private seatbeltTests =
+    testList "repo verbs under Seatbelt (local fixtures)" (
+        if Node.Api.``process``.platform = Node.Base.Platform.Darwin then seatbeltCases ()
+        else [ ptestCase "the git sandbox under seatbelt (macOS only: no other platform has a Seatbelt)" (fun () -> ()) ])
+
 let private compositionTests =
     testList "the repos the session itself reports" [
         testCaseAsync "a session reads back a checkout in its own repos directory" <| async {
@@ -2024,6 +2170,7 @@ let tests =
         Tag.needs "A sandbox's git and credential helpers" [ Tag.Ports ] (fun () -> credentialHelperTests)
         layoutTests
         Tag.needs "Repo verbs (srt)" [ Tag.Sandbox ] (fun () -> srtTests)
+        Tag.needs "Repo verbs (Seatbelt)" [ Tag.Srt ] (fun () -> seatbeltTests)
         Tag.needs "A checkout's own config and content (srt and host)" [ Tag.Sandbox; Tag.Ports ] (fun () -> configBoundaryTests)
         Tag.needs "A committed link, to a git of a sandbox (srt)" [ Tag.Sandbox ] (fun () -> committedLinkTests)
         Tag.needs "A repository's files, read from git (srt)" [ Tag.Sandbox ] (fun () -> committedReadTests)
