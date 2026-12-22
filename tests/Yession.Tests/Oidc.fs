@@ -77,7 +77,8 @@ let private providerTests =
         testCase "registration binds a client to its control secret; revocation removes it; re-registration replaces" <| fun () ->
             let registry, _, _ = makeProvider ()
             let client = registry.Register "ctl-secret" sessionId "http://127.0.0.1:9001/callback"
-            Expect.equal client.ClientId (SessionId.value sessionId) "client id = session id"
+            Expect.equal client.ClientId ("session:" + SessionId.value sessionId) "client id = session: + session id"
+            Expect.equal client.Session sessionId "the client carries its session"
             Expect.equal (registry.TryFind client.ClientId) (Some client) "registered"
             let relaunched = registry.Register "ctl-secret-2" sessionId "http://127.0.0.1:9002/callback"
             Expect.equal (registry.TryFind client.ClientId) (Some relaunched) "relaunch replaces the registration"
