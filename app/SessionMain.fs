@@ -557,6 +557,13 @@ let private makeSandboxes
                       // work; resolution is the Plan 08 precedence, unchanged.
                       Credentials = credentials
                       Proxy = proxy
+                      // The Manager signs each token. A session with no control channel has
+                      // nobody to sign one, and a sandbox that names the file is refused.
+                      Identity =
+                        match controlChannel with
+                        | Some (url, secret) ->
+                            IdentityTokens.provider dataDir backendOf (ControlClient.mintIdentityToken url secret) (eprintfn "[session %s] %s" (SessionId.value sessionId))
+                        | None -> WorkSandboxes.IdentityProvider.none
                       Selection = fun spec -> grantsFor spec.Uses spec.Wants |> Result.map SelectionGrant.ofGrant
                       // What the operator declared, as the session's own sandboxes. A
                       // declaration that cannot become a request is the operator's file

@@ -24,6 +24,33 @@ type RegisterClientResponse =
       /// from `<issuer>/.well-known/openid-configuration`.
       Issuer : string }
 
+/// A session asks the Manager for a token that names one of its sandboxes' repository, for
+/// one audience (`ResourceLeaf.Identity`). The Manager names the session itself, from the
+/// control channel's caller, and never from this body.
+type IdentityTokenRequest =
+    { Sandbox : string
+      /// `owner/repo`, as the session's clone spells it.
+      Repository : string
+      Audience : string }
+
+type IdentityTokenResponse =
+    { Token : string
+      /// Unix seconds.
+      ExpiresAt : int64 }
+
+/// The claims of a workload token that the signing builder does not write (`iss`, `sub`,
+/// `aud` and `iat` it does).
+type WorkloadClaims =
+    { /// Unix seconds. Thirty seconds before `iat`, for a relying party whose clock is ahead.
+      NotBefore : int64
+      /// Unix seconds.
+      ExpiresAt : int64
+      TokenId : string
+      Repository : string
+      RepositoryOwner : string
+      Session : string
+      Sandbox : string }
+
 type Discovery =
     { Issuer : string
       AuthorizationEndpoint : string
@@ -103,7 +130,21 @@ module Wire =
     /// The claims a token from this provider can carry, as discovery lists them
     /// (`claims_supported`). AWS refuses a provider whose document leaves the list out.
     let claimsSupported =
-        [ "iss"; "sub"; "aud"; "iat"; "exp"; "name"; "email"; "picture"; "yession_attribution" ]
+        [ "iss"
+          "sub"
+          "aud"
+          "iat"
+          "nbf"
+          "exp"
+          "jti"
+          "name"
+          "email"
+          "picture"
+          "yession_attribution"
+          "repository"
+          "repository_owner"
+          "session_id"
+          "sandbox" ]
 
     /// A parameter written only when it has a value: OMITTED otherwise rather than written
     /// `null`, which a reader is entitled to treat as a value.
@@ -130,6 +171,40 @@ module Wire =
                 { RegisterClientResponse.ClientId = get.Required.Field "clientId" Decode.string
                   RegisterClientResponse.ClientSecret = get.Required.Field "clientSecret" Decode.string
                   RegisterClientResponse.Issuer = get.Required.Field "issuer" Decode.string }) }
+
+    let identityTokenRequest : Codec<IdentityTokenRequest> =
+        { Encode =
+            fun (r: IdentityTokenRequest) ->
+                Encode.object
+                    [ "sandbox", Encode.string r.Sandbox
+                      "repository", Encode.string r.Repository
+                      "audience", Encode.string r.Audience ]
+          Decode =
+            Decode.object (fun get ->
+                { IdentityTokenRequest.Sandbox = get.Required.Field "sandbox" Decode.string
+                  IdentityTokenRequest.Repository = get.Required.Field "repository" Decode.string
+                  IdentityTokenRequest.Audience = get.Required.Field "audience" Decode.string }) }
+
+    let identityTokenResponse : Codec<IdentityTokenResponse> =
+        { Encode =
+            fun (r: IdentityTokenResponse) ->
+                Encode.object [ "token", Encode.string r.Token; "expiresAt", Encode.int64 r.ExpiresAt ]
+          Decode =
+            Decode.object (fun get ->
+                { IdentityTokenResponse.Token = get.Required.Field "token" Decode.string
+                  IdentityTokenResponse.ExpiresAt = get.Required.Field "expiresAt" Decode.int64 }) }
+
+    /// As JSON numbers, which a JWT's time claims must be (RFC 7519 §2, NumericDate).
+    let workloadClaims (claims: WorkloadClaims) : string =
+        Encode.object
+            [ "nbf", Encode.float (float claims.NotBefore)
+              "exp", Encode.float (float claims.ExpiresAt)
+              "jti", Encode.string claims.TokenId
+              "repository", Encode.string claims.Repository
+              "repository_owner", Encode.string claims.RepositoryOwner
+              "session_id", Encode.string claims.Session
+              "sandbox", Encode.string claims.Sandbox ]
+        |> Encode.toString 0
 
     /// The discovery document. Encoding also asserts what the provider supports, per OIDC
     /// Discovery §3: the `code` flow, PKCE `S256` and `signingAlgorithm`. The decoder reads

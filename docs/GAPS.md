@@ -220,6 +220,16 @@ The last section holds trust boundaries as sharp as the first section's.
   half, and the URLs of `/authorize` and `/token`, which name the Manager's own address and
   port. Nothing there signs anybody in: those URLs answer only where the Manager's own front
   admits. The key changes at each start (the per-boot key).
+- **A sandbox's identity token is a bearer credential.** Each command in the sandbox can read
+  the token file ([resources.md](deployment/resources.md#tokens-for-other-services)), and so
+  can read the credentials that the token buys. Both work for whoever holds them until they
+  expire: the token after fifteen minutes, and a cloud's credentials after the time its
+  role sets. A service that trusts a repository trusts every session of that repository.
+  The Manager signs the repository that the session names, because it does not clone the
+  repository itself. That is the trust the session already has for the credentials it lends.
+  The key changes at each start of the Manager (the per-boot key). If a token outlives a
+  start, the service refuses it until the session renews it. A later plan keeps the credentials
+  out of the sandbox: the credential proxy signs each request for the sandbox.
 - **The Manager and Process read plaintext**, per the stated Phase 1–2 threat model. The design
   allows command-to-container encryption, but no code does it yet.
 - **The authentication strategy gates the management UI** (Plan 07). A `Denied` outcome is a 401

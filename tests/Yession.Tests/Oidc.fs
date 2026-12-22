@@ -654,6 +654,50 @@ let private opTests =
                 manager.close ignore
                 front.close ignore
             }
+
+        // A sandbox's identity token: what a cloud's token service checks, verified against
+        // the key set that the public listener serves.
+        testCaseAsync "a workload token names the repository, for one audience, and verifies against the published key set" <|
+            async {
+                let published = "https://issuer.example"
+                let! provider = ManagerOidc.create (fun () -> published) (fun () -> "http://127.0.0.1:1") true Strategy.localhost (fun _ _ _ _ -> ())
+                let server = createServer provider.TryHandlePublic
+                let! _ = Async.FromContinuations (fun (cont, _, _) -> server.listen (0, "127.0.0.1", fun () -> cont ()) |> ignore)
+                let front = sprintf "http://127.0.0.1:%d" (serverPort server)
+                let session = SessionId.create "s-workload" |> expect
+                let request audience repository =
+                    { IdentityTokenRequest.Sandbox = "octo/hello:dev"
+                      IdentityTokenRequest.Repository = repository
+                      IdentityTokenRequest.Audience = audience }
+                let! minted = provider.MintWorkload session (request "sts.amazonaws.com" "octo/hello")
+                let minted = minted |> expect
+                let! jwksReply = OidcHttp.getWithJar (OidcHttp.newJar ()) (front + "/jwks")
+                let keySet = Wire.fromString Wire.jwks jwksReply.Body |> expect |> joseKeySet |> Fable.Jose.createLocalJWKSet
+                let expected =
+                    jsOptions<Fable.Jose.JwtVerifyOptions> (fun o ->
+                        o.issuer <- published
+                        o.audience <- "sts.amazonaws.com")
+                let! verified = Fable.Jose.jwtVerify minted.Token keySet expected |> Interop.awaitPromise
+                Expect.equal verified.payload.sub (Some "repo:octo/hello") "the subject is the repository"
+                let claims = Fable.Jose.JwtClaims.json verified.payload
+                for pair in
+                    [ "\"repository\":\"octo/hello\""
+                      "\"repository_owner\":\"octo\""
+                      "\"session_id\":\"s-workload\""
+                      "\"sandbox\":\"octo/hello:dev\""
+                      sprintf "\"exp\":%d" minted.ExpiresAt ] do
+                    Expect.stringContains claims pair "the token carries each claim a relying party can map"
+                let now = DateTimeOffset.UtcNow.ToUnixTimeSeconds ()
+                Expect.isTrue (minted.ExpiresAt - now <= 900L && minted.ExpiresAt - now > 890L) "the token lives fifteen minutes"
+
+                // The audiences of sign-in tokens, and the issuer itself, are never a workload's.
+                for audience in [ "session:s-workload"; published; published + "/"; ""; "two words" ] do
+                    let! refused = provider.MintWorkload session (request audience "octo/hello")
+                    Expect.isError refused (sprintf "the audience '%s' is refused" audience)
+                let! badRepository = provider.MintWorkload session (request "sts.amazonaws.com" "not a repository")
+                Expect.isError badRepository "a repository that is not owner/repo is refused"
+                server.close ignore
+            }
     ]
 
 // --- The composed flow ([Ports]): real Manager + child Session --------------

@@ -154,6 +154,7 @@ let private slowStart (ends: EnsureEnvironmentResult) : Async<SlowStart> =
                   Credentials = []
                   Selection = everyResourceAConnection
                   Proxy = WorkSandboxes.ProxyProvider.none
+                  Identity = WorkSandboxes.IdentityProvider.none
                   Standing = []
                   Create =
                       fun _ _ _ ->
@@ -191,6 +192,7 @@ let private registryDeclaringWithSpecs
                   Credentials = credentials
                   Selection = everyResourceAConnection
                   Proxy = WorkSandboxes.ProxyProvider.none
+                  Identity = WorkSandboxes.IdentityProvider.none
                   Standing = standing
                   Create =
                     fun name spec provision ->
@@ -220,6 +222,7 @@ let private registryHolding (log: EventLog<SessionEvent>) (realisation: string l
                   Credentials = []
                   Selection = everyResourceAConnection
                   Proxy = WorkSandboxes.ProxyProvider.none
+                  Identity = WorkSandboxes.IdentityProvider.none
                   Standing = declaredDefault
                   Create = fun _ _ _ -> Ok (fakeEnvironmentHolding realisation)
                   Log = log
@@ -355,6 +358,7 @@ let private ensureTests =
                           Credentials = []
                           Selection = everyResourceAConnection
                           Proxy = WorkSandboxes.ProxyProvider.none
+                          Identity = WorkSandboxes.IdentityProvider.none
                           Standing = []
                           Create = fun _ _ _ -> Ok (fakeEnvironmentFailing "the docker daemon is not reachable")
                           Log = log
@@ -443,6 +447,7 @@ let private ensureTests =
                           Credentials = []
                           Selection = everyResourceAConnection
                           Proxy = WorkSandboxes.ProxyProvider.none
+                          Identity = WorkSandboxes.IdentityProvider.none
                           Standing = []
                           Create = fun _ _ _ -> Ok (fakeEnvironment ())
                           Log = log
@@ -471,6 +476,7 @@ let private ensureTests =
                           Credentials = []
                           Selection = everyResourceAConnection
                           Proxy = WorkSandboxes.ProxyProvider.none
+                          Identity = WorkSandboxes.IdentityProvider.none
                           Standing = []
                           Create = fun _ _ _ -> Ok (fakeEnvironment ())
                           Log = log
@@ -526,6 +532,7 @@ let private ensureTests =
                           Credentials = []
                           Selection = everyResourceAConnection
                           Proxy = WorkSandboxes.ProxyProvider.none
+                          Identity = WorkSandboxes.IdentityProvider.none
                           Standing = []
                           Create = fun _ _ _ -> Ok (fakeEnvironment ())
                           Log = log
@@ -929,6 +936,7 @@ let private credentialTests =
                           Credentials = [ source ]
                           Selection = everyResourceAConnection
                           Proxy = WorkSandboxes.ProxyProvider.none
+                          Identity = WorkSandboxes.IdentityProvider.none
                           Standing = []
                           Create = fun name _ _ -> if name = SandboxRef.defaultRef then Ok (fakeEnvironment ()) else Error "no room"
                           Log = log
@@ -1605,6 +1613,7 @@ let private registryStanding
                   Credentials = credentials
                   Selection = everyResourceAConnection
                   Proxy = WorkSandboxes.ProxyProvider.none
+                  Identity = WorkSandboxes.IdentityProvider.none
                   Standing = standing |> List.map (fun (name, request) -> SandboxName.create name |> expect, request)
                   Create = fun _ _ _ -> Ok (fakeEnvironment ())
                   Log = log
@@ -1736,6 +1745,7 @@ let private registryProxied (proxy: WorkSandboxes.ProxyProvider) (standing: (str
                   Credentials = [ githubCredential "route" ]
                   Selection = everyResourceAConnection
                   Proxy = proxy
+                  Identity = WorkSandboxes.IdentityProvider.none
                   Standing = standing |> List.map (fun (name, request) -> SandboxName.create name |> expect, request)
                   Create =
                     fun name spec _ ->
@@ -1829,6 +1839,107 @@ let private sessionValueTests =
             }
     ]
 
+/// A registry whose selection grants identities for `audiences`, and whose identity keeper
+/// records what it was asked and answers a path of its own, or `refusal`.
+let private registryIdentified (audiences: string list) (refusal: string option) =
+    let asked = ResizeArray<SandboxRef * RepoRef * string> ()
+    let released = ResizeArray<SandboxRef> ()
+    let built = ResizeArray<string * EnvironmentSpec * WorkSandboxes.Provision> ()
+    let identity : WorkSandboxes.IdentityProvider =
+        { Provide =
+            fun sandbox repository audience ->
+                async {
+                    asked.Add (sandbox, repository, audience)
+                    match refusal with
+                    | Some reason -> return Error reason
+                    | None ->
+                        return
+                            Ok (
+                                "/run/yession/identity/token",
+                                { WorkSandboxes.Provision.empty with Reads = [ "/host/identity" ] }
+                            )
+                }
+          Release = released.Add }
+    async {
+        let! created =
+            WorkSandboxes.create
+                { Backend = fun _ -> "fake"
+                  Describe = fun _ -> None
+                  Checkout = fun _ -> None
+                  Credentials = []
+                  Selection = fun _ -> Ok { SelectionGrant.none with Identities = audiences }
+                  Proxy = WorkSandboxes.ProxyProvider.none
+                  Identity = identity
+                  Standing = []
+                  Create =
+                    fun name spec provision ->
+                        built.Add (SandboxRef.render name, spec, provision)
+                        Ok (fakeEnvironment ())
+                  Log = newLog ()
+                  Clock = fixedClock
+                  Session = sessionId }
+        return created, asked, released, built
+    }
+
+let private identityTests =
+    testList "an identity token, named by its file" [
+
+        testCaseAsync "a repository's sandbox that names the token file gets the file's path and the read of it" <|
+            async {
+                let! sandboxes, asked, _, built = registryIdentified [ "sts.amazonaws.com" ] None
+                let request = { Spec = { (asking "AWS_WEB_IDENTITY_TOKEN_FILE" "${identity.token-file}").Spec with Uses = [] } }
+                match! sandboxes.Ensure starter None None (sandbox "octo/hello:dev") request with
+                | Error e -> failwithf "should start: %s" e
+                | Ok _ ->
+                    Expect.equal
+                        (List.ofSeq asked)
+                        [ sandbox "octo/hello:dev", RepoRef.create "octo/hello" |> expect, "sts.amazonaws.com" ]
+                        "the keeper was asked for this sandbox's repository and audience"
+                    let _, spec, provision = built |> Seq.find (fun (name, _, _) -> name = "octo/hello:dev")
+                    match spec.EnvironmentVariables |> Map.tryFind "AWS_WEB_IDENTITY_TOKEN_FILE" with
+                    | Some (Derived template) ->
+                        Expect.equal (EnvTemplate.resolve None (fun _ -> None) template) "/run/yession/identity/token" "the path, written in"
+                    | other -> failwithf "expected the provided path, got %A" other
+                    Expect.isTrue (List.contains "/host/identity" provision.Reads) "and the sandbox can read the file"
+            }
+
+        testCaseAsync "a sandbox that grants an identity and names no token file gets no token" <|
+            async {
+                let! sandboxes, asked, _, _ = registryIdentified [ "sts.amazonaws.com" ] None
+                let request = { Spec = { (asking "CI" "1").Spec with Uses = [] } }
+                let! started = sandboxes.Ensure starter None None (sandbox "octo/hello:dev") request
+                Expect.isOk started "it starts"
+                Expect.isEmpty asked "and the keeper mints nothing"
+            }
+
+        // A session's own sandbox names no repository, and the keeper takes one
+        // (`IdentityProvider.Provide`), so the type refuses that case before a test could.
+        testCaseAsync "the token file is refused where no identity or two identities answer it" <|
+            async {
+                let request = { Spec = { (asking "AWS_WEB_IDENTITY_TOKEN_FILE" "${identity.token-file}").Spec with Uses = [] } }
+                for audiences, target, said in
+                    [ [], "octo/hello:dev", "no resource it selects grants one"
+                      [ "a.example"; "b.example" ], "octo/hello:dev", "a.example, b.example" ] do
+                    let! sandboxes, asked, _, _ = registryIdentified audiences None
+                    match! sandboxes.Ensure starter None None (sandbox target) request with
+                    | Ok _ -> failwithf "%A on %s should be refused" audiences target
+                    | Error e ->
+                        Expect.stringContains e said "the refusal says why"
+                        Expect.isEmpty asked "and nothing was minted"
+            }
+
+        testCaseAsync "a first mint that fails refuses the start, with the keeper's reason" <|
+            async {
+                let! sandboxes, _, released, _ = registryIdentified [ "sts.amazonaws.com" ] (Some "the Manager is away")
+                let request = { Spec = { (asking "AWS_WEB_IDENTITY_TOKEN_FILE" "${identity.token-file}").Spec with Uses = [] } }
+                match! sandboxes.Ensure starter None None (sandbox "octo/hello:dev") request with
+                | Ok _ -> failwith "should be refused"
+                | Error e ->
+                    Expect.stringContains e "the Manager is away" "the reason reaches the person"
+                    Expect.isTrue (released.Contains (sandbox "octo/hello:dev")) "and what was provided is given back"
+            }
+    ]
+
 let private proxyTests =
     testList "the credential proxy, asked for by name" [
 
@@ -1882,6 +1993,7 @@ let private proxyTests =
                           Credentials = [ refusing ]
                           Selection = everyResourceAConnection
                           Proxy = proxy
+                          Identity = WorkSandboxes.IdentityProvider.none
                           Standing = []
                           Create = fun _ _ _ -> Ok (fakeEnvironment ())
                           Log = newLog ()
@@ -1957,6 +2069,7 @@ let private registryGranting
                   Credentials = credentials
                   Selection = fun _ -> Ok grant
                   Proxy = proxy
+                  Identity = WorkSandboxes.IdentityProvider.none
                   Standing = declaredDefault
                   Create =
                     fun name spec _ ->
@@ -2039,7 +2152,8 @@ let private boundTests =
                 let grant =
                     { SelectionGrant.none with
                         Bound = Map.ofList [ "GH_TOKEN", Lent github ]
-                        WantedOnly = Set.singleton "GH_TOKEN" }
+                        WantedOnly = Set.singleton "GH_TOKEN"
+                        Identities = [] }
                 let! sandboxes, built = registryGranting grant [] WorkSandboxes.ProxyProvider.none
                 match! sandboxes.Ensure starter None None (sandbox "octo/hello:dev") SandboxRequest.defaults with
                 | Error e -> failwithf "a want refused the sandbox: %s" e
@@ -2084,6 +2198,7 @@ let private registryRouting (routes: ConnectionRoute list) (credentials: WorkSan
                                 |> List.collect (fun name -> routes |> List.map (fun route -> ResourceName.value name, route))
                               Wanted = [] } }
           Proxy = WorkSandboxes.ProxyProvider.none
+          Identity = WorkSandboxes.IdentityProvider.none
           Standing = declaredDefault
           Create = fun _ _ _ -> Ok (fakeEnvironment ())
           Log = newLog ()
@@ -2132,6 +2247,7 @@ let tests =
         standingTests
         sessionValueTests
         proxyTests
+        identityTests
         lentTokenTests
         boundTests
         routeTests

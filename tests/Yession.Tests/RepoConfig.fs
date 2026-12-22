@@ -469,6 +469,25 @@ let tests =
             let answered = Yession.Domain.Sandboxes.EnvTemplate.answer (fun _ -> "1.2.3-beta.4") template
             Expect.equal (Yession.Domain.Sandboxes.EnvTemplate.resolve None (fun _ -> None) answered) "yession/1.2.3-beta.4" "the build, where the file put it"
 
+        testCase "the identity token file reads as a reference and crosses the gate as written" <| fun () ->
+            let text = "version: 2\nsandboxes:\n  dev:\n    env:\n      AWS_WEB_IDENTITY_TOKEN_FILE: ${identity.token-file}\n"
+            match RepoConfig.fromText text with
+            | Error e -> failwithf "the file should decode: %s" e
+            | Ok read ->
+                let decl = read.File.Sandboxes |> Map.find (SandboxName.create "dev" |> expect)
+                Expect.equal
+                    (decl.EnvironmentVariables |> Map.tryFind "AWS_WEB_IDENTITY_TOKEN_FILE")
+                    (Some (Yession.Domain.Sandboxes.Derived [ Yession.Domain.Sandboxes.TemplatePart.IdentityTokenFile ]))
+                    "a reference, not text"
+                Expect.equal (Yession.Session.ConfigFile.parseSandbox (Yession.Session.ConfigFile.encodeSandbox decl)) (Ok decl) "and it crosses the gate as written"
+
+        testCase "the identity token file is written in where the sandbox holds one, and refused where it does not" <| fun () ->
+            let template = Yession.Domain.Sandboxes.EnvTemplate.parse "${identity.token-file}" |> expect
+            let provided = Yession.Domain.Sandboxes.EnvTemplate.provideIdentity (Some "/run/yession/identity/token") template |> expect
+            Expect.equal (Yession.Domain.Sandboxes.EnvTemplate.resolve None (fun _ -> None) provided) "/run/yession/identity/token" "the path"
+            Expect.isError (Yession.Domain.Sandboxes.EnvTemplate.provideIdentity None template) "no identity, no path"
+            Expect.isError (Yession.Domain.Sandboxes.EnvTemplate.parse "${identity.token}") "a field this build does not know"
+
         testCase "a session field this build does not know refuses the file, naming what it knows" <| fun () ->
             let text = "version: 2\nsandboxes:\n  dev:\n    env:\n      WHO: ${session.owner}\n"
             match RepoConfig.fromText text with

@@ -15,6 +15,9 @@ module Yession.Host.Control
 //        the deployment through the registry stream. The Manager checks the limits and
 //        relays the set. It does not read the data of an announcement.)
 //   RegisterClient   { redirectUri }  -> { clientId, clientSecret, issuer }
+//   MintIdentityToken { sandbox, repository, audience } -> { token, expiresAt }
+//        (a token from the Manager's issuer whose sub is repo:<repository>, for a sandbox's
+//         identity resource. The session is the caller's.)
 //   SetSecret        { scope, name, value } -> secret metadata (never a value)
 //   ListSecrets      { scope }        -> { secrets: metadata[] } (never values)
 //   DeleteSecret     { scope, name }  -> { deleted }
@@ -171,6 +174,9 @@ let tryHandle
     (reportAnnouncements: string -> Announcement list -> Async<Result<unit, string>>)
     (subscribeNotifications: string -> Subscribe<SessionNotification>)
     (registerClient: string -> SessionId -> string -> RegisterClientResponse)
+    // A token that names one of the caller's sandboxes' repositories (`ManagerOidc`). The
+    // session is the verified caller's. A refusal answers 400 with its reason.
+    (mintIdentity: SessionId -> IdentityTokenRequest -> Async<Result<IdentityTokenResponse, string>>)
     (secretsApi: SecretsApi option)
     (connectionsApi: ConnectionsApi option)
     (recordsApi: RecordsApi option)
@@ -301,6 +307,14 @@ let tryHandle
                 decodeAnd (Wire.fromString Wire.registerClientRequest) (fun request ->
                     let response = registerClient launchSecret caller.SessionId request.RedirectUri
                     respondJson res (Wire.toString Wire.registerClientResponse response))
+            | Some ControlRoute.MintIdentityToken ->
+                decodeAnd (Wire.fromString Wire.identityTokenRequest) (fun request ->
+                    Async.StartImmediate (
+                        async {
+                            match! mintIdentity caller.SessionId request with
+                            | Ok response -> respondJson res (Wire.toString Wire.identityTokenResponse response)
+                            | Error reason -> respond res 400 reason
+                        }))
             // Secrets (Plan 06). The arms stay thin: decode, hand the verified
             // caller to the Manager's pre-authorized handlers, map the outcome.
             // No store configured -> a clean 403; a policy Deny -> 403 with its

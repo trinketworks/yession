@@ -560,6 +560,11 @@ yession-version:
     YESSION_SESSION_VERSION: ${session.version}
 ```
 
+`${identity.token-file}` is the path of the file that holds the sandbox's identity token, as
+the sandbox sees it (`ResourceLeaf.Identity`, `IdentityTokens`). The session provides it
+before it builds the sandbox, as it provides a proxy value. The session refuses a sandbox
+whose resources grant no identity, or grant two.
+
 `${session.id}` is the id of this session, as its address and its events name it. It is for a
 value that another service records about the work, such as AWS's role session name
 (`AWS_ROLE_SESSION_NAME`). A minted id has 26 characters. An id that a person chose can be

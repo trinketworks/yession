@@ -1167,6 +1167,7 @@ let private startControlServerWith
                         (fun _ _ -> async { return Ok () })
                         (fun _ _ -> Subscription.none)
                         dummyRegister
+                        (fun _ _ -> async { return Error "unused" })
                         api
                         None
                         records

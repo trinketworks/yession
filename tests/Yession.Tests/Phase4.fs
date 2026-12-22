@@ -524,7 +524,7 @@ let private startControlServerOver
         let handler (req: IncomingMessage) (res: ServerResponse) =
             if not (
                 WebhookRelay.tryHandle relay req res
-                || Control.tryHandle (fun secret -> Map.tryFind secret table) (fun _ _ -> async { return Ok () }) (fun _ _ -> async { return Ok () }) (fun _ _ -> async { return Ok () }) (fun _ _ -> async { return Ok () }) hub.Register registerClient None None None (fun _ _ -> Subscription.none) subscribe relay.Unsubscribe ignore req res) then
+                || Control.tryHandle (fun secret -> Map.tryFind secret table) (fun _ _ -> async { return Ok () }) (fun _ _ -> async { return Ok () }) (fun _ _ -> async { return Ok () }) (fun _ _ -> async { return Ok () }) hub.Register registerClient (fun _ _ -> async { return Error "unused" }) None None None (fun _ _ -> Subscription.none) subscribe relay.Unsubscribe ignore req res) then
                 res.writeHead (404, [ ResponseHeader.ContentType "text/plain" ])
                 res.``end`` "not found"
         let server = createServer handler

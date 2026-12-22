@@ -36,7 +36,8 @@ module OperatorProfile =
     let private agentKeys = [ "guidance"; "prompt"; "network"; "web-search"; "web-fetch" ]
     let private networkKeys = [ "allow" ]
     let private leafKeys =
-        [ "mount"; "socket"; "endpoint"; "env"; "exec"; "volume"; "connection"; "seatbelt"; "device"; "capability" ]
+        [ "mount"; "socket"; "endpoint"; "env"; "exec"; "volume"; "connection"; "seatbelt"; "device"; "capability"; "identity" ]
+    let private identityKeys = [ "audience" ]
     let private mountKeys = [ "from"; "at"; "mode" ]
     let private volumeKeys = [ "name"; "at"; "mode"; "maintain" ]
     let private maintainKeys = [ "pin"; "every" ]
@@ -244,6 +245,25 @@ module OperatorProfile =
     /// `capability:` is one name or a list of them, each a capability of the Linux kernel
     /// as docker writes it (`LinuxCapability.parse` says what it refuses). One leaf for each
     /// name. The daemon refuses a name that its kernel does not have.
+    /// `identity: { audience: … }`. The audience is the name a service gives itself (AWS's is
+    /// `sts.amazonaws.com`). One that starts with `session:` is refused here and again by the
+    /// Manager: those are the audiences of sign-in tokens, and a workload token must never
+    /// pass as one.
+    let private identity : Decoder<ResourceLeaf> =
+        noUnknownKeys identityKeys
+        |> Decode.andThen (fun () -> Decode.field "audience" Decode.string)
+        |> Decode.andThen (fun audience ->
+            let trimmed = audience.Trim ()
+            if trimmed = "" then Decode.fail "identity's audience is empty. Name the service that takes the token, like sts.amazonaws.com"
+            elif trimmed |> Seq.exists System.Char.IsWhiteSpace then
+                Decode.fail (sprintf "identity's audience '%s' contains whitespace" audience)
+            elif trimmed.StartsWith "session:" then
+                Decode.fail (
+                    sprintf
+                        "identity's audience '%s' starts with session:. Those are the audiences of the Manager's sign-in tokens. Name the service that takes the token"
+                        audience)
+            else Decode.succeed (Identity trimmed))
+
     let private capabilities : Decoder<ResourceLeaf list> =
         stringList
         |> Decode.andThen (fun names ->
@@ -302,13 +322,14 @@ module OperatorProfile =
                 @ connections
                 @ (get.Optional.Field "seatbelt" seatbeltRules |> Option.defaultValue [])
                 @ (get.Optional.Field "device" devices |> Option.defaultValue [])
-                @ (get.Optional.Field "capability" capabilities |> Option.defaultValue [])))
+                @ (get.Optional.Field "capability" capabilities |> Option.defaultValue [])
+                @ (get.Optional.Field "identity" identity |> Option.toList)))
         |> Decode.andThen (fun leaves ->
             // A resource that grants nothing is a name that reads as configuration and is
             // none — the same failure an unknown key would be, arriving by a different route.
             failIf
                 (List.isEmpty leaves)
-                "this resource grants nothing. Name at least one of: mount, socket, endpoint, env, exec, volume, connection, seatbelt, device or capability"
+                "this resource grants nothing. Name at least one of: mount, socket, endpoint, env, exec, volume, connection, seatbelt, device, capability or identity"
                 (Decode.succeed (ResourceDecl.Leaf leaves)))
 
     /// An ARRAY is a composition.

@@ -1377,7 +1377,7 @@ let createWithUi
             let handler (req: IncomingMessage) (res: ServerResponse) =
                 let handled =
                     WebhookRelay.tryHandle hookRelay req res
-                    || Control.tryHandle resolveCaller reportName reportActivity reportStatus reportAnnouncements notifications.Register provider.RegisterClient secretsApi connectionsApi recordsApi connectionsHub.Register subscribeHook unsubscribeHook (fun path -> audit (SecretStore.Audit.controlUnauthorized path)) req res
+                    || Control.tryHandle resolveCaller reportName reportActivity reportStatus reportAnnouncements notifications.Register provider.RegisterClient provider.MintWorkload secretsApi connectionsApi recordsApi connectionsHub.Register subscribeHook unsubscribeHook (fun path -> audit (SecretStore.Audit.controlUnauthorized path)) req res
                     || handleConnectionsCallback req res
                     || provider.TryHandle req res
                     || (match ui, self with

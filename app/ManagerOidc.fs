@@ -71,6 +71,11 @@ type Provider =
       /// Dynamic client registration, called from the control channel: bind a client to
       /// the calling launch's control secret. Re-registration replaces (relaunch).
       RegisterClient : string -> SessionId -> string -> RegisterClientResponse
+      /// Sign a token that names a sandbox's repository, for one audience, called from the
+      /// control channel. The session is the caller's, never the body's. `sub` is
+      /// `repo:<owner>/<repo>`, which a relying party's trust rule matches. The token lives
+      /// fifteen minutes, and the session renews it before then.
+      MintWorkload : SessionId -> IdentityTokenRequest -> Async<Result<IdentityTokenResponse, string>>
       /// The launch died — its client registration dies with it.
       RevokeByControlSecret : string -> unit }
 
@@ -83,6 +88,10 @@ type Provider =
 /// authenticated subject, and the verified claims behind it (None = unattributed) — the
 /// Manager's one chance to RECORD which user it verified into which launch (Plan 06: the
 /// bindings behind ABAC).
+/// How long a workload token lives. AWS takes one of at most a day, and the session renews
+/// every five minutes, so three renewals can fail before the file is stale.
+let workloadLifetime = System.TimeSpan.FromMinutes 15.
+
 let create
     (issuerOf: unit -> string)
     (endpointOf: unit -> string)
@@ -250,5 +259,39 @@ let create
                     { ClientId = client.ClientId
                       ClientSecret = client.ClientSecret
                       Issuer = issuerOf () }
+              MintWorkload =
+                fun session request ->
+                    async {
+                        let issuer = issuerOf ()
+                        match RepoRef.create request.Repository, WorkloadAudience.check issuer request.Audience with
+                        | Error reason, _ -> return Error (sprintf "the repository '%s' is not owner/repo: %s" request.Repository reason)
+                        | _, Error reason -> return Error reason
+                        | Ok repository, Ok audience ->
+                            let now = nowUnix ()
+                            let expiresAt = now + int64 workloadLifetime.TotalSeconds
+                            let payload =
+                                Wire.workloadClaims
+                                    { NotBefore = now - 30L
+                                      ExpiresAt = expiresAt
+                                      TokenId = randomSecret ()
+                                      Repository = RepoRef.value repository
+                                      RepositoryOwner = RepoRef.owner repository
+                                      Session = SessionId.value session
+                                      Sandbox = request.Sandbox }
+                                |> Fable.Jose.JwtPayload.ofJson
+                            let! token =
+                                (Fable.Jose.signJwt payload)
+                                    .setProtectedHeader(
+                                        jsOptions<Fable.Jose.JwsHeaderParameters> (fun h ->
+                                            h.alg <- Wire.signingAlgorithm
+                                            h.kid <- kid))
+                                    .setIssuer(issuer)
+                                    .setSubject("repo:" + RepoRef.value repository)
+                                    .setAudience(audience)
+                                    .setIssuedAt()
+                                    .sign keys.privateKey
+                                |> Interop.awaitPromise
+                            return Ok { IdentityTokenResponse.Token = token; IdentityTokenResponse.ExpiresAt = expiresAt }
+                    }
               RevokeByControlSecret = registry.RevokeByControlSecret }
     }

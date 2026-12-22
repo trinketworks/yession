@@ -73,7 +73,9 @@ let private canonicalPaths (file: ProfileFile) : Result<ProfileFile, string> =
         // node. A symlink to one is still one, so there is nothing for this check to add.
         | Device _ -> None
         // A capability is a name of the kernel's, not a path.
-        | Capability _ -> None)
+        | Capability _ -> None
+        // An audience is a name a service gives itself, not a path.
+        | Identity _ -> None)
     |> function
         | Some reason -> Error reason
         | None -> Ok file

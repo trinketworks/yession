@@ -73,6 +73,9 @@
          first provider to declare a route on it. After WorkSandboxes, whose provision it
          builds for a sandbox. -->
     <Compile Include="CredentialProxy.fs" />
+    <!-- A sandbox's identity token, minted by the Manager and kept in a file the sandbox
+         reads. After WorkSandboxes, whose provider it is. -->
+    <Compile Include="IdentityTokens.fs" />
     <Compile Include="GitHubAccess.fs" />
     <!-- The `shell_profile` query (Plan 25). Beside the other two registrations, and before
          Commands, which invalidates it. -->

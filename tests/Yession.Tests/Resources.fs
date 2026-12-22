@@ -61,10 +61,11 @@ let private leafShapesFor (i: int) (mode: ResourceMountMode) : ResourceLeaf list
           Connection (sprintf "conn%d" i, ConnectionRoute.Git)
           Seatbelt (SeatbeltAllow.parse (sprintf "(allow mach-lookup (global-name \"svc%d\"))" i) |> expect)
           Device (sprintf "/dev/d%d" i)
-          Capability (LinuxCapability.parse (sprintf "CAPABILITY_%d" i) |> expect) ]
+          Capability (LinuxCapability.parse (sprintf "CAPABILITY_%d" i) |> expect)
+          Identity (sprintf "aud%d.example.com" i) ]
     for shape in shapes do
         match shape with
-        | Mount _ | Socket _ | Endpoint _ | Variable _ | Volume _ | Exec _ | Connection _ | Seatbelt _ | Device _ | Capability _ -> ()
+        | Mount _ | Socket _ | Endpoint _ | Variable _ | Volume _ | Exec _ | Connection _ | Seatbelt _ | Device _ | Capability _ | Identity _ -> ()
     shapes
 
 /// Every mount mode, proved total the same way.
@@ -555,6 +556,31 @@ let tests =
             let result =
                 OperatorProfile.parse """{ "version": 1, "resources": { "ssh": { "capability": [ "SETUID", "CAP_SETGID" ] } } }"""
             Expect.isError result "one bad name refuses the profile"
+
+        // An identity is a token for one audience. The audience of a sign-in token is never
+        // one, so a token for a sandbox cannot pass as a person's.
+        testCase "an identity resource decodes to one leaf for its audience" <| fun () ->
+            Expect.equal
+                (resolved """{ "identity": { "audience": "sts.amazonaws.com" } }""" |> ResourceClosure.describe)
+                [ "id:sts.amazonaws.com" ]
+                "one audience, one grant"
+
+        testCase "an identity with no audience, a sign-in audience or another key is refused" <| fun () ->
+            for body in
+                [ """{ "identity": { } }"""
+                  """{ "identity": { "audience": "" } }"""
+                  """{ "identity": { "audience": "session:s1" } }"""
+                  """{ "identity": { "audience": "sts.amazonaws.com", "algorithm": "ML-DSA-65" } }""" ] do
+                let result = OperatorProfile.parse (sprintf """{ "version": 1, "resources": { "aws": %s } }""" body)
+                Expect.isError result (sprintf "%s is refused" body)
+
+        testCase "an identity asks nobody, and every host holds it as asked" <| fun () ->
+            let leaf = Identity "sts.amazonaws.com"
+            let without = RealisedClosure.of' (HostLimits.of' []) (Set.singleton leaf)
+            Expect.isEmpty (RealisedClosure.differences without) "no host distinction scopes it"
+            Expect.isFalse
+                (ResourceClosure.asksItsUser (resolved """{ "identity": { "audience": "sts.amazonaws.com" } }"""))
+                "the token speaks for the repository, not for the session's user"
 
         // Only a container has a set of capabilities to add to. Each other host withholds
         // the grant with a reason, and withholds nothing else of the same resource.
@@ -1072,7 +1098,8 @@ let tests =
                     match leaf with
                     | Variable _
                     | Exec _
-                    | Connection _ -> failwithf "%A cannot depend on the host" leaf
+                    | Connection _
+                    | Identity _ -> failwithf "%A cannot depend on the host" leaf
                     | Mount mount ->
                         Expect.equal mount.Mode ResourceMountMode.Overlay
                             "only an overlay mount can, and only because no backend has a union mount"

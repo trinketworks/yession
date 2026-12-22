@@ -95,14 +95,18 @@ type SelectionGrant =
       /// The bound variables reached through `wants:` alone. A want is silent where it cannot
       /// be had, so one of these whose connection is not forwarded is left out rather than
       /// refusing the sandbox; one something NEEDS refuses it.
-      WantedOnly : Set<string> }
+      WantedOnly : Set<string>
+      /// The audiences of identity tokens that the selection grants (`ResourceLeaf.Identity`),
+      /// sorted. A sandbox that reads the token file must hold exactly one.
+      Identities : string list }
 
 module SelectionGrant =
 
     let none : SelectionGrant =
         { SelectionGrant.Connections = ForwardedConnections.none
           SelectionGrant.Bound = Map.empty
-          SelectionGrant.WantedOnly = Set.empty }
+          SelectionGrant.WantedOnly = Set.empty
+          SelectionGrant.Identities = [] }
 
     /// Out of `ResourceProfile.grants`' answer.
     let ofGrant (leaves: ResourceLeaf list, wantedOnly: Set<ResourceLeaf>) : SelectionGrant =
@@ -122,10 +126,12 @@ module SelectionGrant =
             | Connection _
             | Seatbelt _
             | Device _
-            | Capability _ -> None
+            | Capability _
+            | Identity _ -> None
         { SelectionGrant.Connections = ForwardedConnections.ofGrant (leaves, wantedOnly)
           SelectionGrant.Bound = leaves |> List.choose bound |> Map.ofList
-          SelectionGrant.WantedOnly = wantedOnly |> Set.toList |> List.choose bound |> List.map fst |> Set.ofList }
+          SelectionGrant.WantedOnly = wantedOnly |> Set.toList |> List.choose bound |> List.map fst |> Set.ofList
+          SelectionGrant.Identities = leaves |> List.choose (function Identity audience -> Some audience | _ -> None) |> List.distinct |> List.sort }
 
 /// How much memory a container may hold, in bytes: its cgroup's ceiling, past which the
 /// kernel kills a process INSIDE it rather than choosing a victim from the whole host.
