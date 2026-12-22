@@ -245,3 +245,16 @@ module RepoLink =
 type PullHead =
     { Repo : RepoRef
       Branch : string }
+
+/// The commit that the log last recorded for each checkout (`RepoHeadMoved`), by rendered
+/// repo. A checkout with no record is not in the map.
+module RepoHeads =
+
+    let recorded (events: SessionEvent list) : Map<string, string> =
+        events
+        |> List.fold
+            (fun acc event ->
+                match event with
+                | SessionEvent.RepoHeadMoved moved -> Map.add (RepoRef.value moved.Repo) moved.Commit acc
+                | _ -> acc)
+            Map.empty

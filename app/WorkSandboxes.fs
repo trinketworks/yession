@@ -225,6 +225,9 @@ type WorkSandboxesConfig =
       /// description in it would make editing prose in a repo's file read as a configuration
       /// change and refuse every running session until somebody stopped the container.
       Describe : SandboxRef -> string option
+      /// The commit that a repo's sandbox starts from, as the last fold read it. `None` for
+      /// the session's own, which no commit declares. `WorkSandboxStarting` names it.
+      CommitOf : SandboxRef -> string option
       /// Where a repo-owned sandbox sees its own checkout — `None` for the session's own,
       /// which has no repo. Asked here for the same reason `Backend` is: it is a fact about
       /// the NAME and the backend under it, and settling it anywhere earlier settles it in
@@ -846,6 +849,7 @@ let create (config: WorkSandboxesConfig) : Async<WorkSandboxes> =
                                           Sandbox = name
                                           Backend = config.Backend name
                                           Description = config.Describe name
+                                          Commit = config.CommitOf name
                                           Actor = actor
                                           OnBehalfOf = onBehalfOf
                                           CausedBy = causedBy })

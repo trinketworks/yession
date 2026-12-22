@@ -2806,6 +2806,7 @@ let private promptTests =
                                   Sandbox = SandboxRef.defaultRef
                                   Backend = "seatbelt"
                                   Description = Some "the toolchain of the repo"
+                                  Commit = None
                                   Actor = ActorRef.System; OnBehalfOf = None; CausedBy = None })
                       Status = ConversationItemStatus.Running
                       Offset = EventOffset.create 1L |> expect

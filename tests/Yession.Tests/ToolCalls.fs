@@ -161,6 +161,8 @@ let private reposAnswering (add: RepoRef -> Async<Result<RepoListing, string>>) 
       RepoLog = denied
       RepoDiff = denied
       ReadCommitted = fun _ _ -> async { return Error "not part of this test" }
+      ReadAt = fun _ _ _ -> async { return Error "not part of this test" }
+      HeadOf = fun _ -> async { return Error "not part of this test" }
       SkillsOf = fun _ -> async { return Error "not part of this test" }
       RemoveRepo = fun _ _ _ -> async { return Error "not part of this test" }
       Close = fun () -> async { return () } }
@@ -182,6 +184,7 @@ let private servicesOver (service: Repos.ReposService) : Commands.CommandService
       Sandboxes = fun () -> WorkSandboxes.unavailable
       WorkCheckout = fun repo -> "/data/repos/" + RepoRef.relativePath repo
       DeclaredSandboxes = fun () -> Read Map.empty
+      FollowHeads = fun _ -> async { return Map.empty }
       Terminals = fun () -> SessionTerminals.unavailable
       Files = fun () -> SessionFiles.unavailable
       Artifacts = fun () -> Artifacts.unavailable
@@ -726,6 +729,30 @@ let private tests' =
                 Expect.stringContains (answered answer) "git -C failed (exit 128)" "why nothing is known"
             }
 
+        // docs/decisions/2026-12-22-a-session-follows-the-commit-of-each-checkout.md
+        testCaseAsync "a repo sandbox whose commit could not be read is refused with git's reason" <|
+            async {
+                let session =
+                    openToolSession
+                        { declaringDev ignore with
+                            FollowHeads = fun _ -> async { return Map.ofList [ "octo/hello", "fatal: bad object HEAD" ] } }
+                let! answer = session.Call "start_work_sandbox" """{"name":"octo/hello:dev"}"""
+                Expect.stringContains (answered answer) "fatal: bad object HEAD" "why the start does not know the declaration"
+            }
+
+        testCaseAsync "a start follows the commits before it reads what a repo declares" <|
+            async {
+                let mutable followed = false
+                let services = declaringDev ignore
+                let session =
+                    openToolSession
+                        { services with
+                            FollowHeads = fun _ -> async { followed <- true; return Map.empty }
+                            DeclaredSandboxes = fun () -> if followed then services.DeclaredSandboxes () else NotYetRead }
+                let! answer = session.Call "start_work_sandbox" """{"name":"octo/hello:dev"}"""
+                Expect.isFalse ((answered answer).Contains "not read") "the declaration of the commit it followed"
+            }
+
         testCaseAsync "a repo sandbox whose file could not be read is not said to be undeclared" <|
             async {
                 let session =
@@ -802,6 +829,8 @@ let private reposHolding (initial: RepoListing list) (clone: RepoRef -> Result<R
           RepoLog = denied
           RepoDiff = denied
           ReadCommitted = fun _ _ -> async { return Error "not part of this test" }
+          ReadAt = fun _ _ _ -> async { return Error "not part of this test" }
+          HeadOf = fun _ -> async { return Error "not part of this test" }
           SkillsOf = fun _ -> async { return Error "not part of this test" }
           RemoveRepo = fun _ _ _ -> async { return Error "not part of this test" }
           Close = fun () -> async { return () } } }

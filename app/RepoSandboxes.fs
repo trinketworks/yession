@@ -99,6 +99,14 @@ type RepoSandboxes =
       /// What a checkout said one of its sandboxes is FOR, from the last fold. Answered here
       /// because this is what holds declarations; the sandbox manager holds none and asks.
       Described : SandboxRef -> string option
+      /// The commit that the last fold read for a checkout, by id. `None` before a fold read
+      /// it, and for a repository with no commit.
+      Commit : RepoRef -> string option
+      /// Read the commit of each checkout, and fold when one differs from the commit that the
+      /// last fold read. A start of a sandbox calls this first, so that it starts from what
+      /// the commit of its checkout declares, whoever moved `HEAD`. Answers each checkout
+      /// whose commit git could not read, by rendered repo, with git's reason.
+      Follow : CredentialFor -> Async<Map<string, string>>
       /// A person's answer to a repo's trust card: the routes it showed, and the ones they
       /// ticked. Written to their own record, and then the repo runs with their GitHub when
       /// nobody's trust runs it here yet and their answer covers what it asks.
@@ -112,6 +120,8 @@ let none : RepoSandboxes =
       Undeclared = fun () -> []
       Declared = fun () -> Read Map.empty
       Described = fun _ -> None
+      Commit = fun _ -> None
+      Follow = fun _ -> async { return Map.empty }
       Trust = fun _ _ _ _ -> async { return Error "this session has no repos to trust" } }
 
 /// What the log already says about one declaration: the reason it was last refused, when
@@ -312,6 +322,9 @@ let create
     //
     // `NotYetRead` until the first fold finishes, so nothing reads the empty map as an answer.
     let mutable declarations : Declarations = NotYetRead
+    // The commit that the last fold read for each checkout, by rendered repo. Set by the same
+    // fold that sets `declarations`, so the two always agree about which commit they are of.
+    let mutable commits : Map<string, string> = Map.empty
 
     /// Whether a repo whose sandboxes forward GitHub may start in this fold, and with whose.
     ///
@@ -413,8 +426,71 @@ let create
                 // took to mean that no file declares anything.
                 | Error reason -> declarations <- Declarations.after declarations (Error reason)
                 | Ok reads ->
-                    let unreadableCheckouts = RepoRead.unreadable reads
-                    let! read = RepoConfig.readAll service.ReadCommitted (RepoRead.listed reads |> List.map (fun listing -> listing.Repo))
+                    // The commit of each checkout first, so that every read below is of one
+                    // commit, and so that the fold can say which commit it read. A checkout
+                    // whose commit git cannot read is unreadable for this fold, as one git
+                    // cannot list is.
+                    let! heads =
+                        async {
+                            let heads = ResizeArray ()
+                            for listing in RepoRead.listed reads do
+                                let! head = service.HeadOf listing.Repo
+                                heads.Add (listing, head)
+                            return List.ofSeq heads
+                        }
+                    let unreadableCheckouts =
+                        RepoRead.unreadable reads
+                        @ (heads
+                           |> List.choose (fun (listing, head) ->
+                               match head with
+                               | Error reason -> Some { Repo = listing.Repo; Path = listing.Path; Reason = reason }
+                               | Ok _ -> None))
+                    let readable =
+                        heads |> List.choose (fun (listing, head) -> match head with Ok at -> Some (listing.Repo, at) | Error _ -> None)
+                    let atOf (repo: RepoRef) =
+                        readable
+                        |> List.tryFind (fun (listed, _) -> RepoRef.value listed = RepoRef.value repo)
+                        |> Option.bind snd
+                        |> Option.defaultValue "HEAD"
+                    let! read = RepoConfig.readAll (fun repo path -> service.ReadAt repo (atOf repo) path) (readable |> List.map fst)
+                    // A commit that differs from the last one recorded for its checkout is a
+                    // fact of its own, said before anything else of this fold, so that what
+                    // the fold says and starts for that repo names it as its cause.
+                    let! before = log.Read None System.Int32.MaxValue
+                    let recorded = RepoHeads.recorded (before.Events |> List.map (fun e -> e.Event))
+                    let! movedBy =
+                        async {
+                            let moved = ResizeArray ()
+                            for repo, at in readable do
+                                match at with
+                                | Some commit when Map.tryFind (RepoRef.value repo) recorded <> Some commit ->
+                                    let id = mintMessageId ()
+                                    do!
+                                        append
+                                            (ActorRef.Configured repo)
+                                            (SessionEvent.RepoHeadMoved
+                                                { RepoHeadMoved.MessageId = id
+                                                  RepoHeadMoved.Repo = repo
+                                                  RepoHeadMoved.Commit = commit
+                                                  RepoHeadMoved.Previous = Map.tryFind (RepoRef.value repo) recorded
+                                                  RepoHeadMoved.CausedBy = FoldCause.causeFor repo cause })
+                                    moved.Add (RepoRef.value repo, id)
+                                | _ -> ()
+                            return Map.ofSeq moved
+                        }
+                    let causeFor (repo: RepoRef) : Cause option =
+                        match Map.tryFind (RepoRef.value repo) movedBy with
+                        | Some moved -> Some (Cause.Item moved)
+                        | None -> FoldCause.causeFor repo cause
+                    commits <-
+                        readable
+                        |> List.fold
+                            (fun acc (repo, at) ->
+                                match at with
+                                | Some commit -> Map.add (RepoRef.value repo) commit acc
+                                | None -> Map.remove (RepoRef.value repo) acc)
+                            (commits
+                             |> Map.filter (fun repo _ -> unreadableCheckouts |> List.exists (fun u -> RepoRef.value u.Repo = repo)))
                     // One checkout git cannot read says nothing about its neighbours, so they
                     // are read as they are and the fold stays `Read`. Nor does it say anything
                     // about its OWN file, so what that repo declared last time stands, beside
@@ -473,7 +549,7 @@ let create
                                               RepoCapabilitiesChanged.Repo = repo
                                               RepoCapabilitiesChanged.Granted = granted
                                               RepoCapabilitiesChanged.Actor = actor
-                                              RepoCapabilitiesChanged.CausedBy = FoldCause.causeFor repo cause })
+                                              RepoCapabilitiesChanged.CausedBy = causeFor repo })
                     // Where the session's own terminals start, as the files say it
                     // (`session.shell-profile`). Before the starts, because it waits on
                     // nothing they bring up: the default sandbox is the session's own. Which
@@ -502,7 +578,7 @@ let create
                                               RepoConfigWarned.Where = profileKey
                                               RepoConfigWarned.Warning = warning
                                               RepoConfigWarned.Actor = actor
-                                              RepoConfigWarned.CausedBy = FoldCause.causeFor repo cause })
+                                              RepoConfigWarned.CausedBy = causeFor repo })
                         }
                     for repo, warning in ConfiguredProfile.conflicts declaredProfiles do
                         do! warn repo warning
@@ -556,7 +632,7 @@ let create
                                   Reason = reason
                                   Actor = actor
                                   OnBehalfOf = None
-                                  CausedBy = FoldCause.causeFor waited.Repo cause })
+                                  CausedBy = causeFor waited.Repo })
                     let! rows =
                         declared
                         |> Map.toList
@@ -591,7 +667,7 @@ let create
                                                         RepoAwaitsPerson.Sandbox = Some ref
                                                         RepoAwaitsPerson.Person = person
                                                         RepoAwaitsPerson.Actor = actor
-                                                        RepoAwaitsPerson.CausedBy = FoldCause.causeFor repo cause })
+                                                        RepoAwaitsPerson.CausedBy = causeFor repo })
                                       return
                                           Some
                                               { Repo = repo
@@ -607,7 +683,7 @@ let create
                                     let call =
                                         Commands.startWorkSandboxCall
                                             (Authority.configuredBy repo credential)
-                                            (FoldCause.causeFor repo cause)
+                                            (causeFor repo)
                                             (Waits.openStart told ref |> Option.map (fun waited -> waited.MessageId))
                                             ref
                                             decl
@@ -695,7 +771,7 @@ let create
                                           RepoConfigRefused.Reason = reason
                                           RepoConfigRefused.Detail = outcome.Detail
                                           RepoConfigRefused.Actor = actor
-                                          RepoConfigRefused.CausedBy = FoldCause.causeFor outcome.Repo cause })
+                                          RepoConfigRefused.CausedBy = causeFor outcome.Repo })
                     // What the analyzers had to say, each said ONCE: a note already in the log
                     // is not news on the next fold, and re-announcing it every time anybody
                     // touched a repo would train people to stop reading them.
@@ -714,7 +790,7 @@ let create
                                           RepoConfigWarned.Where = where
                                           RepoConfigWarned.Warning = located.Finding.Message
                                           RepoConfigWarned.Actor = actor
-                                          RepoConfigWarned.CausedBy = FoldCause.causeFor repo cause })
+                                          RepoConfigWarned.CausedBy = causeFor repo })
         }
 
     // One fold at a time. Folding is idempotent by construction, but only ONE AT A TIME:
@@ -779,11 +855,37 @@ let create
 
     let declaredAs (ref: SandboxRef) = Map.tryFind ref (Declarations.known declarations)
 
+    let follow (onBehalfOf: CredentialFor) : Async<Map<string, string>> =
+        async {
+            match repos () with
+            | None -> return Map.empty
+            | Some service ->
+                match! service.ListRepos () with
+                // The fold says why a listing failed. A start then answers from what the last
+                // fold read, which `Declarations` marks as not current.
+                | Error _ -> return Map.empty
+                | Ok reads ->
+                    let unread = ResizeArray ()
+                    let mutable moved = None
+                    for listing in RepoRead.listed reads do
+                        match! service.HeadOf listing.Repo with
+                        | Error reason -> unread.Add (RepoRef.value listing.Repo, reason)
+                        | Ok at ->
+                            if at <> Map.tryFind (RepoRef.value listing.Repo) commits && Option.isNone moved then
+                                moved <- Some listing.Repo
+                    match moved with
+                    | Some repo -> do! fold (FoldCause.Changed (repo, None)) onBehalfOf
+                    | None -> ()
+                    return Map.ofSeq unread
+        }
+
     { Fold = fold
       Outcomes = fun () -> outcomes
       Undeclared = undeclared
       Declared = fun () -> declarations
       Described = fun ref -> declaredAs ref |> Option.bind (fun decl -> decl.Description)
+      Commit = fun repo -> Map.tryFind (RepoRef.value repo) commits
+      Follow = follow
       Trust = trust }
 
 // --- the `repo_config` query ------------------------------------------------------------
@@ -799,10 +901,13 @@ let private queryDef : QueryDef =
          declaration that did not become a sandbox, and the row says why. A row in the state \
          starting is a declaration whose sandbox is coming up now. A start can take some \
          minutes. start_work_sandbox on it waits until it is up. A sandbox listed as no longer \
-         declared is still running. Only stop_work_sandbox removes it. A fold never does."
+         declared is still running. Only stop_work_sandbox removes it. A fold never does. \
+         The commit is the one whose yession.yaml the row comes from. A running sandbox keeps \
+         what it started from: a stop and a start apply what a new commit declares."
       Shape =
         Rows
             [ QueryColumn.create "repo" "repo"
+              QueryColumn.create "commit" "commit"
               QueryColumn.create "sandbox" "sandbox"
               QueryColumn.create "state" "state"
               QueryColumn.create "problem" "problem" ]
@@ -822,6 +927,10 @@ let query (current: unit -> RepoSandboxes) : Queries.QueryRegistration =
         fun () ->
             async {
                 let folded = current ()
+                let commitCell (repo: RepoRef) =
+                    match folded.Commit repo with
+                    | Some commit -> CellText (commit.Substring (0, min 12 commit.Length))
+                    | None -> CellAbsent
                 // First, when there is one: why the rows below are not the whole truth. A
                 // fold that could not list the checkouts used to leave this query answering
                 // `(none)`, the same answer as a session whose files declare nothing.
@@ -847,6 +956,7 @@ let query (current: unit -> RepoSandboxes) : Queries.QueryRegistration =
                     folded.Outcomes ()
                     |> List.map (fun outcome ->
                         [ "repo", CellText (RepoRef.value outcome.Repo)
+                          "commit", commitCell outcome.Repo
                           "sandbox",
                           (match outcome.Sandbox with
                            | Some sandbox -> CellText (SandboxRef.render sandbox)
@@ -882,6 +992,7 @@ let query (current: unit -> RepoSandboxes) : Queries.QueryRegistration =
                             | RepoOwned repo when not (Set.contains sandbox resolved) ->
                                 Some
                                     [ "repo", CellText (RepoRef.value repo)
+                                      "commit", commitCell repo
                                       "sandbox", CellText (SandboxRef.render sandbox)
                                       "state", CellText "starting"
                                       "problem", CellAbsent

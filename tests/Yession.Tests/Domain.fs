@@ -500,6 +500,7 @@ let private frameSerializationTests =
                       Sandbox = SandboxRef.parse "octo/hello:dev" |> expect
                       Backend = "docker"
                       Description = Some "day-to-day work"
+                      Commit = None
                       Actor = ActorRef.Configured (RepoRef.create "octo/hello" |> expect); OnBehalfOf = None
                       CausedBy = Some (Cause.Item messageId) }
                   WorkSandboxStartFailed
@@ -5196,6 +5197,7 @@ let private startedSandboxTests =
               Sandbox = sandbox
               Backend = "docker"
               Description = Some "the work sandbox"
+              Commit = None
               Actor = ActorRef.Agent
               OnBehalfOf = None
               CausedBy = None }

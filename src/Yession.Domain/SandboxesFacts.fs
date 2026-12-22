@@ -225,6 +225,9 @@ and WorkSandboxStarting =
       /// parity with the start it resolves into, so the running line and the started line read
       /// the same.
       Description : string option
+      /// The commit id of the checkout that a repo's sandbox starts from. `None` for the
+      /// session's own sandboxes, and in a record from before a start named its commit.
+      Commit : string option
       Actor : ActorRef
       /// Carried for the same parity: who the start is for, as `WorkSandboxStarted` says it.
       OnBehalfOf : Principal option

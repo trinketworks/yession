@@ -23,6 +23,7 @@ let private starting (id: string) (backend: string) =
           Sandbox = SandboxRef.defaultRef
           Backend = backend
           Description = None
+          Commit = None
           Actor = ActorRef.System
           OnBehalfOf = None
           CausedBy = None }

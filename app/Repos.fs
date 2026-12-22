@@ -461,6 +461,11 @@ type ReposService =
       /// The one way a repository's file reaches this process: the session opens no path a
       /// repository names (docs/technical-design.md §5, rule 20).
       ReadCommitted : CommittedFile
+      /// A file as one commit holds it, by the commit's id. The fold reads a checkout's
+      /// `yession.yaml` this way, at the commit that `HeadOf` gave, so that every read of one
+      /// fold is of one commit (docs/decisions/2026-12-22-a-session-follows-the-commit-of-each-checkout.md).
+      ReadAt : RepoRef -> string -> string -> Async<Result<string option, string>>      /// The commit at a checkout's `HEAD`, by id. `None` when `HEAD` names no commit yet.
+      HeadOf : RepoRef -> Async<Result<string option, string>>
       /// The skills that a checkout holds NOW, at `.agents/skills/<directory>/SKILL.md` in its
       /// work tree: the one thing that reaches this process from a work tree, and it comes
       /// through git in the git sandbox (docs/technical-design.md §5, rule 20). A link at any
@@ -745,9 +750,9 @@ let create (config: ReposConfig) : Result<ReposService, string> =
         /// A repository with no commit yet (an unborn `HEAD`) commits nothing, which is no file,
         /// not a failure: `ls-tree` refuses such a `HEAD`, so a refusal is asked about once more,
         /// by exit code rather than by git's words.
-        let committedUnder (repo: RepoRef) (paths: string list) : Async<Result<(string * string) list, string>> =
+        let committedUnder (repo: RepoRef) (at: string) (paths: string list) : Async<Result<(string * string) list, string>> =
             async {
-                match! runOk confined None ([ "-C"; pathOf repo; "ls-tree"; "-r"; "-z"; "HEAD"; "--" ] @ paths) with
+                match! runOk confined None ([ "-C"; pathOf repo; "ls-tree"; "-r"; "-z"; at; "--" ] @ paths) with
                 | Ok run -> return Ok (committedBlobs run.Stdout)
                 | Error e ->
                     match! runGit confined None [ "-C"; pathOf repo; "rev-parse"; "--verify"; "--quiet"; "HEAD^{commit}" ] with
@@ -764,11 +769,12 @@ let create (config: ReposConfig) : Result<ReposService, string> =
                 | Ok run -> return Ok run.Stdout
             }
 
-        let readCommitted (repo: RepoRef) (path: string) : Async<Result<string option, string>> =
+        /// A file as `at` commits it: a commit id, or `HEAD`.
+        let readAt (repo: RepoRef) (at: string) (path: string) : Async<Result<string option, string>> =
             async {
                 if not (present repo) then return Error (notACheckout repo)
                 else
-                    match! committedUnder repo [ path ] with
+                    match! committedUnder repo at [ path ] with
                     | Error e -> return Error e
                     | Ok blobs ->
                         match blobs |> List.tryFind (fun (named, _) -> named = path) with
@@ -776,6 +782,20 @@ let create (config: ReposConfig) : Result<ReposService, string> =
                         | Some (_, objectId) ->
                             let! text = blobText repo objectId
                             return text |> Result.map Some
+            }
+
+        let readCommitted (repo: RepoRef) (path: string) : Async<Result<string option, string>> = readAt repo "HEAD" path
+
+        /// The commit at the checkout's `HEAD`, by id. `None` when `HEAD` names no commit yet:
+        /// a repository with no commit.
+        let headOf (repo: RepoRef) : Async<Result<string option, string>> =
+            async {
+                if not (present repo) then return Error (notACheckout repo)
+                else
+                    match! runGit confined None [ "-C"; pathOf repo; "rev-parse"; "--verify"; "--quiet"; "HEAD^{commit}" ] with
+                    | Error e -> return Error e
+                    | Ok run when run.Code = 0 -> return Ok (Some (run.Stdout.Trim ()))
+                    | Ok _ -> return Ok None
             }
 
         /// The checkout's own root `AGENTS.md`, as `HEAD` commits it, read once at the moment
@@ -1248,6 +1268,8 @@ let create (config: ReposConfig) : Result<ReposService, string> =
           // work sandbox. Both flags turn every driver off, whatever the config says.
           RepoDiff = inspect (fun path -> [ "-C"; path; "diff"; "--no-ext-diff"; "--no-textconv" ])
           ReadCommitted = readCommitted
+          ReadAt = readAt
+          HeadOf = headOf
           SkillsOf = skillsOf
           RemoveRepo = removeRepo
           Close =

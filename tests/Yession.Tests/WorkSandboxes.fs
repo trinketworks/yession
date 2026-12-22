@@ -150,6 +150,7 @@ let private slowStart (ends: EnsureEnvironmentResult) : Async<SlowStart> =
             WorkSandboxes.create
                 { Backend = fun _ -> "fake"
                   Describe = fun _ -> None
+                  CommitOf = fun _ -> None
                   Checkout = fun _ -> None
                   Credentials = []
                   Selection = everyResourceAConnection
@@ -188,6 +189,7 @@ let private registryDeclaringWithSpecs
             WorkSandboxes.create
                 { Backend = fun _ -> "fake"
                   Describe = fun _ -> None
+                  CommitOf = fun _ -> None
                   Checkout = fun _ -> None
                   Credentials = credentials
                   Selection = everyResourceAConnection
@@ -218,6 +220,7 @@ let private registryHolding (log: EventLog<SessionEvent>) (realisation: string l
             WorkSandboxes.create
                 { Backend = fun _ -> "fake"
                   Describe = fun _ -> None
+                  CommitOf = fun _ -> None
                   Checkout = fun _ -> None
                   Credentials = []
                   Selection = everyResourceAConnection
@@ -354,6 +357,7 @@ let private ensureTests =
                     WorkSandboxes.create
                         { Backend = fun _ -> "fake"
                           Describe = fun _ -> None
+                          CommitOf = fun _ -> None
                           Checkout = fun _ -> None
                           Credentials = []
                           Selection = everyResourceAConnection
@@ -443,6 +447,7 @@ let private ensureTests =
                     WorkSandboxes.create
                         { Backend = fun _ -> "fake"
                           Describe = fun _ -> Some "day-to-day work"
+                          CommitOf = fun _ -> None
                           Checkout = fun _ -> None
                           Credentials = []
                           Selection = everyResourceAConnection
@@ -472,6 +477,7 @@ let private ensureTests =
                     WorkSandboxes.create
                         { Backend = fun _ -> "fake"
                           Describe = fun _ -> None
+                          CommitOf = fun _ -> None
                           Checkout = fun _ -> Some "/repos/owner/name"
                           Credentials = []
                           Selection = everyResourceAConnection
@@ -528,6 +534,7 @@ let private ensureTests =
                     WorkSandboxes.create
                         { Backend = fun _ -> "fake"
                           Describe = fun _ -> described.Value
+                          CommitOf = fun _ -> None
                           Checkout = fun _ -> None
                           Credentials = []
                           Selection = everyResourceAConnection
@@ -932,6 +939,7 @@ let private credentialTests =
                     WorkSandboxes.create
                         { Backend = fun _ -> "fake"
                           Describe = fun _ -> None
+                          CommitOf = fun _ -> None
                           Checkout = fun _ -> None
                           Credentials = [ source ]
                           Selection = everyResourceAConnection
@@ -1617,6 +1625,7 @@ let private registryStanding
             WorkSandboxes.create
                 { Backend = fun _ -> "fake"
                   Describe = fun _ -> None
+                  CommitOf = fun _ -> None
                   Checkout = fun _ -> None
                   Credentials = credentials
                   Selection = everyResourceAConnection
@@ -1749,6 +1758,7 @@ let private registryProxied (proxy: WorkSandboxes.ProxyProvider) (standing: (str
             WorkSandboxes.create
                 { Backend = fun _ -> "fake"
                   Describe = fun _ -> None
+                  CommitOf = fun _ -> None
                   Checkout = fun _ -> None
                   Credentials = [ githubCredential "route" ]
                   Selection = everyResourceAConnection
@@ -1873,6 +1883,7 @@ let private registryIdentified (audiences: string list) (refusal: string option)
             WorkSandboxes.create
                 { Backend = fun _ -> "fake"
                   Describe = fun _ -> None
+                  CommitOf = fun _ -> None
                   Checkout = fun _ -> None
                   Credentials = []
                   Selection = fun _ -> Ok { SelectionGrant.none with Identities = audiences }
@@ -2027,6 +2038,7 @@ let private proxyTests =
                     WorkSandboxes.create
                         { Backend = fun _ -> "fake"
                           Describe = fun _ -> None
+                          CommitOf = fun _ -> None
                           Checkout = fun _ -> None
                           Credentials = [ refusing ]
                           Selection = everyResourceAConnection
@@ -2103,6 +2115,7 @@ let private registryGranting
             WorkSandboxes.create
                 { Backend = fun _ -> "fake"
                   Describe = fun _ -> None
+                  CommitOf = fun _ -> None
                   Checkout = fun _ -> None
                   Credentials = credentials
                   Selection = fun _ -> Ok grant
@@ -2224,6 +2237,7 @@ let private registryRouting (routes: ConnectionRoute list) (credentials: WorkSan
     WorkSandboxes.create
         { Backend = fun _ -> "fake"
           Describe = fun _ -> None
+          CommitOf = fun _ -> None
           Checkout = fun _ -> None
           Credentials = credentials
           Selection =

@@ -150,6 +150,24 @@ and [<RequireQualifiedAccess>] RepoSkillsChanged =
       /// The names of the skills that the list before held and this one does not.
       Removed : string list }
 
+/// The session read a commit at a checkout's `HEAD` that differs from the last one it
+/// recorded for that checkout. Who moved `HEAD` is not known: the session's own verbs, a
+/// work sandbox and the operator can each move it. The fold that read the commit appends
+/// this before anything else, so the notes, cards and starts of that fold name it as their
+/// cause (docs/decisions/2026-12-22-a-session-follows-the-commit-of-each-checkout.md).
+///
+/// Not a line on the timeline: an agent that commits moves `HEAD` at each commit.
+and [<RequireQualifiedAccess>] RepoHeadMoved =
+    { MessageId : MessageId
+      Repo : RepoRef
+      /// The commit id now at `HEAD`.
+      Commit : string
+      /// The commit id this record replaces. `None` for the first commit recorded for the
+      /// checkout.
+      Previous : string option
+      /// What made the session read the commit, when it can say.
+      CausedBy : Cause option }
+
 /// A person consented to what a repo asks for. RETIRED: consent is now a person's trust in
 /// the repo (`RepoTrusted`). Nothing appends this. The case stays because a log written before
 /// that change still holds it, and a log that would not load is not a tidier union.

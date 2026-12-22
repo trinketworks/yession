@@ -685,6 +685,8 @@ module ConversationProjection =
         // The skills a checkout holds, when the list changed. `ActorRef.System`, because
         // nobody in the session did this: the session read the checkout before a turn.
         | SessionEvent.RepoSkillsChanged c -> proj |> noted c.MessageId ActorRef.System (Act.RepoSkillsChanged c) envelope
+        // A record for the fold, not a line: an agent that commits moves `HEAD` each time.
+        | SessionEvent.RepoHeadMoved _ -> proj
         | SessionEvent.RepoCapabilitiesApproved a -> proj |> noted a.MessageId a.Actor (Act.RepoCapabilitiesApproved a) envelope
         // Who this session's repo runs with, and when it waits for somebody to say. The agent
         // reads both as notes, which is how it learns that a repo it added is waiting.

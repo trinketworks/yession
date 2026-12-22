@@ -117,6 +117,7 @@ module InProcessManager =
                                               // This composition reads no repo files, so nothing here
                                               // has a description to give.
                                               Describe = fun _ -> None
+                                              CommitOf = fun _ -> None
                                               Checkout = fun _ -> None
                                               Credentials = []
                                               Selection = fun _ -> Ok SelectionGrant.none

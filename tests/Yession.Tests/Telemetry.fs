@@ -661,6 +661,7 @@ let private timingTests =
                           Sandbox = SandboxRef.defaultRef
                           Backend = "docker"
                           Description = None
+                          Commit = None
                           Actor = ActorRef.System
                           OnBehalfOf = None
                           CausedBy = None }

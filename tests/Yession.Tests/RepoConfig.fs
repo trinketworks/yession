@@ -43,6 +43,19 @@ let private committedIn (reposDir: string) : Repos.CommittedFile =
             return Ok (if TestFiles.exists file then Some (TestFiles.read file) else None)
         }
 
+/// Where a case writes the commit id of a checkout's `HEAD`, beside its `yession.yaml`.
+let private headPathIn (reposDir: string) (r: RepoRef) : string =
+    sprintf "%s/%s/.test-head" reposDir (RepoRef.relativePath r)
+
+/// The commit at a checkout's `HEAD`, as the case wrote it (`headPathIn`). No file is a
+/// repository with no commit.
+let private headIn (reposDir: string) : RepoRef -> Async<Result<string option, string>> =
+    fun r ->
+        async {
+            let file = headPathIn reposDir r
+            return Ok (if TestFiles.exists file then Some ((TestFiles.read file).Trim ()) else None)
+        }
+
 /// The value of an async that never waits, which `committedIn`'s reads do not: started
 /// immediately, it has settled by the time this returns.
 let private settled (work: Async<'a>) : 'a =
@@ -607,6 +620,8 @@ let private reposReading (reposDir: string) (reads: unit -> RepoRead list) : Rep
       RepoLog = fun _ -> denied ()
       RepoDiff = fun _ -> denied ()
       ReadCommitted = committedIn reposDir
+      ReadAt = fun r _ path -> committedIn reposDir r path
+      HeadOf = headIn reposDir
       SkillsOf = fun _ -> async { return Error "not part of this test" }
       RemoveRepo = fun _ _ _ -> denied ()
       Close = fun () -> async { return () } }
@@ -833,6 +848,86 @@ let private foldLog () =
 
 let foldTests =
     testList "the yession.yaml fold (Plan 27)" [
+
+        // docs/decisions/2026-12-22-a-session-follows-the-commit-of-each-checkout.md
+        testCaseAsync "a fold records the commit it read once, however often it reads it" <|
+            async {
+                let r = repo "octo/hello"
+                let dir = checkout r (Some "version: 2\nsandboxes:\n  dev: {}\n")
+                TestFiles.write (headPathIn dir r) "c1"
+                let log = foldLog ()
+                let folded = createFold (cell (Some (reposOver dir [ r ]))) (cell WorkSandboxes.unavailable) (recordingGate (ResizeArray ())) log noCapabilities
+                do! folded.Fold (FoldCause.Booted boot) CredentialFor.Deployment
+                do! folded.Fold (FoldCause.Booted boot) CredentialFor.Deployment
+                let! page = log.Read None System.Int32.MaxValue
+                let moves = page.Events |> List.choose (fun e -> match e.Event with SessionEvent.RepoHeadMoved m -> Some m.Commit | _ -> None)
+                Expect.equal moves [ "c1" ] "one record for one commit"
+            }
+
+        testCaseAsync "a commit that moved is recorded with the commit before it" <|
+            async {
+                let r = repo "octo/hello"
+                let dir = checkout r (Some "version: 2\nsandboxes:\n  dev: {}\n")
+                TestFiles.write (headPathIn dir r) "c1"
+                let log = foldLog ()
+                let folded = createFold (cell (Some (reposOver dir [ r ]))) (cell WorkSandboxes.unavailable) (recordingGate (ResizeArray ())) log noCapabilities
+                do! folded.Fold (FoldCause.Booted boot) CredentialFor.Deployment
+                TestFiles.write (headPathIn dir r) "c2"
+                do! folded.Fold (FoldCause.Booted boot) CredentialFor.Deployment
+                let! page = log.Read None System.Int32.MaxValue
+                let last = page.Events |> List.choose (fun e -> match e.Event with SessionEvent.RepoHeadMoved m -> Some (m.Commit, m.Previous) | _ -> None) |> List.last
+                Expect.equal last ("c2", Some "c1") "the move names both commits"
+            }
+
+        testCaseAsync "the fold says which commit it read" <|
+            async {
+                let r = repo "octo/hello"
+                let dir = checkout r (Some "version: 2\nsandboxes:\n  dev: {}\n")
+                TestFiles.write (headPathIn dir r) "c1"
+                let folded = createFold (cell (Some (reposOver dir [ r ]))) (cell WorkSandboxes.unavailable) (recordingGate (ResizeArray ())) (foldLog ()) noCapabilities
+                do! folded.Fold (FoldCause.Booted boot) CredentialFor.Deployment
+                Expect.equal (folded.Commit r) (Some "c1") "the commit of the read"
+            }
+
+        // The incident of 2026-12-22: a commit that an agent pulled declared more, and the next
+        // start did not see it, because nothing had folded since the pull.
+        testCaseAsync "a start follows a commit that nothing folded, and gets what it declares" <|
+            async {
+                let r = repo "octo/hello"
+                let dir = checkout r (Some "version: 2\nsandboxes:\n  dev: {}\n")
+                TestFiles.write (headPathIn dir r) "c1"
+                let folded = createFold (cell (Some (reposOver dir [ r ]))) (cell WorkSandboxes.unavailable) (recordingGate (ResizeArray ())) (foldLog ()) noCapabilities
+                do! folded.Fold (FoldCause.Booted boot) CredentialFor.Deployment
+                TestFiles.write (pathIn dir r) "version: 2\nsandboxes:\n  dev: {}\n  gate: {}\n"
+                TestFiles.write (headPathIn dir r) "c2"
+                let! _ = folded.Follow CredentialFor.Deployment
+                Expect.isTrue
+                    (Declarations.known (folded.Declared ()) |> Map.exists (fun ref _ -> SandboxName.value (SandboxRef.name ref) = "gate"))
+                    "the sandbox that the new commit declares"
+            }
+
+        testCaseAsync "a start with no commit moved does not fold" <|
+            async {
+                let r = repo "octo/hello"
+                let dir = checkout r (Some "version: 2\nsandboxes:\n  dev: {}\n")
+                TestFiles.write (headPathIn dir r) "c1"
+                let seen = ResizeArray<GatedCall> ()
+                let folded = createFold (cell (Some (reposOver dir [ r ]))) (cell WorkSandboxes.unavailable) (recordingGate seen) (foldLog ()) noCapabilities
+                do! folded.Fold (FoldCause.Booted boot) CredentialFor.Deployment
+                let before = seen.Count
+                let! _ = folded.Follow CredentialFor.Deployment
+                Expect.equal seen.Count before "no second fold, so no second start"
+            }
+
+        testCaseAsync "a start names each checkout whose commit git could not read" <|
+            async {
+                let r = repo "octo/hello"
+                let dir = checkout r (Some "version: 2\nsandboxes:\n  dev: {}\n")
+                let service = { reposOver dir [ r ] with HeadOf = fun _ -> async { return Error "fatal: bad object HEAD" } }
+                let folded = createFold (cell (Some service)) (cell WorkSandboxes.unavailable) (recordingGate (ResizeArray ())) (foldLog ()) noCapabilities
+                let! unread = folded.Follow CredentialFor.Deployment
+                Expect.equal (Map.toList unread) [ "octo/hello", "fatal: bad object HEAD" ] "the checkout and git's reason"
+            }
 
         // The fold's whole job: a declaration becomes one of the commands the session
         // already has, through the same gate the agent's goes through.
@@ -1760,6 +1855,7 @@ let foldTests =
                         RepoAwaitsPerson.CausedBy = None }
                   SessionEvent.WorkSandboxStarting
                       { MessageId = id; Sandbox = dev; Backend = "docker"; Description = None
+                        Commit = None
                         Actor = ActorRef.Configured r; OnBehalfOf = None; CausedBy = None }
                   SessionEvent.WorkSandboxStarted
                       { MessageId = id; Sandbox = dev; Backend = "docker"; Description = None; Checkout = None

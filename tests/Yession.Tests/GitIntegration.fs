@@ -701,6 +701,40 @@ let private committedReadTests =
             Expect.equal read (Ok None) "a link is not a file"
         }
 
+        testCaseAsync "the commit at HEAD is the one that git names" <| async {
+            let root = mkdtemp ()
+            makeBareFixture root "hello" |> ignore
+            let service = serviceIn root (freshLog ())
+            let! _ = service.AddRepo caller hello
+            let checkout = sprintf "%s/octo/hello" (reposIn root)
+            let named = (sandboxGit [ "rev-parse"; "HEAD" ] checkout).Trim ()
+            let! head = service.HeadOf hello
+            Expect.equal head (Ok (Some named)) "the id that rev-parse gives"
+        }
+
+        testCaseAsync "a file is read as the commit it is asked at holds it, not as HEAD does" <| async {
+            let root = mkdtemp ()
+            makeBareFixture root "hello" |> ignore
+            let service = serviceIn root (freshLog ())
+            let! _ = service.AddRepo caller hello
+            let checkout = sprintf "%s/octo/hello" (reposIn root)
+            let first = (sandboxGit [ "rev-parse"; "HEAD" ] checkout).Trim ()
+            TestFiles.write (sprintf "%s/README.md" checkout) "second\n"
+            hostGit [ "commit"; "-am"; "second" ] checkout
+            let! read = service.ReadAt hello first "README.md"
+            Expect.equal read (Ok (Some "fixture\n")) "the text of the first commit"
+        }
+
+        testCaseAsync "a repository with no commit yet has no commit at HEAD" <| async {
+            let root = mkdtemp ()
+            let checkout = sprintf "%s/octo/empty" (reposIn root)
+            TestFiles.ensureDir checkout
+            hostGit [ "init"; "-b"; "main" ] checkout
+            let service = serviceIn root (freshLog ())
+            let! head = service.HeadOf (RepoRef.create "octo/empty" |> expect)
+            Expect.equal head (Ok None) "an unborn HEAD names no commit"
+        }
+
         testCaseAsync "a repository with no commit yet declares nothing, and that is not an error" <| async {
             let root = mkdtemp ()
             let checkout = sprintf "%s/octo/empty" (reposIn root)

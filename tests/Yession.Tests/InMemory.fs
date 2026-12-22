@@ -725,6 +725,7 @@ let tests =
                             WorkSandboxes.create
                                 { Backend = fun _ -> "scripted"
                                   Describe = fun _ -> None
+                                  CommitOf = fun _ -> None
                                   Checkout = fun _ -> None
                                   Credentials = []
                                   Selection = fun _ -> Ok SelectionGrant.none

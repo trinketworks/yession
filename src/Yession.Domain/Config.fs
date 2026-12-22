@@ -278,7 +278,7 @@ module Declarations =
         | Unreadable (reason, lastRead) ->
             Some (
                 sprintf
-                    "this session could not read its checkouts' yession.yaml: %s.%s add_repo, switch_branch or remove_repo reads them again. A relaunch also reads them"
+                    "this session could not read its checkouts' yession.yaml: %s.%s A start of a sandbox reads them again when a commit moved. add_repo, switch_branch, remove_repo and a relaunch also read them"
                     reason
                     (match lastRead with
                      | Some _ -> " What it knows comes from the last read that succeeded."
