@@ -460,6 +460,7 @@ module SurfaceView =
                 | None -> html $"""<div class="{Style.surfaceLeadBar}" aria-hidden="true"></div>"""
             // Both halves wear one picture at one size, so the two lines a phone breaks this
             // into start at the same place.
+            // The line is there before anyone answers, empty, so the answer lands in it.
             let awaiting =
                 match waiting with
                 | Some a ->
@@ -467,11 +468,12 @@ module SurfaceView =
                     let agent = Entity.picture Style.avatarSm (Entity.Portrait.AgentAtWork surfaceId)
                     Some (html $"""
                         <p class="{Style.surfaceAwaiting}" role="status" data-surface-answered>
-                          <span class="{Style.surfaceAwaitingWho}">{who}<span class="{Style.who}">{a.By}</span>{Dom.Text.surfaceAnsweredWord}</span>
+                          <span class="{Style.surfaceAwaitingWho}">{who}<span class="{Style.surfaceAwaitingName} {Style.who}">{a.By}</span><span class="shrink-0">{Dom.Text.surfaceAnsweredWord}</span></span>
                           <span class="{Style.surfaceAwaitingDot}" aria-hidden="true">·</span>
                           <span class="{Style.surfaceAwaitingAgent}">{agent}<span class="{Style.srOnly}">{Dom.Text.surfaceAwaitingAgentSr}</span>{Dom.Text.surfaceAwaitingAgent}</span>
                         </p>""")
                 | None -> None
+            let reserved = html $"""<p class="{Style.surfaceAwaiting}" role="status"></p>"""
             let actions =
                 match pinned, awaiting with
                 | None, None -> Lit.nothing
@@ -479,7 +481,7 @@ module SurfaceView =
                     html $"""
                         <div class="{Style.surfaceActions}" data-surface-actions>
                           <div class="{Style.surfaceActionsLine}">{row}</div>
-                          {status |> Option.defaultValue Lit.nothing}
+                          {status |> Option.defaultValue reserved}
                         </div>"""
                 | None, Some status -> html $"""<div class="{Style.surfaceActions}">{status}</div>"""
             html $"""
