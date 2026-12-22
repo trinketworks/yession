@@ -771,7 +771,7 @@ let private answeredTests =
             Expect.isFalse (surface.Contains Dom.Text.surfaceSending) "not that anything is on its way"
             Expect.stringContains (tagWith "data-surface-answered" surface) "role=\"status\"" "a status line says who"
             let status = surface.Substring (surface.IndexOf "data-surface-answered")
-            Expect.stringContains status $"class=\"{Style.who}\"" "named, as the transcript names an author"
+            Expect.stringContains status $"class=\"{Style.surfaceAwaitingName} {Style.who}\"" "named, as the transcript names an author"
             let pictureOf mark = $"class=\"{Style.cls [ Style.avatarSm; mark ]}\""
             Expect.stringContains status (pictureOf (Entity.actorMark (ClientModel.people model) (Yession.Domain.Principal.toActor ada))) "with their picture"
             Expect.stringContains status (pictureOf Style.agentAvatarWorking) "then the agent's, in a square the same size"

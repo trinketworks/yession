@@ -569,8 +569,11 @@ module Style =
     /// to prevent.
     let private btnGrid = "inline-grid grid-cols-1 place-items-center"
 
-    /// THE bordered face, and the only one: `ring` in the `edge` tone with `ink` text, and
-    /// interaction brightens the ring (docs/visual-design.md, Hierarchy of controls).
+    /// THE bordered face, and the only one: `ring` in the `ink-faint` tone with `ink` text,
+    /// and interaction brightens the ring (docs/visual-design.md, Hierarchy of controls).
+    /// `edge` left the rectangle at about 1.3:1 against the surface, so a bordered verb
+    /// beside the fill read as floating words; `ink-faint` is the faintest tone that keeps
+    /// AA on every ground, which clears the 3:1 a control's boundary needs.
     ///
     /// There used to be two — this one in `ink-dim`, and a blue-ringed one beside it —
     /// standing in for a primary and a secondary weight that the hierarchy does not have.
@@ -586,7 +589,7 @@ module Style =
     /// (app/tailwind.css), which is what makes the fill the press state and the tilt its
     /// motion rather than the other way round.
     let btn =
-        cls [ btnFace; btnFlex; "bg-transparent cursor-pointer"; Stroke.rim; "text-ink"
+        cls [ btnFace; btnFlex; "bg-transparent cursor-pointer"; Stroke.faint; "text-ink"
               Stroke.hoverInk; "pressed:bg-ink pressed:text-bg" ]
 
     /// The same face with `err` where the interaction goes: a standalone act that DESTROYS
@@ -594,7 +597,7 @@ module Style =
     /// because `err` at rest is this product's tone for *something is wrong* rather than for
     /// *this could go wrong*, and what a control does is not visible until you reach for it.
     let btnDanger =
-        cls [ btnFace; btnFlex; "bg-transparent cursor-pointer"; Stroke.rim; "text-ink"
+        cls [ btnFace; btnFlex; "bg-transparent cursor-pointer"; Stroke.faint; "text-ink"
               Stroke.hoverErr; "hover:text-err pressed:bg-err pressed:text-bg" ]
 
     /// The FILL: a solid `blue` rectangle with its text in `bg` — *the* verb of this
@@ -2973,6 +2976,11 @@ module Style =
     /// full-width block, the ground reaches the screen and the name still lands on the line.
     let private askInset = "pl-16 pr-8 max-md:pl-12 max-md:pr-4 wide:pl-rail"
 
+    /// `askInset` with the right margin equal to the left. A surface's blocks are the agent's
+    /// own words and buttons, drawn full width, so a narrow right margin read as text and
+    /// buttons running to the screen's edge while the left held the gutter.
+    let private surfaceInset = "pl-16 pr-16 max-md:pl-12 max-md:pr-12 wide:pl-rail wide:pr-rail"
+
     /// The measure, INSIDE a block that runs edge to edge. A row's ground and its rule are the
     /// band's full width, because a highlight that stopped at a measure reads as a box drawn
     /// round the name rather than as the row; what is ON them reads at the timeline's own
@@ -4125,7 +4133,7 @@ module Style =
     /// first letter of the question lands where the card's question and every message body
     /// start. `relative`, because the way out hangs in the gutter this opens (`surfaceWay`).
     let surfaceFrame =
-        cls [ "relative min-w-0"; askInset
+        cls [ "relative min-w-0"; surfaceInset
               "has-[>button+*>[role=heading]:first-child]:[&>button]:text-heading" ]
     /// The way out, in the GUTTER on the question's line, as the card's × is (`askWay`): grey,
     /// because blue is spent on what the surface asks of you and leaving is not it. Hung there
@@ -4145,18 +4153,20 @@ module Style =
     /// are (`askActions`). On the reading rail rather than the card's edge, because a surface's
     /// buttons are the agent's words set as buttons and start where its question starts. The
     /// scroll's own foot is the gap above them.
-    let surfaceActions = cls [ askInset; "shrink-0 pb-6 phone:pb-4" ]
+    let surfaceActions = cls [ surfaceInset; "shrink-0 pb-6 phone:pb-4" ]
     /// A lone button fills the line, so one verb is one full-width target.
     let surfaceActionsLine = "min-w-0 [&>button]:w-full"
     /// Who answered, while the answer waits on the agent: the status voice the card's own
     /// waits speak in (`statusWait`), under the button that gave it. Two halves — who answered,
     /// and the agent waited on — each with its author's mark, a dot between them on one line.
-    /// On a phone the line breaks at the dot instead and the dot goes: a half per line reads
-    /// cleaner than one that wraps wherever the name's length puts it.
-    let surfaceAwaiting = cls [ statusWait; "pt-3 min-w-0 flex flex-wrap items-center gap-x-2 gap-y-1"; readingColumn ]
+    /// One line at a fixed height, drawn empty from the first frame: the answer fills the line
+    /// that was already reserved, so pressing a button moves nothing. When the line is short
+    /// the name gives way (it truncates); the verb and the agent's half do not.
+    let surfaceAwaiting = cls [ statusWait; "h-8 pt-3 min-w-0 flex items-center gap-x-2 overflow-hidden"; readingColumn ]
     let surfaceAwaitingWho = "inline-flex items-center gap-2 min-w-0"
-    let surfaceAwaitingDot = "phone:hidden"
-    let surfaceAwaitingAgent = cls [ surfaceAwaitingWho; "phone:basis-full" ]
+    let surfaceAwaitingName = "truncate min-w-0"
+    let surfaceAwaitingDot = "shrink-0"
+    let surfaceAwaitingAgent = "inline-flex items-center gap-2 shrink-0"
     let surfaceColumn = "flex flex-col gap-3 min-w-0"
     let surfaceRow = "flex flex-wrap items-center gap-3 min-w-0"
     /// A card inside a surface: one step up the greys, which is what nesting is said with.
@@ -4217,7 +4227,7 @@ module Style =
     /// spent the reading inset (`surfaceFrame`), so the list hands it back with negative
     /// margins and each row spends it again inside its own ground (`surfaceChoice`) — a lit
     /// row's ground reaches the band's edges and the word on it still lands on the rail.
-    let surfaceChoices = "flex flex-col divide-y divide-hair min-w-0 -ml-16 -mr-8 max-md:-ml-12 max-md:-mr-4 wide:-ml-rail"
+    let surfaceChoices = "flex flex-col divide-y divide-hair min-w-0 -mx-16 max-md:-mx-12 wide:-mx-rail"
     /// A choice: a whole-row press, as the card's repositories are (`askRowButton`). At least
     /// the card's row height, and taller where the agent's label needs a second line — the
     /// card's names truncate because a repository name is an identifier, but an option is a
@@ -4227,7 +4237,7 @@ module Style =
     /// stays in focus order and its press is refused by the handler, as the card's rows are
     /// while their clone runs (docs/visual-design.md, State).
     let private surfaceChoiceBase =
-        cls [ askInset; "w-full text-left flex min-h-12 py-3 border-0 cursor-pointer min-w-0 transition-colors"
+        cls [ surfaceInset; "w-full text-left flex min-h-12 py-3 border-0 cursor-pointer min-w-0 transition-colors"
               "aria-disabled:cursor-default"; focusRing ]
     let surfaceChoice = cls [ surfaceChoiceBase; "bg-transparent"; rowLift ]
     /// Chosen: the card's held row, one step up (`askRowHeld`), and the tick filled.
