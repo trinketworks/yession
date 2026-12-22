@@ -119,14 +119,13 @@ let private repoHostBackend : SandboxBackend option =
     | Ok backend -> backend
     | Error e -> failwithf "repo sandbox: %s" e
 
-/// The backend each repo's sandbox was last created under. Kept for one reader: a sandbox
-/// that is still running after its file stopped declaring it has no declaration to be
-/// answered from (`SandboxRuntime.namedBackend`).
-let private createdUnder = System.Collections.Generic.Dictionary<SandboxRef, SandboxBackend> ()
+/// The backend each repo's sandbox runs under, while it runs: set when its sandbox is
+/// created, and removed when that sandbox is disposed (`SandboxRuntime.namedBackend`).
+let private runningUnder = System.Collections.Generic.Dictionary<SandboxRef, SandboxBackend> ()
 
-/// The backend a sandbox runs under, for whoever holds its NAME and no request: by the
-/// body the last fold read for it. `SandboxRuntime.namedBackend` holds the rule. This
-/// only fetches what the rule asks about.
+/// The backend a sandbox runs under, for whoever holds its NAME and no request: the one it
+/// runs under, or by the body the last fold read for it. `SandboxRuntime.namedBackend` holds
+/// the rule. This only fetches what the rule asks about.
 let private backendOf (sandbox: SandboxRef) : SandboxBackend =
     SandboxRuntime.namedBackend
         workBackend
@@ -136,7 +135,7 @@ let private backendOf (sandbox: SandboxRef) : SandboxBackend =
          |> Declarations.known
          |> Map.tryFind sandbox
          |> Option.map (fun declared -> SandboxBody.runtime declared.Body))
-        (match createdUnder.TryGetValue sandbox with
+        (match runningUnder.TryGetValue sandbox with
          | true, backend -> Some backend
          | _ -> None)
 
@@ -449,7 +448,6 @@ let private makeSandboxes
             match SandboxRuntime.backendFor workBackend repoHostBackend (SandboxRef.scope sandbox) requested.Runtime with
             | Error e -> Error e
             | Ok backend ->
-            createdUnder.[sandbox] <- backend
 
             let workSpec = Sandboxes.withSessionShares reposDir artifactsDir backend requested
             // The backend's own container/volume namespace has to differ per sandbox, or two
@@ -496,6 +494,25 @@ let private makeSandboxes
                         (resourceProfile |> Option.map (fun file -> file.Maintenance) |> Option.defaultValue Map.empty)
                         (SandboxRef.objectName sessionId sandbox)
                         createSandbox
+                // While the sandbox runs, a reader that holds its name gets the backend it
+                // runs under (`backendOf`).
+                let createSandbox : CreateSandbox =
+                    fun policy ->
+                        async {
+                            match! createSandbox policy with
+                            | Error e -> return Error e
+                            | Ok made ->
+                                runningUnder.[sandbox] <- backend
+                                return
+                                    Ok
+                                        { made with
+                                            Dispose =
+                                                fun () ->
+                                                    async {
+                                                        runningUnder.Remove sandbox |> ignore
+                                                        do! made.Dispose ()
+                                                    } }
+                        }
                 Ok (
                     SessionEnvironment.create
                         log
