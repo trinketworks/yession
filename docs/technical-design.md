@@ -667,7 +667,10 @@ Three properties make the file safe to read from code a session just cloned:
 
 - **It is a fold, not an executor.** A declaration is one ensure-shaped `start_work_sandbox`
   through the same gate as the agent's. Asking twice changes nothing and records nothing, so
-  the fold can re-run at boot and after every verb that changes a checkout.
+  the fold can re-run at boot, after every verb that changes a checkout, and at each new
+  commit of a checkout. The fold reads each file at the commit of its checkout, and a start
+  reads that commit first
+  (docs/decisions/2026-12-22-a-session-follows-the-commit-of-each-checkout.md).
 - **The operator's environment is a ceiling, not a default.** Narrowing takes effect at once.
   The session refuses an ask that exceeds the ceiling and names what exceeded it. A file that
   says nothing gets the operator's list whole.

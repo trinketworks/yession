@@ -102,6 +102,9 @@ type RepoSandboxes =
       /// The commit that the last fold read for a checkout, by id. `None` before a fold read
       /// it, and for a repository with no commit.
       Commit : RepoRef -> string option
+      /// The checkouts that the last fold listed: the ones whose refs the session watches
+      /// (`HeadWatch`).
+      Folded : unit -> RepoRef list
       /// Read the commit of each checkout, and fold when one differs from the commit that the
       /// last fold read. A start of a sandbox calls this first, so that it starts from what
       /// the commit of its checkout declares, whoever moved `HEAD`. Answers each checkout
@@ -121,6 +124,7 @@ let none : RepoSandboxes =
       Declared = fun () -> Read Map.empty
       Described = fun _ -> None
       Commit = fun _ -> None
+      Folded = fun () -> []
       Follow = fun _ -> async { return Map.empty }
       Trust = fun _ _ _ _ -> async { return Error "this session has no repos to trust" } }
 
@@ -325,6 +329,8 @@ let create
     // The commit that the last fold read for each checkout, by rendered repo. Set by the same
     // fold that sets `declarations`, so the two always agree about which commit they are of.
     let mutable commits : Map<string, string> = Map.empty
+    // The checkouts that the last fold listed, readable or not.
+    let mutable folded : RepoRef list = []
 
     /// Whether a repo whose sandboxes forward GitHub may start in this fold, and with whose.
     ///
@@ -426,6 +432,7 @@ let create
                 // took to mean that no file declares anything.
                 | Error reason -> declarations <- Declarations.after declarations (Error reason)
                 | Ok reads ->
+                    folded <- reads |> List.map RepoRead.repo
                     // The commit of each checkout first, so that every read below is of one
                     // commit, and so that the fold can say which commit it read. A checkout
                     // whose commit git cannot read is unreadable for this fold, as one git
@@ -885,6 +892,7 @@ let create
       Declared = fun () -> declarations
       Described = fun ref -> declaredAs ref |> Option.bind (fun decl -> decl.Description)
       Commit = fun repo -> Map.tryFind (RepoRef.value repo) commits
+      Folded = fun () -> folded
       Follow = follow
       Trust = trust }
 

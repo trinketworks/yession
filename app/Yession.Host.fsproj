@@ -99,6 +99,8 @@
          a declaration becomes one of ITS calls and the encoding of that call is private to
          it — there is no second way to ask for a sandbox. -->
     <Compile Include="RepoSandboxes.fs" />
+    <!-- When to read the commits of the checkouts again. After RepoSandboxes.fs, whose fold reads them. -->
+    <Compile Include="HeadWatch.fs" />
     <!-- The agent turn, as F# over `Fable.ClaudeAgentSdk` and `Fable.Zod`. After Http.fs,
          whose `reasonOf` says what a rejection said, and after Commands.fs, whose registry
          a turn's tools are built from. -->

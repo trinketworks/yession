@@ -1333,8 +1333,12 @@ After the fixes land, one pass rewrites it to what still reproduces.
       and nothing else. A value that needs expansion belongs in an actual `sh -c`.
     - **No per-session ceiling.** The tier-3 operator env is host-wide, so a human at the command
       gate bounds a widening ask, not a policy for this session.
-    - **No file watcher.** A `git pull` that changes the file takes effect at the next fold
-      trigger: boot, or `add_repo` / `switch_branch` / `remove_repo`.
+    - **A running sandbox keeps what it started from.** A commit that changes the file reaches
+      the next start of each sandbox, whoever made the commit. A start reads the commit of its
+      checkout first. A sandbox that runs is not restarted: `repo_config` names the commit, and
+      a stop and a start apply the new declaration. The session watches the refs of each
+      checkout, so the fold also reads a new commit when no start comes. A change that the
+      watch misses is read at the next start, verb or boot.
     - **No session-wide keys, and there will not be.** Gates, approvals and MCP servers are
       session-wide, so two repos that disagree have no honest tie-break. Those stay the
       operator's. A `repos:` key (this repo needs that one) is recursive, and its fixed point is

@@ -757,6 +757,18 @@ let mutable private queryRegistry : Queries.QueryRegistry = Queries.empty
 ///
 /// The fold cause is asked of each authority, because at an arrival each one is its own
 /// reason: Ada connecting is why the fold on Ada's authority ran.
+/// What the watch on the checkouts' refs calls when a ref changed (`HeadWatch`). Set below,
+/// where a read of the commits is defined.
+let mutable private onHeadsMoved : unit -> unit = ignore
+
+/// The watch on the refs of each checkout that the last fold listed. It only says when to
+/// read the commits again (`HeadWatch`).
+let private headWatch =
+    HeadWatch.create Fable.NodeExtras.Files.watchDirectory Fable.NodeExtras.Timers.unheld 1000 (fun () -> onHeadsMoved ())
+
+let private watchFolded () =
+    headWatch.Watch (repoSandboxes.Folded () |> List.map (fun repo -> sprintf "%s/%s" reposDir (RepoRef.relativePath repo)))
+
 let private foldFor (causeOf: CredentialFor -> FoldCause) (authorities: CredentialFor list) : Async<unit> =
     async {
         for onBehalfOf in authorities do
@@ -764,7 +776,22 @@ let private foldFor (causeOf: CredentialFor -> FoldCause) (authorities: Credenti
         if not (List.isEmpty authorities) then
             queryRegistry.Invalidate RepoSandboxes.queryName
             queryRegistry.Invalidate WorkSandboxes.queryName
+            watchFolded ()
     }
+
+/// Read the commit of each checkout, and fold when one moved (`RepoSandboxes.Follow`). A fold
+/// that this runs feeds the same two queries as every other fold.
+let private followHeads (onBehalfOf: CredentialFor) : Async<Map<string, string>> =
+    async {
+        let! unread = repoSandboxes.Follow onBehalfOf
+        queryRegistry.Invalidate RepoSandboxes.queryName
+        queryRegistry.Invalidate WorkSandboxes.queryName
+        watchFolded ()
+        return unread
+    }
+
+// A ref that changed is read on nobody's authority, as the boot's fold is.
+do onHeadsMoved <- fun () -> Async.StartImmediate (followHeads CredentialFor.Deployment |> Async.Ignore)
 
 /// The pull requests this session watches (Plan 14 follow-on). A cell like the others:
 /// the query surface is composed before the log exists, and the poller needs the log.
@@ -1066,15 +1093,7 @@ let private commandServices : Commands.CommandServices =
       Sandboxes = fun () -> workSandboxes
       WorkCheckout = fun repo -> Sandboxes.checkoutAt reposDir repo
       DeclaredSandboxes = fun () -> repoSandboxes.Declared ()
-      // A fold that a start runs feeds the same two queries as every other fold (`foldFor`).
-      FollowHeads =
-        fun onBehalfOf ->
-            async {
-                let! unread = repoSandboxes.Follow onBehalfOf
-                queryRegistry.Invalidate RepoSandboxes.queryName
-                queryRegistry.Invalidate WorkSandboxes.queryName
-                return unread
-            }
+      FollowHeads = followHeads
       Terminals = fun () -> terminals
       Files = fun () -> files
       Artifacts = fun () -> artifacts
