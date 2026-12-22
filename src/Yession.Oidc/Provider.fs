@@ -13,21 +13,39 @@ open Yession.Domain
 
 /// A dynamically-registered OAuth client — one per session launch.
 type RegisteredClient =
-    { ClientId : string
+    { /// `session:<id>` (`RegisteredClient.idOf`). It is also the `aud` of every ID token
+      /// issued to this client.
+      ClientId : string
+      /// The session this client is. Carried, not parsed back out of `ClientId`.
+      Session : SessionId
       ClientSecret : string
       RedirectUri : string
       /// The per-launch control secret this registration rode in on; revoking that
       /// secret revokes the client.
       ControlSecret : string }
 
-/// Registered clients, keyed by client id (the session id — sessions are the only
+[<RequireQualifiedAccess>]
+module RegisteredClient =
+
+    /// What every session's client id starts with. A session id may be any name a person
+    /// chose, `sts.amazonaws.com` included, and a client id is the `aud` of the ID tokens
+    /// this provider signs. The prefix keeps those audiences apart from every audience a
+    /// workload token can name (a cloud's), so no person's token passes as a workload's.
+    [<Literal>]
+    let prefix = "session:"
+
+    /// The client id of a session.
+    let idOf (session: SessionId) : string = prefix + SessionId.value session
+
+/// Registered clients, keyed by client id (one per session — sessions are the only
 /// clients, and re-registration on relaunch replaces the previous launch's client).
 type ClientRegistry (mintSecret: unit -> string) =
     let mutable clients : Map<string, RegisteredClient> = Map.empty
 
     member _.Register (controlSecret: string) (sessionId: SessionId) (redirectUri: string) : RegisteredClient =
         let client =
-            { ClientId = SessionId.value sessionId
+            { ClientId = RegisteredClient.idOf sessionId
+              Session = sessionId
               ClientSecret = mintSecret ()
               RedirectUri = redirectUri
               ControlSecret = controlSecret }

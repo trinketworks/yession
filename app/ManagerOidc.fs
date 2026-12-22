@@ -155,13 +155,12 @@ let create
                 | Ok grant ->
                     // Record the binding BEFORE the token response leaves: the moment
                     // the RP holds the token, the Manager already knows the user.
-                    // ClientId is a session id by construction (only DCR from the
-                    // control channel registers clients); a parse failure is a bug
-                    // surfaced by the policy denying, never a crash here.
-                    (match SessionId.create grant.Client.ClientId, UserId.create grant.Identity.Subject with
-                     | Ok sessionId, Ok subject ->
-                         onTokenIssued grant.Client.ControlSecret sessionId subject grant.Identity.Claims
-                     | _ -> ())
+                    // A subject that is not a user id is a bug surfaced by the policy
+                    // denying, never a crash here.
+                    (match UserId.create grant.Identity.Subject with
+                     | Ok subject ->
+                         onTokenIssued grant.Client.ControlSecret grant.Client.Session subject grant.Identity.Claims
+                     | Error _ -> ())
                     let payload =
                         IdTokenAttribution.ofIdentity grant.Identity.Claims
                         |> Wire.toString Wire.idTokenAttribution
