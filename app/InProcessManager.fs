@@ -127,7 +127,8 @@ module InProcessManager =
                                               Standing = [ SandboxRef.name SandboxRef.defaultRef, SandboxRequest.defaults ]
                                               Create = create
                                               Log = log
-                                              Clock = fun () -> DateTimeOffset.UtcNow }
+                                              Clock = fun () -> DateTimeOffset.UtcNow
+                                              Session = request.SessionId }
                                 })
                     let baseLog = makeLog |> Option.map (fun make -> make request.SessionId)
                     let docStore = makeDocStore |> Option.map (fun make -> make request.SessionId)

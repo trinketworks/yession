@@ -38,11 +38,14 @@ type SessionValue =
     /// `--version` says, and what its UI's footer shows (`dev`, `test` or `0.0.0-g<rev>` where
     /// a build cannot know a release number).
     | Version
+    /// `${session.id}`: the id of this session, as its address and its events name it. A
+    /// value another service can record about the work, such as AWS's role session name.
+    | Id
 
 module SessionValue =
 
     /// Each, as a reference writes it after `session.`.
-    let all : (string * SessionValue) list = [ "version", SessionValue.Version ]
+    let all : (string * SessionValue) list = [ "version", SessionValue.Version; "id", SessionValue.Id ]
 
     let name (value: SessionValue) : string =
         all |> List.find (fun (_, v) -> v = value) |> fst
@@ -78,7 +81,7 @@ module EnvTemplate =
 
     /// The namespaces this build knows. Others are refused by name, so a reference a later
     /// build would understand is never read as text this one silently kept.
-    let private namespaces = [ "env.NAME"; "proxy.https"; "proxy.ca-file"; "proxy.ca-dir"; "session.version" ]
+    let private namespaces = [ "env.NAME"; "proxy.https"; "proxy.ca-file"; "proxy.ca-dir"; "session.version"; "session.id" ]
 
     let private isNameChar (c: char) =
         (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c = '_'

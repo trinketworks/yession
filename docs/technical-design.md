@@ -560,6 +560,11 @@ yession-version:
     YESSION_SESSION_VERSION: ${session.version}
 ```
 
+`${session.id}` is the id of this session, as its address and its events name it. It is for a
+value that another service records about the work, such as AWS's role session name
+(`AWS_ROLE_SESSION_NAME`). A minted id has 26 characters. An id that a person chose can be
+longer than such a service accepts.
+
 An operator may bind the same references in a resource's `env:`, for every sandbox that
 selects it (`VariableValue`, `SelectionGrant`):
 
