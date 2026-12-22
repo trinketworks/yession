@@ -160,7 +160,8 @@ let private slowStart (ends: EnsureEnvironmentResult) : Async<SlowStart> =
                           creates <- creates + 1
                           Ok environment
                   Log = newLog ()
-                  Clock = fixedClock }
+                  Clock = fixedClock
+                  Session = sessionId }
         return
             { Sandboxes = sandboxes
               Release = release
@@ -197,7 +198,8 @@ let private registryDeclaringWithSpecs
                         specs.Add (SandboxRef.render name, spec.WorkingDirectory)
                         Ok (fakeEnvironment ())
                   Log = log
-                  Clock = fixedClock }
+                  Clock = fixedClock
+                  Session = sessionId }
         return created, built, specs
     }
 
@@ -221,7 +223,8 @@ let private registryHolding (log: EventLog<SessionEvent>) (realisation: string l
                   Standing = declaredDefault
                   Create = fun _ _ _ -> Ok (fakeEnvironmentHolding realisation)
                   Log = log
-                  Clock = fixedClock }
+                  Clock = fixedClock
+                  Session = sessionId }
         return created
     }
 
@@ -355,7 +358,8 @@ let private ensureTests =
                           Standing = []
                           Create = fun _ _ _ -> Ok (fakeEnvironmentFailing "the docker daemon is not reachable")
                           Log = log
-                          Clock = fixedClock }
+                          Clock = fixedClock
+                          Session = sessionId }
                 let sandboxes = created
                 match! sandboxes.Ensure starter None None (sandbox "octo/hello:test") (forwarding []) with
                 | Error reason -> Expect.equal reason "the docker daemon is not reachable" "the ask fails with why"
@@ -442,7 +446,8 @@ let private ensureTests =
                           Standing = []
                           Create = fun _ _ _ -> Ok (fakeEnvironment ())
                           Log = log
-                          Clock = fixedClock }
+                          Clock = fixedClock
+                          Session = sessionId }
                 let sandboxes = created
                 let! _ = sandboxes.Ensure starter None None (sandbox "octo/hello:test") (forwarding [])
                 let! events = eventsOf log
@@ -469,7 +474,8 @@ let private ensureTests =
                           Standing = []
                           Create = fun _ _ _ -> Ok (fakeEnvironment ())
                           Log = log
-                          Clock = fixedClock }
+                          Clock = fixedClock
+                          Session = sessionId }
                 let sandboxes = created
                 let! _ = sandboxes.Ensure starter None None (sandbox "octo/hello:test") (forwarding [])
                 let! events = eventsOf log
@@ -523,7 +529,8 @@ let private ensureTests =
                           Standing = []
                           Create = fun _ _ _ -> Ok (fakeEnvironment ())
                           Log = log
-                          Clock = fixedClock }
+                          Clock = fixedClock
+                          Session = sessionId }
                 let sandboxes = created
                 let! _ = sandboxes.Ensure starter None None (sandbox "octo/hello:test") (forwarding [])
                 described.Value <- Some "as somebody later put it"
@@ -925,7 +932,8 @@ let private credentialTests =
                           Standing = []
                           Create = fun name _ _ -> if name = SandboxRef.defaultRef then Ok (fakeEnvironment ()) else Error "no room"
                           Log = log
-                          Clock = fixedClock }
+                          Clock = fixedClock
+                          Session = sessionId }
                 let sandboxes = created
                 match! sandboxes.Ensure starter None None (sandbox "octo/hello:test") (forwarding [ "github" ]) with
                 | Ok _ -> failwith "expected the build to refuse"
@@ -1600,7 +1608,8 @@ let private registryStanding
                   Standing = standing |> List.map (fun (name, request) -> SandboxName.create name |> expect, request)
                   Create = fun _ _ _ -> Ok (fakeEnvironment ())
                   Log = log
-                  Clock = fixedClock }
+                  Clock = fixedClock
+                  Session = sessionId }
         return created
     }
 
@@ -1733,7 +1742,8 @@ let private registryProxied (proxy: WorkSandboxes.ProxyProvider) (standing: (str
                         built.Add (SandboxRef.render name, spec)
                         Ok (fakeEnvironment ())
                   Log = newLog ()
-                  Clock = fixedClock }
+                  Clock = fixedClock
+                  Session = sessionId }
         return created, built
     }
 
@@ -1802,6 +1812,21 @@ let private sessionValueTests =
                         Expect.equal (EnvTemplate.resolve None (fun _ -> None) template) Yession.Host.Version.current "the build, written in"
                     | other -> failwithf "expected the answered value, got %A" other
             }
+
+        testCaseAsync "a sandbox that names the session's id is built with this session's" <|
+            async {
+                let _, proxy = fakeProxy None
+                let! sandboxes, built = registryProxied proxy []
+                let request = { Spec = { (asking "AWS_ROLE_SESSION_NAME" "${session.id}").Spec with Uses = [] } }
+                match! sandboxes.Ensure starter None None (sandbox "octo/hello:dev") request with
+                | Error e -> failwithf "should start: %s" e
+                | Ok _ ->
+                    let _, spec = built |> Seq.find (fun (name, _) -> name = "octo/hello:dev")
+                    match spec.EnvironmentVariables |> Map.tryFind "AWS_ROLE_SESSION_NAME" with
+                    | Some (Derived template) ->
+                        Expect.equal (EnvTemplate.resolve None (fun _ -> None) template) (SessionId.value sessionId) "the id, written in"
+                    | other -> failwithf "expected the answered value, got %A" other
+            }
     ]
 
 let private proxyTests =
@@ -1860,7 +1885,8 @@ let private proxyTests =
                           Standing = []
                           Create = fun _ _ _ -> Ok (fakeEnvironment ())
                           Log = newLog ()
-                          Clock = fixedClock }
+                          Clock = fixedClock
+                          Session = sessionId }
                 let wanted =
                     { Spec =
                         { (asking "SSL_CERT_FILE" "${proxy.ca-file}").Spec with
@@ -1937,7 +1963,8 @@ let private registryGranting
                         built.Add (SandboxRef.render name, spec)
                         Ok (fakeEnvironment ())
                   Log = newLog ()
-                  Clock = fixedClock }
+                  Clock = fixedClock
+                  Session = sessionId }
         return created, built
     }
 
@@ -2060,7 +2087,8 @@ let private registryRouting (routes: ConnectionRoute list) (credentials: WorkSan
           Standing = declaredDefault
           Create = fun _ _ _ -> Ok (fakeEnvironment ())
           Log = newLog ()
-          Clock = fixedClock }
+          Clock = fixedClock
+          Session = sessionId }
 
 let private routeTests =
     let terminal = TerminalId.create "term-a" |> expect

@@ -571,7 +571,8 @@ let private makeSandboxes
                             | Error e -> failwithf "sandbox '%s' in the resources profile: %s" (SandboxName.value name) e)
                       Create = create
                       Log = log
-                      Clock = clock.Now }
+                      Clock = clock.Now
+                      Session = sessionId }
         }
 
 // Where this session is reachable from outside, from the same two

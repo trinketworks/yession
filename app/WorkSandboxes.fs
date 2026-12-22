@@ -231,7 +231,9 @@ type WorkSandboxesConfig =
       /// starting anything.
       Create : SandboxRef -> EnvironmentSpec -> Provision -> Result<SessionEnvironment.SessionEnvironment, string>
       Log : EventLog<SessionEvent>
-      Clock : unit -> DateTimeOffset }
+      Clock : unit -> DateTimeOffset
+      /// This session, for `${session.id}`.
+      Session : SessionId }
 
 /// What an `Ensure` did, which is not the same question as what it returned.
 ///
@@ -529,13 +531,14 @@ let create (config: WorkSandboxesConfig) : Async<WorkSandboxes> =
                                 if Map.containsKey variable declared then declared else Map.add variable value declared)
                             spec.EnvironmentVariables })
 
-        // What a spec asks of the session itself (`${session.version}`), answered into it from
+        // What a spec asks of the session itself (`${session.version}`, `${session.id}`), answered into it from
         // this process — after the operator's lines are bound, so a resource's reference is
         // answered exactly as a repo's is. Needs no connection and is never refused.
         let answerSession (spec: EnvironmentSpec) : EnvironmentSpec =
             let session (value: SessionValue) =
                 match value with
                 | SessionValue.Version -> Version.current
+                | SessionValue.Id -> SessionId.value config.Session
             { spec with
                 EnvironmentVariables =
                     spec.EnvironmentVariables

@@ -733,7 +733,8 @@ let tests =
                                   Standing = [ SandboxName.create "test" |> expect, SandboxRequest.defaults ]
                                   Create = fun name _ _ -> Ok (environmentNamed (SandboxRef.render name))
                                   Log = log
-                                  Clock = fun () -> System.DateTimeOffset (2026, 1, 1, 0, 0, 0, System.TimeSpan.Zero) }
+                                  Clock = fun () -> System.DateTimeOffset (2026, 1, 1, 0, 0, 0, System.TimeSpan.Zero)
+                                  Session = SessionId.create "sess-in-memory" |> expect }
                     }
                 let! host = Host.startWithEnvironment None (Some makeSandboxes) None (sid ()) 0
 
