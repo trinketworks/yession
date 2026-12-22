@@ -1406,6 +1406,7 @@ let private actsModel : ClientModel =
                       Sandbox = SandboxRef.defaultRef
                       Backend = "srt"
                       Description = None
+                      Commit = None
                       Actor = ActorRef.Session; OnBehalfOf = None; CausedBy = None })
           Status = ConversationItemStatus.Running
           Offset = offset 32L

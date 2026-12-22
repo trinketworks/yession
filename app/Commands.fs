@@ -65,6 +65,10 @@ type CommandServices =
       /// one carries a declaration with nothing in it — so a start given the caller's
       /// declaration verbatim came up, or refused, as something the repo never wrote.
       DeclaredSandboxes : unit -> Declarations
+      /// Read the commit of each checkout, and fold when one moved (`RepoSandboxes.Follow`).
+      /// A start asks this before it reads `DeclaredSandboxes`. Answers each checkout whose
+      /// commit git could not read, by rendered repo.
+      FollowHeads : CredentialFor -> Async<Map<string, string>>
       /// The terminal manager, which owns the shell profile (Plan 25).
       Terminals : unit -> SessionTerminals.SessionTerminals
       /// The files inside each sandbox, for the two commands that change one.
@@ -1156,10 +1160,26 @@ let private sandboxCapabilitiesFor
           { capabilities.Sandboxes with
               Start =
                 fun name decl ->
-                  match startAs services name decl with
-                  | Error e -> async { return Error e }
-                  | Ok (name, decl) ->
-                      capabilities.RunGated (startWorkSandboxCall (Authority.agentFor turnActor) None None name decl)
+                  async {
+                      // The commit of each checkout first: a start brings a repo's sandbox up
+                      // as the commit of its checkout declares it, whoever moved `HEAD`
+                      // (docs/decisions/2026-12-22-a-session-follows-the-commit-of-each-checkout.md).
+                      let! unread = services.FollowHeads (CredentialFor.Person turnActor)
+                      match startAs services name decl with
+                      | Error e -> return Error e
+                      | Ok (name, decl) ->
+                          match SandboxRef.scope name with
+                          | RepoOwned repo when Map.containsKey (RepoRef.value repo) unread ->
+                              return
+                                  Error (
+                                      sprintf
+                                          "this session could not read the commit of %s's checkout, so it does not know what that commit declares: %s"
+                                          (RepoRef.value repo)
+                                          unread.[RepoRef.value repo])
+                          | RepoOwned _
+                          | SessionOwned ->
+                              return! capabilities.RunGated (startWorkSandboxCall (Authority.agentFor turnActor) None None name decl)
+                  }
               Stop =
                 fun name ->
                   gated

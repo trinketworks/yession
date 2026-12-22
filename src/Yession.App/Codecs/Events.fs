@@ -804,6 +804,24 @@ module Events =
                   RepoSkillsChanged.Added = get.Required.Field "added" (Decode.list Decode.string)
                   RepoSkillsChanged.Removed = get.Required.Field "removed" (Decode.list Decode.string) }) }
 
+    let private repoHeadMoved : Codec<RepoHeadMoved> =
+        { Encode =
+            fun (p: RepoHeadMoved) ->
+                Encode.object
+                    [ "messageId", Codec.messageId.Encode p.MessageId
+                      "repo", Codec.repoRef.Encode p.Repo
+                      "commit", Encode.string p.Commit
+                      "previous", Encode.option Encode.string p.Previous
+                      "causedBy", Encode.option Codec.cause.Encode p.CausedBy ]
+          Decode =
+            Decode.object (fun get ->
+                { RepoHeadMoved.MessageId = get.Required.Field "messageId" Codec.messageId.Decode
+                  RepoHeadMoved.Repo = get.Required.Field "repo" Codec.repoRef.Decode
+                  RepoHeadMoved.Commit = get.Required.Field "commit" Decode.string
+                  RepoHeadMoved.Previous = get.Optional.Field "previous" (Decode.option Decode.string) |> Option.flatten
+                  RepoHeadMoved.CausedBy =
+                    get.Optional.Field "causedBy" (Decode.option Codec.cause.Decode) |> Option.flatten }) }
+
     /// A `repoAdded` record is one of two things, told apart by the branch. Before the add
     /// was recorded up front, it was written once the clone had landed and carried what
     /// `RepoCloned` carries now — so one with a branch IS a clone, from a log that has no
@@ -1231,6 +1249,7 @@ module Events =
                       "sandbox", Codec.sandboxRef.Encode p.Sandbox
                       "backend", Encode.string p.Backend
                       "description", Encode.option Encode.string p.Description
+                      "commit", Encode.option Encode.string p.Commit
                       "actor", Codec.actor.Encode p.Actor
                       "onBehalfOf", Encode.option Codec.principal.Encode p.OnBehalfOf
                       "causedBy", Encode.option Codec.cause.Encode p.CausedBy ]
@@ -1241,6 +1260,8 @@ module Events =
                   WorkSandboxStarting.Backend = get.Required.Field "backend" Decode.string
                   WorkSandboxStarting.Description =
                     get.Optional.Field "description" (Decode.option Decode.string) |> Option.flatten
+                  // Optional in: a start written before a start named its commit names none.
+                  WorkSandboxStarting.Commit = get.Optional.Field "commit" (Decode.option Decode.string) |> Option.flatten
                   WorkSandboxStarting.Actor = get.Required.Field "actor" Codec.actor.Decode
                   WorkSandboxStarting.OnBehalfOf =
                     get.Optional.Field "onBehalfOf" (Decode.option Codec.principal.Decode) |> Option.flatten
@@ -1986,6 +2007,8 @@ module Events =
                           "payload", repoCapabilitiesChanged.Encode p ]
                 | RepoSkillsChanged p ->
                     Encode.object [ "type", Encode.string "repoSkillsChanged"; "payload", repoSkillsChanged.Encode p ]
+                | RepoHeadMoved p ->
+                    Encode.object [ "type", Encode.string "repoHeadMoved"; "payload", repoHeadMoved.Encode p ]
                 | RepoCapabilitiesApproved p ->
                     Encode.object
                         [ "type", Encode.string "repoCapabilitiesApproved"
@@ -2102,6 +2125,7 @@ module Events =
                 | "repoCapabilitiesChanged" ->
                     Decode.field "payload" repoCapabilitiesChanged.Decode |> Decode.map RepoCapabilitiesChanged
                 | "repoSkillsChanged" -> Decode.field "payload" repoSkillsChanged.Decode |> Decode.map RepoSkillsChanged
+                | "repoHeadMoved" -> Decode.field "payload" repoHeadMoved.Decode |> Decode.map RepoHeadMoved
                 | "repoCapabilitiesApproved" ->
                     Decode.field "payload" repoCapabilitiesApproved.Decode |> Decode.map RepoCapabilitiesApproved
                 | "repoTrustAsked" -> Decode.field "payload" repoTrustAsked.Decode |> Decode.map RepoTrustAsked

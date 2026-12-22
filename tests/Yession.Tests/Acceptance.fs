@@ -608,6 +608,7 @@ let private renderRunningBy (author: ActorRef) : string =
                       Sandbox = SandboxRef.defaultRef
                       Backend = "srt"
                       Description = None
+                      Commit = None
                       Actor = author; OnBehalfOf = None; CausedBy = None })
           Status = ConversationItemStatus.Running
           Offset = EventOffset.create 1L |> expect
@@ -2308,6 +2309,7 @@ let private uiChecklistTests =
                               Sandbox = SandboxRef.defaultRef
                               Backend = "srt"
                               Description = None
+                              Commit = None
                               Actor = ActorRef.Agent; OnBehalfOf = None; CausedBy = None })
                   Status = ConversationItemStatus.Running
                   Offset = EventOffset.create 1L |> expect

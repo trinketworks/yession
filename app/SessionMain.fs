@@ -563,6 +563,11 @@ let private makeSandboxes
                       // Asked of the fold rather than captured, because the sandbox manager is
                       // built before the first fold has run and a description arrives with it.
                       Describe = fun ref -> repoSandboxes.Described ref
+                      CommitOf =
+                        fun ref ->
+                            match SandboxRef.scope ref with
+                            | RepoOwned repo -> repoSandboxes.Commit repo
+                            | SessionOwned -> None
                       // Answered from the ref's own scope: a repo's sandbox has that repo's
                       // checkout, at the one path every sandbox shares.
                       Checkout =
@@ -1061,6 +1066,15 @@ let private commandServices : Commands.CommandServices =
       Sandboxes = fun () -> workSandboxes
       WorkCheckout = fun repo -> Sandboxes.checkoutAt reposDir repo
       DeclaredSandboxes = fun () -> repoSandboxes.Declared ()
+      // A fold that a start runs feeds the same two queries as every other fold (`foldFor`).
+      FollowHeads =
+        fun onBehalfOf ->
+            async {
+                let! unread = repoSandboxes.Follow onBehalfOf
+                queryRegistry.Invalidate RepoSandboxes.queryName
+                queryRegistry.Invalidate WorkSandboxes.queryName
+                return unread
+            }
       Terminals = fun () -> terminals
       Files = fun () -> files
       Artifacts = fun () -> artifacts

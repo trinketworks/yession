@@ -5298,7 +5298,7 @@ let private repoActor = ActorRef.Configured (RepoRef.create "octo/hello" |> expe
 
 let private starting (n: string) =
     SessionEvent.WorkSandboxStarting
-        { MessageId = message n; Sandbox = sandboxRef; Backend = "docker"; Description = Some "day-to-day work"; Actor = repoActor; OnBehalfOf = None; CausedBy = None }
+        { MessageId = message n; Sandbox = sandboxRef; Backend = "docker"; Description = Some "day-to-day work"; Commit = None; Actor = repoActor; OnBehalfOf = None; CausedBy = None }
 
 let private startedSandbox (n: string) =
     SessionEvent.WorkSandboxStarted

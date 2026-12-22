@@ -147,6 +147,7 @@ type SessionEvent =
     // list from the checkout before each turn, so a process in a sandbox can change it. This
     // record is how a person sees that it did.
     | RepoSkillsChanged of RepoSkillsChanged
+    | RepoHeadMoved of RepoHeadMoved
     // A person said yes to it. RETIRED (consent is trust now, below): the case stays so a log
     // written before then still loads.
     | RepoCapabilitiesApproved of RepoCapabilitiesApproved
