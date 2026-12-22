@@ -1940,6 +1940,37 @@ let private identityTests =
             }
     ]
 
+/// The keeper itself, with a period short enough to watch. Its first cut renewed on a
+/// timer that called itself and never returned, so a session hung at its first sandbox
+/// that held a token.
+let private keeperTests =
+    testList "the identity keeper" [
+
+        testCaseAsync "the keeper writes the token, renews it on its period, and stops at release" <|
+            async {
+                let dataDir = TestFiles.tempDir "yession-identity-"
+                let mutable minted = 0
+                let mint (_: Yession.Oidc.IdentityTokenRequest) =
+                    async {
+                        minted <- minted + 1
+                        return Ok ({ Token = sprintf "token-%d" minted; ExpiresAt = 0L } : Yession.Oidc.IdentityTokenResponse)
+                    }
+                let keeper = IdentityTokens.providerEvery (TimeSpan.FromMilliseconds 20.) dataDir (fun _ -> HostBackend) mint ignore
+                let name = sandbox "octo/hello:dev"
+                match! keeper.Provide name (RepoRef.create "octo/hello" |> expect) "sts.amazonaws.com" with
+                | Error e -> failwithf "should provide: %s" e
+                | Ok (path, _) ->
+                    Expect.equal path (IdentityTokens.directoryFor dataDir name + "/token") "the path is the host file"
+                    do! Async.Sleep 120
+                    let renewed = minted
+                    Expect.isTrue (renewed > 2) "the keeper minted again on its period"
+                    Expect.equal (Fs.readText path) (sprintf "token-%d" renewed) "and the file holds the newest token"
+                    keeper.Release name
+                    do! Async.Sleep 80
+                    Expect.equal minted renewed "and after release it mints no more"
+            }
+    ]
+
 let private proxyTests =
     testList "the credential proxy, asked for by name" [
 
@@ -2248,6 +2279,7 @@ let tests =
         sessionValueTests
         proxyTests
         identityTests
+        keeperTests
         lentTokenTests
         boundTests
         routeTests

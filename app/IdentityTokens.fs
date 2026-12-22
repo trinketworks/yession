@@ -53,7 +53,8 @@ let seen (backend: SandboxBackend) (sandbox: SandboxRef) (hostDir: string) : Res
 
 /// The provider a sandbox registry asks. `mint` is the control channel's
 /// (`ControlClient.mintIdentityToken`). `log` hears each failed renewal.
-let provider
+let providerEvery
+    (every: System.TimeSpan)
     (dataDir: string)
     (backendOf: SandboxRef -> SandboxBackend)
     (mint: IdentityTokenRequest -> Async<Result<IdentityTokenResponse, string>>)
@@ -97,7 +98,10 @@ let provider
                                                 e
                                         )
                                 })
-                        timers <- Map.add sandbox (Interop.setInterval (int renewEvery.TotalMilliseconds) renew) timers
+                        timers <- Map.add sandbox (Fable.Core.JS.setInterval renew (int every.TotalMilliseconds)) timers
                         return Ok (path, provision)
             }
       Release = stop }
+
+/// `providerEvery` at `renewEvery`, the period a session uses.
+let provider dataDir backendOf mint log = providerEvery renewEvery dataDir backendOf mint log
