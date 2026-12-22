@@ -84,6 +84,23 @@ module ProxyProvider =
           Release = ignore
           Confine = fun _ _ -> Error "this session runs no credential proxy. A seatbelt sandbox cannot have it as its egress." }
 
+/// What keeps a sandbox's identity token (`ResourceLeaf.Identity`, `IdentityTokens`).
+type IdentityProvider =
+    { /// Mint the first token for this sandbox of this repository, for this audience, and
+      /// keep it renewed. Answers the token file's path as the sandbox sees it, and what
+      /// the sandbox needs to read it. Or why it cannot, which refuses the start.
+      Provide : SandboxRef -> RepoRef -> string -> Async<Result<string * Provision, string>>
+      /// Stop renewing a sandbox's token.
+      Release : SandboxRef -> unit }
+
+module IdentityProvider =
+
+    /// A composition with no control channel: a declaration that names the token file is
+    /// refused.
+    let none : IdentityProvider =
+        { Provide = fun _ _ _ -> async { return Error "this session has no Manager to sign an identity token." }
+          Release = ignore }
+
 /// What forwarding one credential into one sandbox came to.
 [<RequireQualifiedAccess>]
 type CredentialForwarding =
@@ -221,6 +238,9 @@ type WorkSandboxesConfig =
       Selection : EnvironmentSpec -> Result<SelectionGrant, string>
       /// The session's credential proxy, for a sandbox whose declaration asks for it.
       Proxy : ProxyProvider
+      /// The session's identity tokens, for a sandbox whose declaration names
+      /// `${identity.token-file}`.
+      Identity : IdentityProvider
       /// The sandboxes the operator declared (`ProfileFile.Sandboxes`), as requests: the
       /// session has each from boot, as it has `default`. An operator's `default` replaces
       /// the built-in one.
@@ -341,6 +361,12 @@ let create (config: WorkSandboxesConfig) : Async<WorkSandboxes> =
                 config.Credentials
                 |> List.tryFind (fun source -> source.Name = credential)
                 |> Option.iter (fun source -> source.Revoke name)
+
+        // What the proxy and the identity keeper gave a sandbox, given back. Each forgets a
+        // sandbox it never provided for.
+        let releaseProvided (name: SandboxRef) : unit =
+            config.Proxy.Release name
+            config.Identity.Release name
 
         // Provision every named credential's routes into one sandbox, or say which one could
         // not be — revoking whatever was provisioned before the one that refused.
@@ -492,11 +518,68 @@ let create (config: WorkSandboxesConfig) : Async<WorkSandboxes> =
                             | other -> Ok (variable, other))
                     match written |> List.tryPick (function Error e -> Some e | Ok _ -> None) with
                     | Some e ->
-                        config.Proxy.Release name
+                        releaseProvided name
                         Error e
                     | None ->
                         let variables = written |> List.choose (function Ok pair -> Some pair | Error _ -> None) |> Map.ofList
                         Ok ({ spec with EnvironmentVariables = variables }, provision)
+
+        // The spec with the identity token file's path written in, where a value names
+        // `${identity.token-file}`, and what the sandbox needs to read the file. A sandbox
+        // whose selection grants an identity and names no token file gets no token: the
+        // keeper mints only for a sandbox that reads it. Only a repository's sandbox holds
+        // one, because the token's `sub` is the repository.
+        let provideIdentity (name: SandboxRef) (spec: EnvironmentSpec) : Async<Result<EnvironmentSpec * Provision, string>> =
+            async {
+                let asks =
+                    spec.EnvironmentVariables
+                    |> Map.exists (fun _ value ->
+                        match value with
+                        | Derived template -> EnvTemplate.asksIdentity template
+                        | PlainValue _
+                        | SecretRef _
+                        | Lent _ -> false)
+                let written (tokenFile: string option) : Result<EnvironmentSpec, string> =
+                    let written =
+                        spec.EnvironmentVariables
+                        |> Map.toList
+                        |> List.map (fun (variable, value) ->
+                            match value with
+                            | Derived template ->
+                                EnvTemplate.provideIdentity tokenFile template |> Result.map (fun template -> variable, Derived template)
+                            | other -> Ok (variable, other))
+                    match written |> List.tryPick (function Error e -> Some e | Ok _ -> None) with
+                    | Some e -> Error e
+                    | None -> Ok { spec with EnvironmentVariables = written |> List.choose Result.toOption |> Map.ofList }
+                if not asks then return Ok (spec, Provision.empty)
+                else
+                    let audiences = config.Selection spec |> Result.map (fun grant -> grant.Identities) |> Result.defaultValue []
+                    match audiences, SandboxRef.scope name with
+                    | [], _ -> return written None |> Result.map (fun spec -> spec, Provision.empty)
+                    | _ :: _ :: _, _ ->
+                        return
+                            Error (
+                                sprintf
+                                    "'${identity.token-file}' names one file, and this sandbox's resources grant identities for %s. Select one of them"
+                                    (String.concat ", " audiences)
+                            )
+                    | [ _ ], SessionOwned ->
+                        return
+                            Error (
+                                sprintf
+                                    "sandbox '%s' is the session's own and names no repository. An identity token names a repository, so only a repository's sandbox can hold one"
+                                    (SandboxRef.render name)
+                            )
+                    | [ audience ], RepoOwned repository ->
+                        match! config.Identity.Provide name repository audience with
+                        | Error e -> return Error e
+                        | Ok (path, provision) ->
+                            match written (Some path) with
+                            | Error e ->
+                                config.Identity.Release name
+                                return Error e
+                            | Ok spec -> return Ok (spec, provision)
+            }
 
         // Everything a sandbox is built with beyond its declaration: the connections its
         // selection forwards, and what it asked the proxy for — and the spec with that
@@ -591,7 +674,14 @@ let create (config: WorkSandboxesConfig) : Async<WorkSandboxes> =
                             | Error e ->
                                 revoke name forwarded
                                 return Error e
-                            | Ok (built, proxied) -> return Ok (forwarded, Provision.merge provision proxied, built)
+                            | Ok (built, proxied) ->
+                                match! provideIdentity name built with
+                                | Error e ->
+                                    revoke name forwarded
+                                    releaseProvided name
+                                    return Error e
+                                | Ok (built, identified) ->
+                                    return Ok (forwarded, Provision.merge (Provision.merge provision proxied) identified, built)
             }
 
         // The sandboxes this session has from boot: every one the operator declared, and no
@@ -619,7 +709,7 @@ let create (config: WorkSandboxesConfig) : Async<WorkSandboxes> =
                     | Ok environment -> forwarded, environment
                     | Error reason ->
                         revoke ref forwarded
-                        config.Proxy.Release ref
+                        releaseProvided ref
                         Map.empty, missing (sprintf "sandbox '%s' cannot start: %s" (SandboxRef.render ref) reason)
             { Ref = ref
               Backend = config.Backend ref
@@ -737,7 +827,7 @@ let create (config: WorkSandboxesConfig) : Async<WorkSandboxes> =
                         match config.Create name built provision with
                         | Error e ->
                             revoke name forwarded
-                            config.Proxy.Release name
+                            releaseProvided name
                             return Error e
                         | Ok environment ->
                             // One id for the whole coming-up: the RUNNING act this opens
@@ -925,7 +1015,7 @@ let create (config: WorkSandboxesConfig) : Async<WorkSandboxes> =
                         // Only a sandbox that LEAVES gives its proxy admission back: a standing
                         // one comes up again on the policy it was built with, which carries the
                         // URL that admission opens.
-                        config.Proxy.Release name
+                        releaseProvided name
                         entries <- entries |> List.filter (fun (key, _) -> key <> name)
                     do!
                         append
@@ -945,7 +1035,7 @@ let create (config: WorkSandboxesConfig) : Async<WorkSandboxes> =
                 for name, entry in entries do
                     do! entry.Environment.Stop ()
                     revoke name entry.Forwarded
-                    config.Proxy.Release name
+                    releaseProvided name
             }
 
         /// What a block in `name` is lent for its act: each forwarded source's answer for

@@ -37,6 +37,22 @@ module RegisteredClient =
     /// The client id of a session.
     let idOf (session: SessionId) : string = prefix + SessionId.value session
 
+/// The audience of a token that names a workload (a sandbox's repository), as the Manager
+/// checks it before it signs.
+module WorkloadAudience =
+
+    /// Refused: an empty audience, one with whitespace, one that a sign-in token names
+    /// (`RegisteredClient.prefix`), and the issuer itself. The two kinds of token then never
+    /// share an audience, so a relying party that takes one never takes the other.
+    let check (issuer: string) (audience: string) : Result<string, string> =
+        if audience = "" then Error "the audience is empty. Name the service that takes the token"
+        elif audience |> Seq.exists System.Char.IsWhiteSpace then Error (sprintf "the audience '%s' contains whitespace" audience)
+        elif audience.StartsWith RegisteredClient.prefix then
+            Error (sprintf "the audience '%s' starts with %s, which only sign-in tokens name" audience RegisteredClient.prefix)
+        elif audience.TrimEnd '/' = issuer.TrimEnd '/' then
+            Error (sprintf "the audience '%s' is the issuer itself" audience)
+        else Ok audience
+
 /// Registered clients, keyed by client id (one per session — sessions are the only
 /// clients, and re-registration on relaunch replaces the previous launch's client).
 type ClientRegistry (mintSecret: unit -> string) =

@@ -838,6 +838,9 @@ let grantsFrom (leaves: ResourceLeaf list) : Result<GrantedLeaves, string> =
             // Only the container backend adds one. The realisation withheld it from every
             // other backend before this fold ran, as for a volume.
             | Capability name -> fold { acc with LinuxCapabilities = name :: acc.LinuxCapabilities } rest
+            // The identity provider writes and grants the token file (`WorkSandboxes`), as
+            // the credential proxy provides its own files, and puts nothing here.
+            | Identity _ -> fold acc rest
     fold
         { Reads = []
           Writes = []

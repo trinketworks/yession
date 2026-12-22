@@ -121,6 +121,7 @@ module InProcessManager =
                                               Credentials = []
                                               Selection = fun _ -> Ok SelectionGrant.none
                                               Proxy = WorkSandboxes.ProxyProvider.none
+                                              Identity = WorkSandboxes.IdentityProvider.none
                                               // This composition is its own operator: it declares
                                               // the one sandbox its sessions have, as a resources
                                               // profile would, since nothing makes one up.

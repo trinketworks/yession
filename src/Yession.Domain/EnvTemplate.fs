@@ -66,6 +66,10 @@ type TemplatePart =
     /// `${session.…}`: something the session says about itself — answered into the template
     /// (`answer`) before the sandbox is built, like a proxy value, so a backend never sees one.
     | Session of SessionValue
+    /// `${identity.token-file}`: the path, as the sandbox sees it, of the file that holds its
+    /// identity token (`ResourceLeaf.Identity`). Provided (`provideIdentity`) before the
+    /// sandbox is built, like a proxy value.
+    | IdentityTokenFile
     /// The address at which the sandbox reaches the host its session runs on, which its
     /// backend writes in when it starts the sandbox (`resolve`). Only the session writes one,
     /// into what the credential proxy provides a container: a container's backend knows the
@@ -81,7 +85,7 @@ module EnvTemplate =
 
     /// The namespaces this build knows. Others are refused by name, so a reference a later
     /// build would understand is never read as text this one silently kept.
-    let private namespaces = [ "env.NAME"; "proxy.https"; "proxy.ca-file"; "proxy.ca-dir"; "session.version"; "session.id" ]
+    let private namespaces = [ "env.NAME"; "proxy.https"; "proxy.ca-file"; "proxy.ca-dir"; "session.version"; "session.id"; "identity.token-file" ]
 
     let private isNameChar (c: char) =
         (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c = '_'
@@ -99,7 +103,7 @@ module EnvTemplate =
         let trimmed = text.Trim ()
         if trimmed.StartsWith "${" && trimmed.EndsWith ".token}" && trimmed.IndexOf '}' = trimmed.Length - 1 then
             let connection = trimmed.Substring (2, trimmed.Length - 2 - ".token}".Length)
-            if connection <> "" && connection <> "env" && connection <> "proxy" && connection <> "session" && not (connection.Contains ".") then Some connection
+            if connection <> "" && connection <> "env" && connection <> "proxy" && connection <> "session" && connection <> "identity" && not (connection.Contains ".") then Some connection
             else None
         else None
 
@@ -134,6 +138,7 @@ module EnvTemplate =
                         match SessionValue.all |> List.tryFind (fun (name, _) -> name = field) with
                         | Some (_, value) -> go (close + 1) (TemplatePart.Session value :: acc)
                         | None -> unknown ()
+                    | [| "identity"; "token-file" |] -> go (close + 1) (TemplatePart.IdentityTokenFile :: acc)
                     // A token composed into a larger value: the one place `lent` did not
                     // already take it, so the one place it is refused.
                     | [| _; "token" |] ->
@@ -163,6 +168,7 @@ module EnvTemplate =
             | TemplatePart.Beneath name -> sprintf "${env.%s}" name
             | TemplatePart.Proxy value -> sprintf "${proxy.%s}" (ProxyValue.name value)
             | TemplatePart.Session value -> sprintf "${session.%s}" (SessionValue.name value)
+            | TemplatePart.IdentityTokenFile -> "${identity.token-file}"
             | TemplatePart.ThisHost -> "${sandbox.host}")
         |> String.concat ""
 
@@ -187,6 +193,21 @@ module EnvTemplate =
                 | None -> Error (sprintf "'${proxy.%s}' was asked for and not provided" (ProxyValue.name value))
             | part :: rest -> go (part :: acc) rest
         go [] template
+
+    /// Whether `template` names the identity token file.
+    let asksIdentity (template: EnvTemplate) : bool = List.contains TemplatePart.IdentityTokenFile template
+
+    /// `template` with the token file's path written in. Refused by name where the sandbox
+    /// holds no identity, so a sandbox is never built with a reference nobody answered.
+    let provideIdentity (tokenFile: string option) (template: EnvTemplate) : Result<EnvTemplate, string> =
+        if not (asksIdentity template) then Ok template
+        else
+            match tokenFile with
+            | Some path ->
+                Ok (template |> List.map (function TemplatePart.IdentityTokenFile -> TemplatePart.Literal path | other -> other))
+            | None ->
+                Error
+                    "'${identity.token-file}' names the sandbox's identity token, and no resource it selects grants one. Select a resource with identity: { audience: … }"
 
     /// `template` with what the session says about itself written in, as text. Total: a
     /// session always knows its own values, so there is nothing to refuse.
@@ -215,7 +236,9 @@ module EnvTemplate =
             // when it cannot be), so what reaches a backend holds none.
             | TemplatePart.Proxy _ -> []
             // Nor with one of these: answered (`answer`, in `WorkSandboxes`) before the build.
-            | TemplatePart.Session _ -> [])
+            | TemplatePart.Session _ -> []
+            // Nor this: provided (`provideIdentity`, in `WorkSandboxes`) before the build.
+            | TemplatePart.IdentityTokenFile -> [])
         |> List.concat
         |> String.concat ""
 

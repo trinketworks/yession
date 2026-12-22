@@ -105,6 +105,35 @@ The example above is what an `sshd` that runs as root needs. We measured OpenSSH
 stops at `setresuid 74: Operation not permitted`. With all three names added, `sshd` reaches
 the login. An `sshd` that runs as a different user than root needs none of them.
 
+## Tokens for other services
+
+A resource can give a sandbox a token from the Manager's issuer, under `identity:`. The token
+names the sandbox's repository. A service that trusts the issuer exchanges the token for its
+own short credentials, so the sandbox holds no long key. AWS, GCP, Entra and Vault each do
+this. [resources/aws.md](resources/aws.md) shows AWS.
+
+```yaml
+resources:
+  aws-read:
+    identity: { audience: sts.amazonaws.com }
+    env:
+      AWS_WEB_IDENTITY_TOKEN_FILE: ${identity.token-file}
+```
+
+- `audience` is the token's `aud`, the name that the service gives itself. Yession refuses
+  an audience that starts with `session:`, because those are the audiences of sign-in tokens.
+- `${identity.token-file}` is the path of the file that holds the token, as the sandbox sees
+  it. The session mints the first token before the sandbox starts, and a failure refuses the
+  start. Then it mints a new one every five minutes. Each token lives fifteen minutes.
+- The token's `sub` is `repo:<owner>/<repo>`. It also carries `repository`,
+  `repository_owner`, `session_id` and `sandbox`.
+
+The service must reach the issuer's discovery document and keys, so the issuer must be
+public ([addressing.md](addressing.md#the-issuer)). Only a repository's sandbox holds a
+token, because a session's own sandbox names no repository. A sandbox that reads the file
+holds one identity. Docker binds the file's directory read-only at `/run/yession/identity`.
+Seatbelt grants the read of it. srt refuses it.
+
 ## Keeping the warm store bounded
 
 In the profile of [nix.md](nix.md), `nix-container-store` is one volume that every sandbox

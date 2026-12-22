@@ -436,3 +436,13 @@ let registerClient (endpoint: ControlEndpoint) (secret: string) (redirectUri: st
             return Error (sprintf "control unreachable: %s" e.Message)
     }
 
+
+/// A token from the Manager's issuer that names a sandbox's repository, for one audience
+/// (`ResourceLeaf.Identity`). A refusal carries the Manager's reason.
+let mintIdentityToken (endpoint: ControlEndpoint) (secret: string) (request: IdentityTokenRequest) : Async<Result<IdentityTokenResponse, string>> =
+    postRoute
+        endpoint
+        secret
+        ControlRoute.MintIdentityToken
+        (Wire.toString Wire.identityTokenRequest request)
+        (Wire.fromString Wire.identityTokenResponse)

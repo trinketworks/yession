@@ -1715,6 +1715,7 @@ let private startConnectionsServer (callers: (string * Control.ControlCaller) li
                         (fun _ _ -> async { return Ok () })
                         (fun _ _ -> Subscription.none)
                         dummyRegister
+                        (fun _ _ -> async { return Error "unused" })
                         None
                         (Some api)
                         None

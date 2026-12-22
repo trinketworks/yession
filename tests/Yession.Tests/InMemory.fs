@@ -729,6 +729,7 @@ let tests =
                                   Credentials = []
                                   Selection = fun _ -> Ok SelectionGrant.none
                                   Proxy = WorkSandboxes.ProxyProvider.none
+                                  Identity = WorkSandboxes.IdentityProvider.none
                                   // The session's own sandboxes are the ones declared.
                                   Standing = [ SandboxName.create "test" |> expect, SandboxRequest.defaults ]
                                   Create = fun name _ _ -> Ok (environmentNamed (SandboxRef.render name))

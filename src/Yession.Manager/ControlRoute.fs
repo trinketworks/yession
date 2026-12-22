@@ -26,6 +26,9 @@ type ControlRoute =
     | Announce
     /// Dynamic client registration: bind this launch's OAuth client to its secret.
     | RegisterClient
+    /// A token from the Manager's issuer that names one of the caller's sandboxes'
+    /// repositories, for one audience (`ResourceLeaf.Identity`).
+    | MintIdentityToken
     /// Declare what to forward from the Manager's hook endpoints.
     | SubscribeHook
     /// Stop one such declaration.
@@ -84,6 +87,7 @@ module ControlRoute =
           ControlRoute.PutMcpServer
           ControlRoute.SetMcpOpenAway
           ControlRoute.ResolveConnection
+          ControlRoute.MintIdentityToken
           ControlRoute.ReadRecord
           ControlRoute.WriteRecord
           ControlRoute.Notifications
@@ -115,6 +119,7 @@ module ControlRoute =
         | ControlRoute.PutMcpServer
         | ControlRoute.SetMcpOpenAway
         | ControlRoute.ResolveConnection
+        | ControlRoute.MintIdentityToken
         | ControlRoute.ReadRecord
         | ControlRoute.WriteRecord -> "POST"
 
@@ -143,6 +148,7 @@ module ControlRoute =
         | ControlRoute.PutMcpServer -> "/control/connections/mcp-server"
         | ControlRoute.SetMcpOpenAway -> "/control/connections/mcp-open-away"
         | ControlRoute.ResolveConnection -> "/control/connections/resolve"
+        | ControlRoute.MintIdentityToken -> "/control/identity/token"
         | ControlRoute.ReadRecord -> "/control/records/read"
         | ControlRoute.WriteRecord -> "/control/records/write"
         | ControlRoute.Notifications -> "/control/notifications"

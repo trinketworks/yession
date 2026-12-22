@@ -170,7 +170,7 @@ module LinuxCapability =
             Error "the capability 'ALL' is refused. Name each capability that the sandbox needs"
         else Ok (LinuxCapability name)
 
-/// The ten primitives, and there is no eleventh.
+/// The eleven primitives.
 type ResourceLeaf =
     | Mount of ResourceMount
     | Socket of path: string
@@ -245,6 +245,18 @@ type ResourceLeaf =
     /// ONE name, for the reason a variable is one leaf: a set of name lists does not
     /// deduplicate.
     | Capability of LinuxCapability
+    /// A token from the Manager's OIDC issuer that names the sandbox's repository, for one
+    /// audience (`sts.amazonaws.com`). The session keeps it in a file and renews it, and
+    /// `${identity.token-file}` names that file. A service that trusts the issuer (a cloud's
+    /// token service) exchanges it for short credentials, so the sandbox holds no long key.
+    ///
+    /// The operator's alone, as every leaf is. It asks nobody (`asksItsUser`): the token
+    /// speaks for the repository, not for the session's user.
+    ///
+    /// A sandbox that reads the token file holds at most one, because
+    /// `${identity.token-file}` names one file. The session refuses a second when it
+    /// provides the file (`WorkSandboxes`).
+    | Identity of audience: string
 
 /// One resource as the operator declared it: either a thing, or a name for several things.
 [<RequireQualifiedAccess>]
@@ -273,6 +285,9 @@ type ResourceTarget =
     /// A capability occupies itself. A container holds the union of its capabilities, so
     /// two names that differ never collide.
     | CapabilityTarget of LinuxCapability
+    /// An audience occupies itself. Two that differ never collide here, and the session
+    /// refuses a sandbox that reads a token file and holds both.
+    | IdentityTarget of audience: string
 
 module ResourceLeaf =
 
@@ -290,6 +305,7 @@ module ResourceLeaf =
         | Seatbelt rule -> RuleTarget rule
         | Device path -> DeviceTarget path
         | Capability name -> CapabilityTarget name
+        | Identity audience -> IdentityTarget audience
         // A volume occupies the same axis a mount does — a container path — so a volume
         // and a mount at one target collide like two mounts would.
         | Volume (_, at, _) -> MountTarget at
@@ -343,6 +359,7 @@ module ResourceLeaf =
         | Seatbelt rule -> sprintf "sb:%s" (SeatbeltAllow.text rule)
         | Device path -> sprintf "dev:%s" path
         | Capability name -> sprintf "cap:%s" (LinuxCapability.text name)
+        | Identity audience -> sprintf "id:%s" audience
 
     /// Every colliding pair in a set of leaves.
     ///
@@ -400,7 +417,8 @@ module ResourceClosure =
         | Exec _
         | Seatbelt _
         | Device _
-        | Capability _ -> false
+        | Capability _
+        | Identity _ -> false
 
     /// Whether this selection waits for a person to approve it: exactly when it holds a
     /// connection.
@@ -600,6 +618,9 @@ module RealisedClosure =
         // source's to say when it provisions, in words (`Unforwardable`), not a distinction
         // of the host's confinement.
         | Connection _ -> None
+        // Whether this backend can hold the token file is the identity provider's to say
+        // when it provisions, in words, as the credential proxy says for `${proxy.ca-file}`.
+        | Identity _ -> None
 
     /// Put a selection through a host. The third narrowing, after the operator's vocabulary
     /// and the repo's selection — except that it is the one narrowing that can also WIDEN,
@@ -739,6 +760,11 @@ module GrantNotation =
             "cap:NAME",
             "a capability of the Linux kernel, added to the sandbox. Root in the sandbox can \
              then do what the name allows. Only a container holds it"
+        | Identity _ ->
+            "id:AUDIENCE",
+            "a token from the Manager that names this sandbox's repository, for one service. \
+             The service exchanges it for short credentials. Each command in the sandbox can \
+             read it"
 
     /// One leaf per kind. What makes `kind` a total match over the vocabulary rather than a
     /// list somebody keeps in step with it.
@@ -752,7 +778,8 @@ module GrantNotation =
           Connection ("github", ConnectionRoute.Git)
           Seatbelt (SeatbeltAllow "(allow mach-lookup (global-name \"com.apple.sysmond\"))")
           Device "/dev/kvm"
-          Capability (LinuxCapability "SYS_CHROOT") ]
+          Capability (LinuxCapability "SYS_CHROOT")
+          Identity "sts.amazonaws.com" ]
 
     /// Whether a written grant is of this kind, by the token the RENDERER emits for it —
     /// everything up to its first colon, read off `describe` rather than off the shape
