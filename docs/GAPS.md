@@ -1181,8 +1181,10 @@ After the fixes land, one pass rewrites it to what still reproduces.
     macOS answer for srt is the box's own hostname. Where the box does not resolve its own name,
     a confined git gets a proxy error that names the host. A `Provision` carries the host it
     needs as a `Domains` entry, and the composition widens a filtering backend's allowlist by it.
-  - **The git verbs run in a sandbox of their own, `srt` by default**
-    (`YESSION_SESSION_GIT_BACKEND`). They used to take the agent backend, which stays `host`
+  - **The git verbs run in a sandbox of their own, `srt` by default, or `seatbelt` on a Mac**
+    (`YESSION_SESSION_GIT_BACKEND`). Under srt the clone writes with the filesystem unconfined,
+    because srt refuses some names of a work tree anywhere on the disk. Under seatbelt the clone
+    is confined. They used to take the agent backend, which stays `host`
     until a macOS run under srt is measured (the agent CLI entry above), so in every deployment
     that kept the default they ran unconfined. **Under `YESSION_SESSION_GIT_BACKEND=host` the
     git verbs run unconfined**, the operator's explicitly lax choice. The per-invocation
@@ -1201,7 +1203,7 @@ After the fixes land, one pass rewrites it to what still reproduces.
     `.git/hooks` stays denied. A human who runs git in the checkout on their own host is not
     covered by any of it.
     - **One exec vector is left: `filter.<driver>.smudge` runs on `switch_branch`.** No flag
-      and no env variable switches a filter off. Under srt it runs with the git sandbox's reach,
+      and no env variable switches a filter off. Under srt or seatbelt it runs with the git sandbox's reach,
       which the sandbox that wrote the config already had. Under `host` it runs as the operator,
       unconfined. `YESSION_SESSION_GIT_BACKEND=host` is choosing that: every work sandbox can
       then run a program as the operator on the next `switch_branch`.

@@ -760,8 +760,14 @@ let backendTests =
         testCase "the agent sandbox refuses seatbelt" <| fun () ->
             Expect.isError (SandboxBackend.parseAgent "seatbelt") "the agent CLI has never run under this profile"
 
-        testCase "the git sandbox refuses seatbelt" <| fun () ->
-            Expect.isError (SandboxBackend.parseGit (Some "seatbelt")) "the git verbs have never run under this profile"
+        testCase "the git sandbox takes seatbelt" <| fun () ->
+            Expect.equal (SandboxBackend.parseGit (Some "seatbelt")) (Ok SeatbeltBackend) "the git verbs run under this profile"
+
+        testCase "only srt's clone runs with the filesystem unconfined" <| fun () ->
+            Expect.equal
+                ([ HostBackend; SrtBackend; SeatbeltBackend; DockerBackend ] |> List.map FilesystemConfinement.forClone)
+                [ Confined; Unconfined; Confined; Confined ]
+                "srt refuses a work tree's names anywhere, and seatbelt refuses none under the repos directory"
 
         testCase "a seatbelt sandbox holds a socket and a host exactly as they were granted" <| fun () ->
             let asked = Set.ofList [ Socket "/run/daemon.sock"; Endpoint "cache.example.com" ]

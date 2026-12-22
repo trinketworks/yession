@@ -15,10 +15,11 @@ module Yession.Host.Repos
 // mutation's record can go missing.
 //
 // Git itself runs through the sandbox seam under the GIT backend
-// (`YESSION_SESSION_GIT_BACKEND`, default `srt`, which confines each spawn to the repos
-// directory and the gateway's route; `host` is the operator's explicitly lax choice). CLONE is the one exception, and it is a whole sandbox rather
-// than a flag on a spawn: it writes a work tree whose names are the repo's, and srt
-// refuses some of those names anywhere on the disk. See `unconfined` below.
+// (`YESSION_SESSION_GIT_BACKEND`). The default is `srt`, which confines each spawn to the
+// repos directory and the gateway's route. `seatbelt` does the same on a Mac, and `host` is
+// the operator's explicitly lax choice. Under srt, CLONE is the one exception, and it is a
+// whole sandbox rather than a flag on a spawn: it writes a work tree whose names are the
+// repo's, and srt refuses some of those names anywhere on the disk. See `unconfined` below.
 // On top of the confinement, repo-controlled EXECUTION is disabled
 // per invocation — hooks, fsmonitor, ext transport — because the WorkSandbox can write
 // the repos directory by design, so a poisoned `.git/config` is assumed and made inert
@@ -333,6 +334,11 @@ module GitRoute =
 
 type ReposConfig =
     { Backend : SandboxBackend
+      /// The directory that is Yession's own (`Sandboxes.forBackend`). The seatbelt backend
+      /// reads it: the repos directory is under a data directory that is closed to other
+      /// accounts, and without it a seatbelt sandbox there does not start. The other
+      /// backends do not read it.
+      Own : string option
       /// The session's Docker network, for a backend that runs containers.
       Network : Sandboxes.DockerSandbox.Network
       /// The checkouts' one directory, the same path in every sandbox (`Sandboxes.checkoutAt`).
@@ -495,9 +501,7 @@ let private outputLimit = 20000
 let stagingDirName = "staging~"
 
 let create (config: ReposConfig) : Result<ReposService, string> =
-    // No directory of Yession's own to name: the git verbs never run under the backend
-    // that reads one (`SandboxBackend.parseGit`).
-    Sandboxes.forBackend None config.Backend config.Network "git" EnvironmentSpec.defaults
+    Sandboxes.forBackend config.Own config.Backend config.Network "git" EnvironmentSpec.defaults
     |> Result.map (fun createSandbox ->
 
         /// The repos directory as an ABSOLUTE path, resolved once here and used for every
@@ -640,14 +644,17 @@ let create (config: ReposConfig) : Result<ReposService, string> =
 
         let confined, closeConfined = lazySandbox "confined" policy
 
-        /// The clone's sandbox, and nothing else's: a checkout can contain a `.vscode`,
-        /// a `.mcp.json`, a `.gitmodules` — names srt refuses to write anywhere, over any
-        /// allow-path — so the one verb that materializes a work tree runs with the
-        /// filesystem unenforced. Egress stays pinned to `AllowedDomains`, the env stays
-        /// the hardened one, and every other verb keeps the policy above: none of them
-        /// writes a path srt objects to. Undo the moment srt can exempt a subtree instead
-        /// of a whole spawn — `clone` goes back to `confined` and this sandbox goes away.
-        let unconfined, closeUnconfined = lazySandbox "unconfined" { policy with Filesystem = Unconfined }
+        /// The clone's sandbox. Under srt it is a sandbox of its own: a checkout can contain a
+        /// `.vscode`, a `.mcp.json`, a `.gitmodules` — names srt refuses to write anywhere,
+        /// over any allow-path — so the one verb that materializes a work tree runs with the
+        /// filesystem unenforced. Egress stays pinned to `AllowedDomains`, the env stays the
+        /// hardened one, and every other verb keeps the policy above: none of them writes a
+        /// path srt objects to. Every other backend confines the clone as it confines the
+        /// other verbs (`FilesystemConfinement.forClone`), so the clone uses `confined`.
+        let unconfined, closeUnconfined =
+            match FilesystemConfinement.forClone config.Backend with
+            | Unconfined -> lazySandbox "unconfined" { policy with Filesystem = Unconfined }
+            | Confined -> confined, (fun () -> async { return () })
 
         /// One git process. A network verb names the `lender` whose credential it spends: the
         /// spawn then gets the gateway's route and a loan, lent before the spawn and returned
