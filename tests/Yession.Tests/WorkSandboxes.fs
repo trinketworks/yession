@@ -1466,13 +1466,21 @@ let private backendTests =
                 "what every repo sandbox was before one could name a host body")
 
         // The same question for whoever holds a name and no request.
-        testCase "a name is answered for by the body its declaration names" (fun () ->
+        testCase "a stopped sandbox is answered for by the body its declaration names" (fun () ->
+            Expect.equal
+                (SandboxRuntime.namedBackend SrtBackend (Some SeatbeltBackend) (RepoOwned repo) (Some onHost) None)
+                SeatbeltBackend
+                "a stopped sandbox starts as the file says")
+
+        // A file whose body changed under a running sandbox moved the backend that its loans
+        // and shares were for, and the sandbox kept the one it started under.
+        testCase "a running sandbox is answered for by the backend it runs under, whatever its file says now" (fun () ->
             Expect.equal
                 (SandboxRuntime.namedBackend SrtBackend (Some SeatbeltBackend) (RepoOwned repo) (Some onHost) (Some DockerBackend))
-                SeatbeltBackend
-                "the file is asked first: a stopped sandbox whose body changed starts as the file says")
+                DockerBackend
+                "the file does not move a running sandbox")
 
-        testCase "a sandbox no file declares any more is answered for by what it was created under" (fun () ->
+        testCase "a running sandbox no file declares any more is answered for by the backend it runs under" (fun () ->
             Expect.equal
                 (SandboxRuntime.namedBackend SrtBackend None (RepoOwned repo) None (Some SeatbeltBackend))
                 SeatbeltBackend

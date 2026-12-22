@@ -635,21 +635,23 @@ module SandboxRuntime =
     /// a sandbox that is not up, the route a credential takes into one, where a share out
     /// of one lands.
     ///
-    /// By the body its declaration names. Where no file declares it any more and it is
-    /// still running, by the backend it was created under. A name that is neither is
-    /// nothing yet, and is answered for as a container, as `scopedBackend` answers for
-    /// what cannot start.
+    /// A sandbox that runs is answered for by the backend it runs under (`running`). Its
+    /// file can change while it runs, and the file does not move it to another backend: a
+    /// credential lent by the file's backend would take a route that the sandbox does not
+    /// have. A sandbox that does not run is answered for by the body its declaration names.
+    /// A name that is neither is nothing yet, and is answered for as a container, as
+    /// `scopedBackend` answers for what cannot start.
     let namedBackend
         (configured: SandboxBackend)
         (repoHost: SandboxBackend option)
         (scope: SandboxScope)
         (declared: SandboxRuntime option)
-        (created: SandboxBackend option)
+        (running: SandboxBackend option)
         : SandboxBackend =
-        match scope, declared, created with
+        match scope, declared, running with
         | SessionOwned, _, _ -> configured
-        | RepoOwned _, Some runtime, _ -> scopedBackend configured repoHost scope runtime
-        | RepoOwned _, None, Some backend -> backend
+        | RepoOwned _, _, Some backend -> backend
+        | RepoOwned _, Some runtime, None -> scopedBackend configured repoHost scope runtime
         | RepoOwned _, None, None -> containerBackend
 
     /// `scopedBackend`, plus the two refusals only a start needs, said HERE, where the rule
