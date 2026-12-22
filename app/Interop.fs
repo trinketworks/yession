@@ -193,10 +193,6 @@ let randomSecret () : string = WebCrypto.randomUUID ()
 /// a backoff window a retry lands on.
 let random () : float = JS.Math.random ()
 
-/// A repeating timer, for the beats a long-lived process keeps (the MCP poll, the activity
-/// report). Returns the handle `JS.clearInterval` wants.
-let setInterval (ms: int) (callback: unit -> unit) : int = JS.setInterval callback ms
-
 /// SHA-256 of the UTF-8 input, base64url-encoded — the PKCE S256 operation the provider
 /// applies to a `code_verifier` (RFC 7636 §4.2).
 let sha256Base64Url (input: string) : string =
