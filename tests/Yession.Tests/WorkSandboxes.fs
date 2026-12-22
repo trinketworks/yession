@@ -1961,12 +1961,11 @@ let private keeperTests =
                 | Error e -> failwithf "should provide: %s" e
                 | Ok (path, _) ->
                     Expect.equal path (IdentityTokens.directoryFor dataDir name + "/token") "the path is the host file"
-                    do! Async.Sleep 120
-                    let renewed = minted
-                    Expect.isTrue (renewed > 2) "the keeper minted again on its period"
-                    Expect.equal (Fs.readText path) (sprintf "token-%d" renewed) "and the file holds the newest token"
+                    do! Support.waitUntil "the keeper to mint again on its period" (fun () -> minted > 2)
+                    do! Support.waitUntil "the file to hold the newest token" (fun () -> Fs.readText path = sprintf "token-%d" minted)
                     keeper.Release name
-                    do! Async.Sleep 80
+                    let renewed = minted
+                    do! Support.quietFor 80
                     Expect.equal minted renewed "and after release it mints no more"
             }
     ]
