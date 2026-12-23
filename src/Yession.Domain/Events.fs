@@ -139,6 +139,9 @@ type SessionEvent =
     // A declaration that WAS honoured, and that an analyzer has something to say about
     // (`ConfigAnalysis`): legal, and almost certainly not what its author meant.
     | RepoConfigWarned of RepoConfigWarned
+    // A declaration that changed under a sandbox that runs. Not a refusal: the sandbox is up
+    // on what it started from, and a stop and a start apply the file.
+    | RepoSandboxOutdated of RepoSandboxOutdated
     // What a repo's file asks for, said when it CHANGES. A capability set is authored by
     // whoever can push to the checkout, so a `uses:` line added in a pull request takes
     // effect the next time anybody touches a repo — and did so silently.

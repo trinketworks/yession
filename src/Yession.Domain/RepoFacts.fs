@@ -265,6 +265,23 @@ and RepoConfigWarned =
       Actor : ActorRef
       CausedBy : Cause option }
 
+/// A sandbox that runs on a declaration other than the one its file now gives. The checkout
+/// moved after the sandbox started. The session does not restart it (decision 2026-12-22),
+/// so this is not a refusal: the sandbox is up, and a stop and a start apply the file.
+and RepoSandboxOutdated =
+    { MessageId : MessageId
+      Repo : RepoRef
+      Sandbox : SandboxRef
+      /// The commit that its start read. `None` when no start of this process made it.
+      StartedFrom : string option
+      /// The commit whose declaration differs. `None` for a checkout with no commit yet.
+      Commit : string option
+      /// What differs, in the words that a start of it would refuse with.
+      Differences : string list
+      /// The repo's file, as on its refusals.
+      Actor : ActorRef
+      CausedBy : Cause option }
+
 // --- What each repo act SAYS ----------------------------------------------------------------
 // The sentence an event writes into the timeline lives beside the event, for the reason
 // `WorkSandboxStarted.phrase` does: what an event's leaves MEAN is knowledge that belongs
@@ -415,6 +432,25 @@ module RepoConfigRefused =
         match r.Sandbox with
         | Some _ -> [ Phrase.text r.Reason ]
         | None -> []
+
+module RepoSandboxOutdated =
+
+    let private short (commit: string) = commit.Substring (0, min 12 commit.Length)
+
+    /// It runs, so the headline says that it runs. "Could not start" said that a start
+    /// failed, and nothing had tried to start it.
+    let phrase (o: RepoSandboxOutdated) : Phrase =
+        [ Segment.Text "sandbox "; Segment.Ref (EntityRef.Sandbox o.Sandbox); Segment.Text " runs an older declaration" ]
+
+    let particulars (o: RepoSandboxOutdated) : Phrase list =
+        let commits =
+            match o.StartedFrom, o.Commit with
+            | Some from, Some now -> sprintf "it started from commit %s, and commit %s declares it otherwise" (short from) (short now)
+            | None, Some now -> sprintf "commit %s declares it otherwise" (short now)
+            | _, None -> "its file now declares it otherwise"
+        [ Phrase.text commits
+          yield! o.Differences |> List.map Phrase.text
+          Phrase.text "a stop and a start apply the new declaration, and anything that runs in it stops with it" ]
 
 module RepoConfigWarned =
 

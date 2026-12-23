@@ -252,6 +252,7 @@ let private registryReporting (outcome: WorkSandboxes.RunningSandbox -> WorkSand
                                   Forwarded = Map.empty
                                   StartedBy = None
                                   StartedAt = None
+                                  Commit = None
                                   Environment = SessionEnvironment.unavailable })
                 } }
 
@@ -285,6 +286,7 @@ let private declaringDev (record: SandboxRequest -> unit) : Commands.CommandServ
                                               Forwarded = Map.empty
                                               StartedBy = None
                                               StartedAt = None
+                                              Commit = None
                                               Environment = SessionEnvironment.unavailable })
                             } } }
 

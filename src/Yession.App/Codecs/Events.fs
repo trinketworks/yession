@@ -1437,6 +1437,29 @@ module Events =
                   RepoConfigWarned.Actor = get.Required.Field "actor" Codec.actor.Decode
                   RepoConfigWarned.CausedBy = get.Required.Field "causedBy" (Decode.option Codec.cause.Decode) }) }
 
+    let private repoSandboxOutdated : Codec<RepoSandboxOutdated> =
+        { Encode =
+            fun (p: RepoSandboxOutdated) ->
+                Encode.object
+                    [ "messageId", Codec.messageId.Encode p.MessageId
+                      "repo", Codec.repoRef.Encode p.Repo
+                      "sandbox", Codec.sandboxRef.Encode p.Sandbox
+                      "startedFrom", Encode.option Encode.string p.StartedFrom
+                      "commit", Encode.option Encode.string p.Commit
+                      "differences", Encode.list (List.map Encode.string p.Differences)
+                      "actor", Codec.actor.Encode p.Actor
+                      "causedBy", Encode.option Codec.cause.Encode p.CausedBy ]
+          Decode =
+            Decode.object (fun get ->
+                { RepoSandboxOutdated.MessageId = get.Required.Field "messageId" Codec.messageId.Decode
+                  RepoSandboxOutdated.Repo = get.Required.Field "repo" Codec.repoRef.Decode
+                  RepoSandboxOutdated.Sandbox = get.Required.Field "sandbox" Codec.sandboxRef.Decode
+                  RepoSandboxOutdated.StartedFrom = get.Required.Field "startedFrom" (Decode.option Decode.string)
+                  RepoSandboxOutdated.Commit = get.Required.Field "commit" (Decode.option Decode.string)
+                  RepoSandboxOutdated.Differences = get.Required.Field "differences" (Decode.list Decode.string)
+                  RepoSandboxOutdated.Actor = get.Required.Field "actor" Codec.actor.Decode
+                  RepoSandboxOutdated.CausedBy = get.Required.Field "causedBy" (Decode.option Codec.cause.Decode) }) }
+
     let private workSandboxStopped : Codec<WorkSandboxStopped> =
         { Encode =
             fun (p: WorkSandboxStopped) ->
@@ -2001,6 +2024,8 @@ module Events =
                     Encode.object [ "type", Encode.string "repoConfigRefused"; "payload", repoConfigRefused.Encode p ]
                 | RepoConfigWarned p ->
                     Encode.object [ "type", Encode.string "repoConfigWarned"; "payload", repoConfigWarned.Encode p ]
+                | RepoSandboxOutdated p ->
+                    Encode.object [ "type", Encode.string "repoSandboxOutdated"; "payload", repoSandboxOutdated.Encode p ]
                 | RepoCapabilitiesChanged p ->
                     Encode.object
                         [ "type", Encode.string "repoCapabilitiesChanged"
@@ -2122,6 +2147,7 @@ module Events =
                 | "gitCredentialSpent" -> Decode.field "payload" gitCredentialSpent.Decode |> Decode.map GitCredentialSpent
                 | "repoConfigRefused" -> Decode.field "payload" repoConfigRefused.Decode |> Decode.map RepoConfigRefused
                 | "repoConfigWarned" -> Decode.field "payload" repoConfigWarned.Decode |> Decode.map RepoConfigWarned
+                | "repoSandboxOutdated" -> Decode.field "payload" repoSandboxOutdated.Decode |> Decode.map RepoSandboxOutdated
                 | "repoCapabilitiesChanged" ->
                     Decode.field "payload" repoCapabilitiesChanged.Decode |> Decode.map RepoCapabilitiesChanged
                 | "repoSkillsChanged" -> Decode.field "payload" repoSkillsChanged.Decode |> Decode.map RepoSkillsChanged

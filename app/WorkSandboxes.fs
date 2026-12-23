@@ -184,6 +184,10 @@ type RunningSandbox =
       /// Who asked for it. `None` for `default`, which nobody asked for.
       StartedBy : ActorRef option
       StartedAt : DateTimeOffset option
+      /// The commit of its checkout that its start read, as its `WorkSandboxStarting` names
+      /// it. `None` for a sandbox that no start of this process made (the session's own, a
+      /// standing one) and for a checkout with no commit yet.
+      Commit : string option
       Environment : SessionEnvironment.SessionEnvironment }
 
 /// A sandbox's forwards, said.
@@ -720,6 +724,7 @@ let create (config: WorkSandboxesConfig) : Async<WorkSandboxes> =
               Forwarded = forwarded
               StartedBy = None
               StartedAt = None
+              Commit = None
               Environment = environment }
 
         let mutable standing : (SandboxRef * RunningSandbox) list = []
@@ -841,6 +846,9 @@ let create (config: WorkSandboxesConfig) : Async<WorkSandboxes> =
                             // until it is already up. A provision or create failure above
                             // never reached here, so it opens no running act.
                             began.Value <- true
+                            // Read once, so the start's record and the running entry name the
+                            // same commit even when the checkout moves while it comes up.
+                            let commit = config.CommitOf name
                             do!
                                 append
                                     actor
@@ -849,7 +857,7 @@ let create (config: WorkSandboxesConfig) : Async<WorkSandboxes> =
                                           Sandbox = name
                                           Backend = config.Backend name
                                           Description = config.Describe name
-                                          Commit = config.CommitOf name
+                                          Commit = commit
                                           Actor = actor
                                           OnBehalfOf = onBehalfOf
                                           CausedBy = causedBy })
@@ -875,6 +883,7 @@ let create (config: WorkSandboxesConfig) : Async<WorkSandboxes> =
                                       Forwarded = forwarded
                                       StartedBy = Some actor
                                       StartedAt = Some startedAt
+                                      Commit = commit
                                       Environment = environment }
                                 entries <- entries @ [ name, entry ]
                                 do!
@@ -1013,7 +1022,8 @@ let create (config: WorkSandboxesConfig) : Async<WorkSandboxes> =
                                         Request = request
                                         Forwarded = forwarded
                                         StartedBy = None
-                                        StartedAt = None }
+                                        StartedAt = None
+                                        Commit = None }
                                 else key, existing)
                     | None ->
                         // Only a sandbox that LEAVES gives its proxy admission back: a standing
@@ -1099,6 +1109,7 @@ let singleton (backend: string) (environment: SessionEnvironment.SessionEnvironm
           Forwarded = Map.empty
           StartedBy = None
           StartedAt = None
+          Commit = None
           Environment = environment }
     { Ensure =
         fun _ _ _ name _ ->
@@ -1141,6 +1152,7 @@ let unavailable : WorkSandboxes =
           Forwarded = Map.empty
           StartedBy = None
           StartedAt = None
+          Commit = None
           Environment = SessionEnvironment.unavailable }
     { Ensure = fun _ _ _ _ _ -> async { return Error "this session has no environment" }
       Stop = fun _ _ -> async { return Error "this session has no environment" }

@@ -464,7 +464,8 @@ type ReposService =
       /// A file as one commit holds it, by the commit's id. The fold reads a checkout's
       /// `yession.yaml` this way, at the commit that `HeadOf` gave, so that every read of one
       /// fold is of one commit (docs/decisions/2026-12-22-a-session-follows-the-commit-of-each-checkout.md).
-      ReadAt : RepoRef -> string -> string -> Async<Result<string option, string>>      /// The commit at a checkout's `HEAD`, by id. `None` when `HEAD` names no commit yet.
+      ReadAt : RepoRef -> string -> string -> Async<Result<string option, string>>
+      /// The commit at a checkout's `HEAD`, by id. `None` when `HEAD` names no commit yet.
       HeadOf : RepoRef -> Async<Result<string option, string>>
       /// The skills that a checkout holds NOW, at `.agents/skills/<directory>/SKILL.md` in its
       /// work tree: the one thing that reaches this process from a work tree, and it comes

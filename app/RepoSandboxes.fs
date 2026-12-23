@@ -53,20 +53,30 @@ type private TrusterUnread =
     | Away of Principal
     | ReadFailed of RecordFailure
 
+/// A sandbox that runs on another declaration than the one its file now gives
+/// (`RepoSandboxOutdated`).
+type OutdatedRun =
+    { /// The commit that its start read. `None` when no start of this process made it.
+      StartedFrom : string option
+      /// What differs, in the words that a start of it would refuse with.
+      Differences : string list }
+
 /// What the last fold made of one repo. `Sandbox = None` is about the FILE itself — it
 /// could not be read — and the distinction matters because those are fixed in different
 /// places: one by whoever wrote the YAML, the other by whoever wrote the sandbox.
 type FoldOutcome =
     { Repo : RepoRef
       Sandbox : SandboxRef option
-      /// `None` is fine. There is no third state: a declaration either became a sandbox or
-      /// has a reason it did not.
+      /// `None` is fine: the declaration is a sandbox. `Some` is the reason it is not.
       Problem : string option
       /// What refused underneath `Problem`, in its own words, where something did.
       Detail : string option
       /// The problem is a wait the log already holds (`RepoAwaitsPerson`), so it is not said
       /// again as a refusal.
-      Awaited : bool }
+      Awaited : bool
+      /// The sandbox runs, on a declaration its file no longer gives. Not a `Problem`: it is
+      /// up, and nothing refused it. A stop and a start apply the file.
+      Outdated : OutdatedRun option }
 
 type RepoSandboxes =
     { /// Re-read every checkout and ensure what it declares, on the authority of whoever
@@ -156,6 +166,20 @@ let private lastRefusal (events: SessionEvent list) (repo: RepoRef) (sandbox: Sa
             Some (Some f.Reason)
         | SessionEvent.WorkSandboxStarted started when Some (SandboxRef.render started.Sandbox) = rendered ->
             Some None
+        | _ -> None)
+    |> List.tryLast
+    |> Option.flatten
+
+/// The commit of the last `RepoSandboxOutdated` about this sandbox since it last started:
+/// `Some commit` when one is told, `None` when none is. A note per fold would repeat on
+/// every repo verb, so the fold says it once for each commit that moves the checkout.
+let private lastOutdated (events: SessionEvent list) (sandbox: SandboxRef) : string option option =
+    let rendered = SandboxRef.render sandbox
+    events
+    |> List.choose (fun event ->
+        match event with
+        | SessionEvent.RepoSandboxOutdated o when SandboxRef.render o.Sandbox = rendered -> Some (Some o.Commit)
+        | SessionEvent.WorkSandboxStarted started when SandboxRef.render started.Sandbox = rendered -> Some None
         | _ -> None)
     |> List.tryLast
     |> Option.flatten
@@ -284,6 +308,9 @@ let create
     // than asking for a read that would be refused.
     (present: Principal -> bool)
     (sandboxes: unit -> WorkSandboxes.WorkSandboxes)
+    // Where a repo's checkout is, as its sandboxes see it: what a declaration resolves its
+    // paths against, so the fold can ask whether a running sandbox has the same request.
+    (checkoutOf: RepoRef -> string)
     (run: RunGatedCommand)
     // Where the files say a sandbox's terminals start (`session.shell-profile`), handed to
     // the terminal manager as the fold reads it: a reading, not an act, so it goes past
@@ -523,7 +550,7 @@ let create
                     let fileProblems =
                         unreadable
                         |> List.map (fun (repo, reason) ->
-                            { Repo = repo; Sandbox = None; Problem = Some reason; Detail = None; Awaited = false })
+                            { Repo = repo; Sandbox = None; Problem = Some reason; Detail = None; Awaited = false; Outdated = None })
                     // What each repo asks for, said when it changes — before anything is
                     // started, so the timeline reads in the order things happened rather
                     // than announcing a set after the sandboxes it describes came up.
@@ -661,7 +688,7 @@ let create
                                       match Waits.openStart told ref with
                                       | Some waited -> do! closeWait waited ref problem
                                       | None -> ()
-                                      return Some { Repo = repo; Sandbox = Some ref; Problem = Some problem; Detail = detail; Awaited = false }
+                                      return Some { Repo = repo; Sandbox = Some ref; Problem = Some problem; Detail = detail; Awaited = false; Outdated = None }
                                   | Some (Awaits person) ->
                                       if Waits.openStart told ref |> Option.isNone then
                                           let actor = ActorRef.Configured repo
@@ -681,36 +708,60 @@ let create
                                                 Sandbox = Some ref
                                                 Problem = Some (sprintf "waiting for %s to open this session" (Principal.token person))
                                                 Detail = None
-                                                Awaited = true }
+                                                Awaited = true
+                                                Outdated = None }
                                   | decision ->
-                                    let credential =
-                                        match decision with
-                                        | Some (RunsWith credential) -> credential
-                                        | _ -> onBehalfOf
-                                    let call =
-                                        Commands.startWorkSandboxCall
-                                            (Authority.configuredBy repo credential)
-                                            (causeFor repo)
-                                            (Waits.openStart told ref |> Option.map (fun waited -> waited.MessageId))
-                                            ref
-                                            decl
-                                    match! run call with
-                                    | Error reason ->
-                                        return Some { Repo = repo; Sandbox = Some ref; Problem = Some reason; Detail = None; Awaited = false }
-                                    | Ok outcome ->
-                                        // The gate answers with what happened, and a
-                                        // command that ran and failed is not a command that
-                                        // was refused — both are reasons this declaration
-                                        // is not a sandbox, and the row says which.
-                                        let problem =
-                                            match outcome.Status with
-                                            | CommandRefusedBy (_, reason) ->
-                                                Some (defaultArg reason "refused")
-                                            | CommandRan text when text.StartsWith "failed: " ->
-                                                Some (text.Substring 8)
-                                            | CommandRan _
-                                            | CommandRunning -> None
-                                        return Some { Repo = repo; Sandbox = Some ref; Problem = problem; Detail = None; Awaited = false }
+                                    // A sandbox that runs on another request than this declaration gives is the
+                                    // checkout moving under it. The session does not restart it (decision
+                                    // 2026-12-22), so this asks nothing of the gate: a start would only refuse, and
+                                    // a refusal reads as "could not start" when nothing tried to. The equality is
+                                    // the one `WorkSandboxes.ensure` decides idempotence with.
+                                    let running =
+                                        (sandboxes ()).Listed ()
+                                        |> List.tryFind (fun entry -> SandboxRef.render entry.Ref = SandboxRef.render ref)
+                                    let outdated =
+                                        match running with
+                                        | None -> None
+                                        | Some entry ->
+                                            match SandboxDecl.toRequest (Some (checkoutOf repo)) decl with
+                                            | Ok wanted when entry.Request <> wanted ->
+                                                Some
+                                                    { StartedFrom = entry.Commit
+                                                      Differences = SandboxRequest.differences entry.Request wanted }
+                                            | Ok _
+                                            | Error _ -> None
+                                    match outdated with
+                                    | Some run ->
+                                        return Some { Repo = repo; Sandbox = Some ref; Problem = None; Detail = None; Awaited = false; Outdated = Some run }
+                                    | None ->
+                                        let credential =
+                                            match decision with
+                                            | Some (RunsWith credential) -> credential
+                                            | _ -> onBehalfOf
+                                        let call =
+                                            Commands.startWorkSandboxCall
+                                                (Authority.configuredBy repo credential)
+                                                (causeFor repo)
+                                                (Waits.openStart told ref |> Option.map (fun waited -> waited.MessageId))
+                                                ref
+                                                decl
+                                        match! run call with
+                                        | Error reason ->
+                                            return Some { Repo = repo; Sandbox = Some ref; Problem = Some reason; Detail = None; Awaited = false; Outdated = None }
+                                        | Ok outcome ->
+                                            // The gate answers with what happened, and a
+                                            // command that ran and failed is not a command that
+                                            // was refused — both are reasons this declaration
+                                            // is not a sandbox, and the row says which.
+                                            let problem =
+                                                match outcome.Status with
+                                                | CommandRefusedBy (_, reason) ->
+                                                    Some (defaultArg reason "refused")
+                                                | CommandRan text when text.StartsWith "failed: " ->
+                                                    Some (text.Substring 8)
+                                                | CommandRan _
+                                                | CommandRunning -> None
+                                            return Some { Repo = repo; Sandbox = Some ref; Problem = problem; Detail = None; Awaited = false; Outdated = None }
                             })
                         // In PARALLEL, so a repo's sandboxes come up at once rather than one
                         // waiting for the one before it to finish — two sandboxes of one
@@ -758,6 +809,24 @@ let create
                     let! page = log.Read None System.Int32.MaxValue
                     let told = page.Events |> List.map (fun e -> e.Event)
                     for outcome in outcomes do
+                        match outcome.Sandbox, outcome.Outdated with
+                        | Some sandbox, Some run ->
+                            let commit = Map.tryFind (RepoRef.value outcome.Repo) commits
+                            if lastOutdated told sandbox <> Some commit then
+                                let actor = ActorRef.Configured outcome.Repo
+                                do!
+                                    append
+                                        actor
+                                        (SessionEvent.RepoSandboxOutdated
+                                            { RepoSandboxOutdated.MessageId = mintMessageId ()
+                                              RepoSandboxOutdated.Repo = outcome.Repo
+                                              RepoSandboxOutdated.Sandbox = sandbox
+                                              RepoSandboxOutdated.StartedFrom = run.StartedFrom
+                                              RepoSandboxOutdated.Commit = commit
+                                              RepoSandboxOutdated.Differences = run.Differences
+                                              RepoSandboxOutdated.Actor = actor
+                                              RepoSandboxOutdated.CausedBy = causeFor outcome.Repo })
+                        | _ -> ()
                         match outcome.Problem with
                         | _ when outcome.Awaited -> ()
                         | None -> ()
@@ -929,6 +998,18 @@ let private queryDef : QueryDef =
 /// The starts that DID happen already have act-lines of their own, once each, because
 /// `WorkSandboxes.ensure` records nothing on a repeat. What is left is live state, and live
 /// state belongs in a query where a re-fold costs nothing and a restart shows the truth.
+/// What `repo_config` says of a sandbox that runs an older declaration: the commit it runs,
+/// what differs, and what applies the file. The commit column is the checkout's.
+let private outdatedProblem (run: OutdatedRun) : string =
+    let from =
+        match run.StartedFrom with
+        | Some commit -> sprintf "it started from commit %s" (commit.Substring (0, min 12 commit.Length))
+        | None -> "it started before this process"
+    sprintf
+        "%s, and the commit of its checkout declares it otherwise: %s. A stop and a start apply that (stop_work_sandbox, then start_work_sandbox). Anything that runs in it stops with it."
+        from
+        (String.concat "; " run.Differences)
+
 let query (current: unit -> RepoSandboxes) : Queries.QueryRegistration =
     { Def = queryDef
       Read =
@@ -971,15 +1052,17 @@ let query (current: unit -> RepoSandboxes) : Queries.QueryRegistration =
                            | None -> CellAbsent)
                           "state",
                           CellText (
-                              match outcome.Sandbox, outcome.Problem with
-                              | None, _ -> "unreadable"
-                              | Some _, None -> "declared"
-                              | Some _, Some _ when outcome.Awaited -> "waiting"
-                              | Some _, Some _ -> "not started")
+                              match outcome.Sandbox, outcome.Problem, outcome.Outdated with
+                              | None, _, _ -> "unreadable"
+                              | Some _, None, Some _ -> "running an older declaration"
+                              | Some _, None, None -> "declared"
+                              | Some _, Some _, _ when outcome.Awaited -> "waiting"
+                              | Some _, Some _, _ -> "not started")
                           "problem",
-                          (match outcome.Problem with
-                           | Some problem -> CellText problem
-                           | None -> CellAbsent)
+                          (match outcome.Problem, outcome.Outdated with
+                           | Some problem, _ -> CellText problem
+                           | None, Some run -> CellText (outdatedProblem run)
+                           | None, None -> CellAbsent)
                           "detail",
                           (match outcome.Detail with
                            | Some detail -> CellText detail

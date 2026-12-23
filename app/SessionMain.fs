@@ -2065,6 +2065,7 @@ Async.StartImmediate (
                 repoTrusts
                 (fun person -> ConnectionStatusList.present connectionStatus person)
                 (fun () -> workSandboxes)
+                (Sandboxes.checkoutAt reposDir)
                 host.RunGated
                 terminals.Declare
                 log
