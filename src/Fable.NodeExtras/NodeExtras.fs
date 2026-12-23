@@ -128,6 +128,31 @@ type internal RmOptions =
 [<AutoOpen>]
 module Files =
 
+    [<Import("watch", "node:fs")>]
+    let private fsWatchWith (path: string) (options: obj) (listener: System.Func<string, string, unit>) : obj = jsNative
+
+    [<Emit("({ recursive: $0, persistent: false })")>]
+    let private watchOptions (recursive: bool) : obj = jsNative
+
+    [<Emit("(function (watcher) { watcher.on('error', () => watcher.close()) })($0)")>]
+    let private closeOnError (watcher: obj) : unit = jsNative
+
+    [<Emit("$0.close()")>]
+    let private closeWatcher (watcher: obj) : unit = jsNative
+
+    /// `fs.watch` on `path`: `changed` runs at each change that it reports, with the name of
+    /// the entry that changed, relative to `path`. `None` when the platform does not say
+    /// which. A watch does not hold the process. Answers the function that ends the watch. A
+    /// watch that does not open, or that fails later (the directory went away), ends and
+    /// calls nothing more. So a caller uses a watch only to know when to look again.
+    let watchDirectory (path: string) (recursive: bool) (changed: string option -> unit) : unit -> unit =
+        try
+            let watcher =
+                fsWatchWith path (watchOptions recursive) (System.Func<string, string, unit> (fun _ name -> changed (Option.ofObj name)))
+            closeOnError watcher
+            fun () -> closeWatcher watcher
+        with _ -> ignore
+
     [<Import("openSync", "node:fs")>]
     let private openSyncWithFlag (path: string) (flag: string) : int = jsNative
 
