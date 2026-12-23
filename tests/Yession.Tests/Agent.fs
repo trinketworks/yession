@@ -2027,6 +2027,14 @@ module private Builtins =
             m.message <- apiMessage [ block (fun b -> b.``type`` <- "tool_result"; b.tool_use_id <- id; b.is_error <- Some isError) ])
         :> Message
 
+    /// The CLI's refusal of call `id`, in its own words.
+    let refused (id: string) (said: string) : Message =
+        jsOptions<UserMessage> (fun m ->
+            m.``type`` <- "user"
+            m.message <-
+                apiMessage [ block (fun b -> b.``type`` <- "tool_result"; b.tool_use_id <- id; b.is_error <- Some true; b.content <- box said) ])
+        :> Message
+
     /// What a log was told, in order: each start as its tool and arguments, each finish as
     /// its outcome.
     type Told =
@@ -2077,6 +2085,14 @@ let private builtinCallTests =
             match List.last told with
             | Builtins.Ended (Yession.Domain.Tools.ToolCallFailed _) -> ()
             | other -> failwithf "expected the call closed as failed, got %A" other
+        }
+
+        // "No such tool available" was the whole of why a run's first call failed. A record
+        // that said only "an error" left the log unable to show it.
+        testCaseAsync "a built-in call the CLI refused keeps the CLI's words" <| async {
+            let said = "<tool_use_error>Error: No such tool available: execute_command</tool_use_error>"
+            let! told = Builtins.recorded [ Builtins.called "t1" "execute_command" (Thoth.Json.Encode.object []); Builtins.refused "t1" said ]
+            Expect.equal (List.last told) (Builtins.Ended (Yession.Domain.Tools.ToolCallFailed said)) "the refusal, as the CLI said it"
         }
 
         // The registry records its own calls where they run (`ToolUseLog.wrap`), so a second

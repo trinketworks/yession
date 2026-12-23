@@ -146,6 +146,21 @@ let private optionTests =
             let options = turnOptions "/data/agent-home"
             Expect.isTrue options.strictMcpConfig "strict MCP config"
 
+        // The model calls a tool by its wire name only, and the prompt names tools bare.
+        testCase "a turn's system prompt names each tool as the model calls it" <| fun () ->
+            let options =
+                Agent.optionsFor
+                    [| "Use execute_command for a build." |]
+                    None
+                    (Yession.Session.AgentTools.registry AgentCapabilities.none)
+                    []
+                    (Fable.NodeExtras.Aborting.abortController ())
+                    ""
+                    (Environment.ofMap Map.empty)
+                    "/data/agent-home"
+                    (Spawner (fun _ -> failwith "this case spawns nothing"))
+            Expect.equal options.systemPrompt [| "Use mcp__yession__execute_command for a build." |] "the wire name"
+
         testCase "a turn's CLI starts in its scratch HOME" <| fun () ->
             let options = turnOptions "/data/agent-home"
             Expect.equal options.cwd "/data/agent-home" "the CLI's working directory is its HOME"

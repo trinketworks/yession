@@ -57,6 +57,39 @@ let private registryTests =
                 "the wire name is mcp__<namespace>__<tool>"
         }
 
+        // The model calls a tool by its wire name only. A run that read a bare name in the
+        // prompt called it, and the CLI refused it before yession heard of it.
+        test "text for the model names a tool as the model calls it" {
+            let names = ToolRegistry.wireNames (echo "yession" "execute_command")
+            Expect.equal
+                (ToolRegistry.spoken names "Use execute_command for a build.")
+                "Use mcp__yession__execute_command for a build."
+                "the wire name"
+        }
+
+        test "a name already written as the model calls it is not written again" {
+            let names = ToolRegistry.wireNames (echo "yession" "execute_command")
+            Expect.equal
+                (ToolRegistry.spoken names "Use mcp__yession__execute_command.")
+                "Use mcp__yession__execute_command."
+                "one prefix"
+        }
+
+        test "a word that only contains a tool's name is not a mention of the tool" {
+            let names = ToolRegistry.wireNames (echo "yession" "execute_command")
+            Expect.equal (ToolRegistry.spoken names "execute_commands") "execute_commands" "a different word"
+        }
+
+        test "a tool's name with no underscore is not rewritten, because it can be a word" {
+            let names = ToolRegistry.wireNames (echo "serial" "list")
+            Expect.equal (ToolRegistry.spoken names "list the files") "list the files" "the English word"
+        }
+
+        test "a name that two namespaces share is not rewritten, because it names neither" {
+            let registry = ToolRegistry.merge (echo "yession" "list_devices") (echo "serial" "list_devices") |> expect
+            Expect.equal (ToolRegistry.spoken (ToolRegistry.wireNames registry) "list_devices") "list_devices" "ambiguous"
+        }
+
         // The namespace is not decoration: it is the whole reason a session can be handed a
         // provider that happens to have chosen a name we already use.
         test "two namespaces may offer the same tool name, and a call reaches its own" {
