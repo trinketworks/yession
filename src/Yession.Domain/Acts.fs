@@ -46,6 +46,7 @@ type Act =
     | RepoAwaitsPerson of RepoAwaitsPerson
     | RepoConfigRefused of RepoConfigRefused
     | RepoConfigWarned of RepoConfigWarned
+    | RepoSandboxOutdated of RepoSandboxOutdated
     | SandboxStarting of WorkSandboxStarting
     | SandboxStarted of WorkSandboxStarted
     | SandboxStartFailed of WorkSandboxStartFailed
@@ -100,6 +101,7 @@ module Act =
         | Act.RepoAwaitsPerson a -> RepoAwaitsPerson.phrase a
         | Act.RepoConfigRefused r -> RepoConfigRefused.phrase r
         | Act.RepoConfigWarned w -> RepoConfigWarned.phrase w
+        | Act.RepoSandboxOutdated o -> RepoSandboxOutdated.phrase o
         | Act.SandboxStarting s -> WorkSandboxStarting.phrase s
         | Act.SandboxStarted s -> WorkSandboxStarted.phrase s
         | Act.SandboxStartFailed s -> WorkSandboxStartFailed.phrase s
@@ -153,6 +155,7 @@ module Act =
         | Act.RepoAwaitsPerson _
         | Act.RepoConfigRefused _
         | Act.RepoConfigWarned _
+        | Act.RepoSandboxOutdated _
         | Act.SandboxStopped _
         | Act.SandboxSetupQueued _
         | Act.FileChanged _
@@ -206,6 +209,7 @@ module Act =
         | Act.RepoSkillsChanged c -> RepoSkillsChanged.particulars c
         | Act.RepoConfigRefused r -> RepoConfigRefused.particulars r
         | Act.RepoConfigWarned w -> RepoConfigWarned.particulars w
+        | Act.RepoSandboxOutdated o -> RepoSandboxOutdated.particulars o
         | Act.SandboxStarting s -> WorkSandboxStarting.particulars s
         | Act.SandboxStarted s -> WorkSandboxStarted.particulars s
         | Act.SandboxStartFailed s -> WorkSandboxStartFailed.particulars s
@@ -274,6 +278,7 @@ module Act =
         | Act.RepoAwaitsPerson _ -> "waited for somebody", "repo", "repos"
         | Act.RepoConfigRefused _ -> "refused", "repo config", "repo configs"
         | Act.RepoConfigWarned _ -> "noted", "repo config", "repo configs"
+        | Act.RepoSandboxOutdated _ -> "outdated", "sandbox", "sandboxes"
         | Act.SandboxStarting _
         | Act.SandboxStarted _ -> "started", "sandbox", "sandboxes"
         | Act.SandboxStartFailed _ -> "failed to start", "sandbox", "sandboxes"

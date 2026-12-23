@@ -63,6 +63,7 @@ module Bootstrap =
         | SessionEvent.SandboxWayWithdrawn _ -> "sandbox-way-withdrawn"
         | SessionEvent.RepoConfigRefused _ -> "repo-config-refused"
         | SessionEvent.RepoConfigWarned _ -> "repo-config-warned"
+        | SessionEvent.RepoSandboxOutdated _ -> "repo-sandbox-outdated"
         | SessionEvent.RepoCapabilitiesChanged _ -> "repo-capabilities-changed"
         | SessionEvent.RepoSkillsChanged _ -> "repo-skills-changed"
         | SessionEvent.RepoHeadMoved _ -> "repo-head-moved"

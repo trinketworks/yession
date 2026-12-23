@@ -703,8 +703,11 @@ let private forwardingGitHub (routes: ConnectionRoute list) : RepoRef -> Sandbox
 /// cases that are not about it.
 let private declaringNothing : SandboxRef -> RootPath option -> Async<unit> = fun _ _ -> async { return () }
 
+/// Where the fold resolves a checkout's paths, in the cases that do not read it.
+let private checkoutAt (repo: RepoRef) : string = sprintf "/checkouts/%s" (RepoRef.relativePath repo)
+
 let private createFoldDeclaring declare repos sandboxes gate log capabilities =
-    RepoSandboxes.create repos (RepoTrusts.none "nobody keeps trust in these cases") (fun _ -> true) sandboxes gate declare log capabilities
+    RepoSandboxes.create repos (RepoTrusts.none "nobody keeps trust in these cases") (fun _ -> true) sandboxes checkoutAt gate declare log capabilities
 
 let private createFold repos sandboxes gate log capabilities =
     createFoldDeclaring declaringNothing repos sandboxes gate log capabilities
@@ -764,7 +767,7 @@ let private trustingFoldHere
     (gate: RunGatedCommand)
     (log: EventLog<SessionEvent>)
     =
-    RepoSandboxes.create (cell (Some (reposOver dir [ r ]))) trusts present (cell WorkSandboxes.unavailable) gate declaringNothing log (forwardingGitHub both)
+    RepoSandboxes.create (cell (Some (reposOver dir [ r ]))) trusts present (cell WorkSandboxes.unavailable) checkoutAt gate declaringNothing log (forwardingGitHub both)
 
 /// The same, with everybody here.
 let private trustingFold (trusts: RepoTrusts) (r: RepoRef) (dir: string) (gate: RunGatedCommand) (log: EventLog<SessionEvent>) =
@@ -841,6 +844,34 @@ let private trustedHere (log: EventLog<SessionEvent>) (r: RepoRef) (person: Prin
 /// A log for the fold to read its own history from and append its notes to. Fresh per case:
 /// what a fold says is a delta against what the session was already told, so a shared log
 /// would make one case's notes another's silence.
+/// A registry where one sandbox runs, started from `commit` on `request`.
+let private runningOn (ref: SandboxRef) (commit: string) (request: SandboxRequest) : WorkSandboxes.WorkSandboxes =
+    let entry : WorkSandboxes.RunningSandbox =
+        { Ref = ref
+          Backend = "host"
+          Request = request
+          Forwarded = Map.empty
+          StartedBy = None
+          StartedAt = None
+          Commit = Some commit
+          Environment = SessionEnvironment.unavailable }
+    { WorkSandboxes.unavailable with Listed = fun () -> [ entry ] }
+
+/// A file whose `dev` asks for a variable that the running `dev` was not started with.
+let private changedDev = "version: 2\nsandboxes:\n  dev:\n    env:\n      ADDED: \"1\"\n"
+
+/// The note that a running `dev` is on an older declaration.
+let private outdatedDev (r: RepoRef) : SessionEvent =
+    SessionEvent.RepoSandboxOutdated
+        { RepoSandboxOutdated.MessageId = MessageId.create "msg-outdated" |> expect
+          RepoSandboxOutdated.Repo = r
+          RepoSandboxOutdated.Sandbox = SandboxRef.inScope r (SandboxName.create "dev" |> expect)
+          RepoSandboxOutdated.StartedFrom = Some "f82fe1377569f066"
+          RepoSandboxOutdated.Commit = Some "ab478ac8e38a5de0"
+          RepoSandboxOutdated.Differences = [ "its environment sets nothing, not ADDED" ]
+          RepoSandboxOutdated.Actor = ActorRef.Configured r
+          RepoSandboxOutdated.CausedBy = None }
+
 let private foldLog () =
     Yession.Session.InMemoryEventLog.create
         (SessionId.create "fold" |> expect)
@@ -1083,6 +1114,72 @@ let foldTests =
                         noCapabilities
                 do! folded.Fold (FoldCause.Booted boot) CredentialFor.Deployment
                 Expect.equal (folded.Outcomes () |> List.map (fun o -> o.Problem)) [ None ] "nothing to report is nothing to report"
+            }
+
+        // A commit that changes a running sandbox's declaration does not restart it
+        // (decision 2026-12-22). The row says that it runs, and from what. It is not a
+        // refusal, because nothing refused anything.
+        testCaseAsync "a sandbox that runs an older declaration is a row that says so, with no problem" <|
+            async {
+                let r = repo "octo/hello"
+                let dir = checkout r (Some changedDev)
+                let dev = SandboxRef.inScope r (SandboxName.create "dev" |> expect)
+                let folded =
+                    createFold
+                        (cell (Some (reposOver dir [ r ])))
+                        (cell (runningOn dev "f82fe1377569f066" SandboxRequest.defaults))
+                        (recordingGate (ResizeArray<GatedCall> ()))
+                        (foldLog ())
+                        noCapabilities
+                do! folded.Fold (FoldCause.Booted boot) CredentialFor.Deployment
+                match folded.Outcomes () with
+                | [ outcome ] ->
+                    Expect.equal outcome.Problem None "nothing refused it"
+                    Expect.equal (outcome.Outdated |> Option.bind (fun run -> run.StartedFrom)) (Some "f82fe1377569f066") "the commit it started from"
+                | other -> failwithf "expected one row, got %A" other
+            }
+
+        testCaseAsync "a sandbox that runs an older declaration is not asked to start" <|
+            async {
+                let r = repo "octo/hello"
+                let dir = checkout r (Some changedDev)
+                let dev = SandboxRef.inScope r (SandboxName.create "dev" |> expect)
+                let seen = ResizeArray<GatedCall> ()
+                let folded =
+                    createFold
+                        (cell (Some (reposOver dir [ r ])))
+                        (cell (runningOn dev "f82fe1377569f066" SandboxRequest.defaults))
+                        (recordingGate seen)
+                        (foldLog ())
+                        noCapabilities
+                do! folded.Fold (FoldCause.Booted boot) CredentialFor.Deployment
+                Expect.isEmpty (List.ofSeq seen) "a start would only refuse"
+            }
+
+        testCaseAsync "a sandbox that runs an older declaration is said once, as outdated and not refused" <|
+            async {
+                let r = repo "octo/hello"
+                let dir = checkout r (Some changedDev)
+                let dev = SandboxRef.inScope r (SandboxName.create "dev" |> expect)
+                let log = foldLog ()
+                let folded =
+                    createFold
+                        (cell (Some (reposOver dir [ r ])))
+                        (cell (runningOn dev "f82fe1377569f066" SandboxRequest.defaults))
+                        (recordingGate (ResizeArray<GatedCall> ()))
+                        log
+                        noCapabilities
+                do! folded.Fold (FoldCause.Booted boot) CredentialFor.Deployment
+                do! folded.Fold (FoldCause.Booted boot) CredentialFor.Deployment
+                let! told = toldIn log
+                let kinds =
+                    told
+                    |> List.choose (fun event ->
+                        match event with
+                        | SessionEvent.RepoSandboxOutdated _ -> Some "outdated"
+                        | SessionEvent.RepoConfigRefused _ -> Some "refused"
+                        | _ -> None)
+                Expect.equal kinds [ "outdated" ] "one note over two folds of one commit"
             }
 
         // A file nobody can read is fixed by whoever wrote the YAML; a sandbox that would
@@ -1820,6 +1917,7 @@ let foldTests =
                         (trustOf [ ada, Set.ofList both ] [])
                         (fun _ -> false)
                         (cell WorkSandboxes.unavailable)
+                        checkoutAt
                         (recordingGate (ResizeArray ()))
                         declaringNothing
                         log
@@ -2010,6 +2108,19 @@ let foldTests =
             let codec = Yession.App.Codecs.Events.sessionEvent
             let event = awaits (repo "octo/hello") ada
             Expect.equal (Codec.fromString codec (Codec.toString codec event)) (Ok event) "round-trip"
+
+        testCase "a sandbox that runs an older declaration round-trips through the log" <| fun () ->
+            let codec = Yession.App.Codecs.Events.sessionEvent
+            let r = repo "octo/hello"
+            let event = outdatedDev r
+            Expect.equal (Codec.fromString codec (Codec.toString codec event)) (Ok event) "round-trip"
+
+        // It runs, so the headline must not say that a start failed.
+        testCase "a sandbox that runs an older declaration is headlined as running" <| fun () ->
+            match outdatedDev (repo "octo/hello") with
+            | SessionEvent.RepoSandboxOutdated o ->
+                Expect.stringContains (Phrase.said (RepoSandboxOutdated.phrase o)) "runs an older declaration" "the headline"
+            | other -> failwithf "expected an outdated note, got %A" other
 
         testCase "a person arriving round-trips through the log" <| fun () ->
             let codec = Yession.App.Codecs.Events.sessionEvent

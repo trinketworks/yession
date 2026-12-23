@@ -705,6 +705,8 @@ module ConversationProjection =
             proj |> causedNote r.MessageId r.CausedBy r.Actor (Act.RepoConfigRefused r) envelope
         | SessionEvent.RepoConfigWarned w ->
             proj |> causedNote w.MessageId w.CausedBy w.Actor (Act.RepoConfigWarned w) envelope
+        | SessionEvent.RepoSandboxOutdated o ->
+            proj |> causedNote o.MessageId o.CausedBy o.Actor (Act.RepoSandboxOutdated o) envelope
         | SessionEvent.WorkSandboxStopped s -> proj |> noted s.MessageId s.Actor (Act.SandboxStopped s) envelope
         // Where new terminals start (Plan 25) folds in for the repo notes' reason: it is a
         // session-shaping act everyone is affected by — the next terminal a PERSON opens
