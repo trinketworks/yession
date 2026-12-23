@@ -132,7 +132,8 @@ let toolArguments (args: string option) : Result<string, string> =
 /// unreadable arguments) and the SDK is told about it as `isError`, while a tool that ran and
 /// went badly is `Ok` with text saying so, because that is something the model should read
 /// and act on.
-let private toolOf (registry: ToolRegistry) (descriptor: ToolDescriptor) : ToolDefinition =
+let private toolOf (registry: ToolRegistry) (names: Map<string, string>) (descriptor: ToolDescriptor) : ToolDefinition =
+    let spoken = ToolRegistry.spoken names
     // A hint nobody set is ABSENT rather than false, which is what MCP's optional annotations
     // mean and what `readOnlyHint = false` would not.
     let annotations =
@@ -143,22 +144,22 @@ let private toolOf (registry: ToolRegistry) (descriptor: ToolDescriptor) : ToolD
             | None -> ())
     tool
         descriptor.Name
-        descriptor.Description
+        (spoken descriptor.Description)
         (Zod.rawShape (zodShape descriptor.InputSchema))
         annotations
         (fun args ->
             async {
                 match toolArguments (ToolInput.json args) with
-                | Error reason -> return ToolResult.ofText true (sprintf "unreadable arguments: %s" reason)
+                | Error reason -> return ToolResult.ofText true (spoken (sprintf "unreadable arguments: %s" reason))
                 | Ok arguments ->
                     let call : ToolCall =
                         { Namespace = descriptor.Namespace; Name = descriptor.Name; Arguments = arguments; ToolUseId = None }
                     match! registry.Invoke call with
                     | Ok answer ->
                         match answer.Image with
-                        | Some image -> return ToolResult.ofTextAndImage answer.Text image.Type image.Data
-                        | None -> return ToolResult.ofText false answer.Text
-                    | Error reason -> return ToolResult.ofText true reason
+                        | Some image -> return ToolResult.ofTextAndImage (spoken answer.Text) image.Type image.Data
+                        | None -> return ToolResult.ofText false (spoken answer.Text)
+                    | Error reason -> return ToolResult.ofText true (spoken reason)
             }
             |> Async.StartAsPromise)
 
@@ -174,12 +175,13 @@ let private toolOf (registry: ToolRegistry) (descriptor: ToolDescriptor) : ToolD
 /// between the agent and a human; reached directly it belongs to the agent's own MCP session,
 /// and nobody can take the device off it.
 let private serversOf (registry: ToolRegistry) : McpServers =
+    let names = ToolRegistry.wireNames registry
     ToolRegistry.namespaces registry
     |> List.map (fun ns ->
         let tools =
             registry.Tools
             |> List.filter (fun descriptor -> descriptor.Namespace = ns)
-            |> List.map (toolOf registry)
+            |> List.map (toolOf registry names)
             |> Array.ofList
         ns, createSdkMcpServer ns "1.0.0" tools)
     |> McpServers.ofList
@@ -450,7 +452,13 @@ module BuiltinCalls =
             |> List.map (fun block ->
                 let outcome =
                     match block.is_error with
-                    | Some true -> ToolCallFailed "the tool answered with an error"
+                    // The CLI's own words, kept: "No such tool available: execute_command"
+                    // was the whole of why a run's first call failed, and a record that said
+                    // only "an error" left the log unable to show it.
+                    | Some true ->
+                        match ApiBlock.text block with
+                        | Some said -> ToolCallFailed said
+                        | None -> ToolCallFailed "the tool answered with an error"
                     | _ -> ToolCallOk
                 Answered (block.tool_use_id, outcome))
         | _ -> []
@@ -497,7 +505,8 @@ let optionsFor
     (claudeSpawner: Spawner)
     : Options =
     jsOptions<Options> (fun o ->
-        o.systemPrompt <- systemPrompt
+        // In the names the model calls (`ToolRegistry.spoken`).
+        o.systemPrompt <- systemPrompt |> Array.map (ToolRegistry.spoken (ToolRegistry.wireNames registry))
         // The session's model choice, and ONLY when it has made one: an absent option is
         // what leaves the pick to the SDK, and passing an empty string instead would be
         // this session inventing a model id of "".

@@ -246,6 +246,48 @@ module ToolRegistry =
     let allowedTools (registry: ToolRegistry) : string list =
         registry.Tools |> List.map ToolDescriptor.wireName
 
+    /// Each tool's wire name by its bare name, for the tools that `spoken` rewrites. A
+    /// bare name with no underscore is left out, because it can be an English word
+    /// ("search"). A name that two namespaces share is left out, because the bare name does
+    /// not say which tool it is.
+    let wireNames (registry: ToolRegistry) : Map<string, string> =
+        registry.Tools
+        |> List.filter (fun t -> t.Name.Contains "_")
+        |> List.groupBy (fun t -> t.Name)
+        |> List.choose (fun (name, tools) ->
+            match tools with
+            | [ only ] -> Some (name, ToolDescriptor.wireName only)
+            | _ -> None)
+        |> Map.ofList
+
+    /// Text for the model, with each tool that it names written as the model must call it.
+    ///
+    /// The model calls a tool by its wire name (`mcp__yession__execute_command`) and by no
+    /// other. The prompt, the descriptions and the answers name tools bare, because people
+    /// read them too. A run that started from them called `execute_command`, and the CLI
+    /// refused it with "No such tool available" before yession heard of it. So the text is
+    /// rewritten where it leaves for the model, once, and not at each place that writes it.
+    ///
+    /// A whole word is rewritten, and a wire name is one word, so a name already written in
+    /// full stays as it is.
+    let spoken (names: Map<string, string>) (text: string) : string =
+        if Map.isEmpty names || isNull text then text
+        else
+            let isWord (c: char) = System.Char.IsLetterOrDigit c || c = '_'
+            let out = System.Text.StringBuilder ()
+            let mutable i = 0
+            while i < text.Length do
+                if isWord text.[i] then
+                    let start = i
+                    while i < text.Length && isWord text.[i] do
+                        i <- i + 1
+                    let word = text.Substring (start, i - start)
+                    out.Append (defaultArg (Map.tryFind word names) word) |> ignore
+                else
+                    out.Append text.[i] |> ignore
+                    i <- i + 1
+            out.ToString ()
+
     /// The namespaces in play, in first-seen order — one SDK MCP server each.
     let namespaces (registry: ToolRegistry) : string list =
         registry.Tools |> List.map (fun t -> t.Namespace) |> List.distinct

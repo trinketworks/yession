@@ -450,6 +450,23 @@ type [<AllowNullLiteral>] ApiBlock =
     abstract input : obj with get, set
     abstract tool_use_id : string with get, set
     abstract is_error : bool option with get, set
+    /// A `tool_result` block's answer: a bare string, or a list of blocks whose text
+    /// blocks carry it. Read it through `ApiBlock.text`.
+    abstract content : obj with get, set
+
+module ApiBlock =
+
+    [<Emit("(function (c) { if (typeof c === 'string') return c; if (Array.isArray(c)) return c.filter(b => b && b.type === 'text' && typeof b.text === 'string').map(b => b.text).join('\\n'); return null; })($0)")>]
+    let private textOf (content: obj) : string = jsNative
+
+    /// What a `tool_result` block says, as text. `None` when it says nothing in words.
+    let text (block: ApiBlock) : string option =
+        if isNull block || isNull block.content then None
+        else
+            match textOf block.content with
+            | null -> None
+            | said when said.Trim () = "" -> None
+            | said -> Some (said.Trim ())
 
 /// The Messages API message an SDK message wraps. `content` is a list of blocks on every
 /// assistant message; on a user message it is that or a bare string, so read it through
