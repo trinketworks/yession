@@ -160,10 +160,18 @@ module SurfaceView =
         let still = frozen canvas
         let face = if on then Style.surfaceChoiceChosen else Style.surfaceChoice
         let press = Ev(fun _ -> if not still then toggle ())
+        let dot = html $"""<span class="{Style.surfaceGlyphRadioDot}"></span>"""
+        let glyph =
+            if role = "radio" then
+                let ring = if on then Style.surfaceGlyphRadioChosen else Style.surfaceGlyphRadio
+                html $"""<span class="{ring}">{if on then dot else Lit.nothing}</span>"""
+            else
+                let box = if on then Style.surfaceGlyphSelectChosen else Style.surfaceGlyphSelect
+                html $"""<span class="{box}">{if on then Icon.check else Lit.nothing}</span>"""
         let line =
             html $"""
                 <span class="{Style.surfaceChoiceLine}">
-                  <span class="{Style.surfaceChoiceMark}" aria-hidden="true">{if on then Icon.check else Lit.nothing}</span>
+                  <span class="{Style.surfaceChoiceMark}" aria-hidden="true">{glyph}</span>
                   <span class="{Style.surfaceChoiceLabel}">{label}</span>
                 </span>"""
         // Only an option has a value to name; a CheckBox's row carries no choice hook.
@@ -258,7 +266,7 @@ module SurfaceView =
             // it holds (`whenReady`/`whenBusy`), so the press does not resize it. The other
             // weights keep their label and wear the hold as their press face.
             let face, label =
-                let label = draw canvas ancestors child scope
+                let label = html $"""<span class="{Style.surfaceButtonLabel}">{draw canvas ancestors child scope}</span>"""
                 match variant with
                 | Some ButtonVariant.Primary ->
                     (if live then Style.btnPrimarySwap else Style.btnWaitingSwap),
