@@ -4154,6 +4154,11 @@ module Style =
     /// buttons are the agent's words set as buttons and start where its question starts. The
     /// scroll's own foot is the gap above them.
     let surfaceActions = cls [ surfaceInset; "shrink-0 pb-6 phone:pb-4" ]
+    /// A button's label is the agent's Text, drawn as a paragraph in the body step. Inside a
+    /// button it takes the button's own type instead, so every button on a surface is set in
+    /// one size and weight, and the held word (plain text) matches the verb it replaces.
+    let surfaceButtonLabel =
+        "contents [&_p]:m-0 [&_p]:[font:inherit] [&_p]:[letter-spacing:inherit] [&_p]:[text-transform:inherit] [&_p]:[color:inherit]"
     /// A lone button fills the line, so one verb is one full-width target.
     let surfaceActionsLine = "min-w-0 [&>button]:w-full"
     /// Who answered, while the answer waits on the agent: the status voice the card's own
@@ -4248,6 +4253,16 @@ module Style =
     /// its tick by the line that starts it.
     let surfaceChoiceMark = "-ml-rail w-5 h-[1lh] translate-x-1.5 phone:translate-x-0 text-body shrink-0 grid place-items-center text-blue"
     let surfaceChoiceLabel = cls [ "font-ui"; body; "min-w-0" ]
+    /// The control's own glyph, drawn on every row so an unchosen option reads as pressable:
+    /// a ring for one answer (radio), a square for several (select). The ring's chosen state
+    /// is a dot inside it, the square's is filled with the tick. The unchosen rim is the faint
+    /// ink, which meets 3:1 for a control's boundary.
+    let private surfaceGlyphBase = "w-[18px] h-[18px] border-2 grid place-items-center shrink-0 transition-colors"
+    let surfaceGlyphRadio = cls [ surfaceGlyphBase; "rounded-full border-ink-faint" ]
+    let surfaceGlyphRadioChosen = cls [ surfaceGlyphBase; "rounded-full border-blue" ]
+    let surfaceGlyphRadioDot = "block w-2 h-2 rounded-full bg-blue"
+    let surfaceGlyphSelect = cls [ surfaceGlyphBase; "border-ink-faint" ]
+    let surfaceGlyphSelectChosen = cls [ surfaceGlyphBase; "border-blue bg-blue text-bg" ]
     /// Options that carry a picture: a grid of tiles, two columns on a phone and three above it.
     let surfaceTiles = "grid grid-cols-2 md:grid-cols-3 gap-2 min-w-0"
     let private surfaceTileBase = "flex flex-col text-left min-w-0 overflow-hidden border-2 bg-surface-2 cursor-pointer"
