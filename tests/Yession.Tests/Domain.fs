@@ -539,6 +539,14 @@ let private frameSerializationTests =
                   // Plan 17: the two the operator's declarations produce.
                   McpServerAvailable { MessageId = messageId; Name = McpServerName.create "serial" |> expect }
                   SessionResumed { MessageId = messageId; LastHeardAt = DateTimeOffset (2026, 9, 25, 4, 0, 0, TimeSpan.Zero) }
+                  ConversationCompactionStarted { MessageId = messageId; Through = EventOffset.create 12L |> expect }
+                  ConversationCompacted
+                      { MessageId = messageId
+                        Through = EventOffset.create 12L |> expect
+                        Summary = "1. Requests: ada asked for the migration."
+                        TokensBefore = 41000
+                        TokensAfter = 12000 }
+                  ConversationCompactionFailed { MessageId = messageId; Reason = "the model declined to answer" }
                   McpServerUnavailable { MessageId = messageId; Name = McpServerName.create "printer" |> expect }
                   // Watched pull requests: a start (with its baseline snapshot), a stop,
                   // and a transition — including the optional-mergeable both ways.

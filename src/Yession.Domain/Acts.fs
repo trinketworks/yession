@@ -71,6 +71,11 @@ type Act =
     | PrTransitioned of PrTransitioned
     /// The runner summarised its own working context in the middle of a turn.
     | ContextCompacted of AgentContextCompacted
+    /// The session writes an account of the older part of the conversation for the agent, and
+    /// the two ways that ends (`Compaction`).
+    | ConversationCompacting of ConversationCompactionStarted
+    | ConversationCompacted of ConversationCompacted
+    | ConversationCompactionFailed of ConversationCompactionFailed
     /// Any act that reports a watched thing changing (`WatchChanged`), noticed well after it
     /// happened at the source. A wrapper rather than a field on every act, because lateness
     /// is not any one act's fact: it is how far the session's own record trails the world,
@@ -127,6 +132,9 @@ module Act =
         | Act.PrCreated p -> PrCreated.phrase p
         | Act.PrTransitioned p -> PrTransitioned.phrase p
         | Act.ContextCompacted _ -> AgentContextCompacted.phrase
+        | Act.ConversationCompacting _ -> ConversationCompactionStarted.phrase
+        | Act.ConversationCompacted _ -> ConversationCompacted.phrase
+        | Act.ConversationCompactionFailed _ -> ConversationCompactionFailed.phrase
         | Act.SessionResumed (r, at) -> SessionResumed.phrase at r
         | Act.SessionStarted _ -> SessionStarted.phrase
 
@@ -177,6 +185,9 @@ module Act =
         | Act.PrCreated _
         | Act.PrTransitioned _
         | Act.ContextCompacted _
+        | Act.ConversationCompacting _
+        | Act.ConversationCompacted _
+        | Act.ConversationCompactionFailed _
         | Act.SessionResumed _
         | Act.SessionStarted _ -> []
 
@@ -231,6 +242,9 @@ module Act =
         | Act.OfflineAccessSettled _ -> []
         | Act.ShellProfileSet p -> ShellProfileSet.particulars p
         | Act.ContextCompacted c -> AgentContextCompacted.particulars c
+        | Act.ConversationCompacted c -> ConversationCompacted.particulars c
+        | Act.ConversationCompactionFailed f -> ConversationCompactionFailed.particulars f
+        | Act.ConversationCompacting _
         | Act.RepoRemoved _
         | Act.RepoBranchSwitched _
         | Act.RepoCapabilitiesApproved _
@@ -312,6 +326,9 @@ module Act =
         | Act.PrCreated _ -> "opened", "pull request", "pull requests"
         | Act.PrTransitioned _ -> "noted", "pull request", "pull requests"
         | Act.ContextCompacted _ -> "summarised", "turn's work", "turns' work"
+        | Act.ConversationCompacting _
+        | Act.ConversationCompacted _ -> "summarised", "conversation", "conversations"
+        | Act.ConversationCompactionFailed _ -> "failed to summarise", "conversation", "conversations"
         | Act.SessionResumed _ -> "resumed", "session", "sessions"
         | Act.SessionStarted _ -> "started", "session", "sessions"
 

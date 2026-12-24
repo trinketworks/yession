@@ -73,7 +73,9 @@ type Occasion =
 /// Everything the agent is given for one turn. Phase 1: no tools, no environment.
 type AgentContextPack =
     { SessionId      : SessionId
-      Conversation   : ConversationItem list
+      /// The conversation as this turn is sent it: the account of its older part, when the
+      /// session has written one, and the items after that (`Compaction.sent`).
+      Conversation   : AgentConversation
       /// Whose turn this is: the party whose credentials it runs on (Plan 08 — the agent is
       /// the acting party and has no scope of its own), stated rather than derived.
       ///

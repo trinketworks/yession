@@ -151,6 +151,7 @@
          scheduler is handed. After Attribution.fs, whose names an address resolves against. -->
     <Compile Include="TurnPolicy.fs" />
     <Compile Include="AgentReading.fs" />
+    <Compile Include="Compaction.fs" />
     <!-- What the session owes in the way of names (Plan 25). After Conversation.fs, whose
          chapters it is about, and after Summaries.fs, whose ask it builds. -->
     <Compile Include="Naming.fs" />

@@ -106,7 +106,7 @@ let private turnTests =
                             return AgentCompleted ("", None)
                         }
                 let ownConnectionsOf (person: Principal) = if person = trigger.Author then own else []
-                do! AgentTurn.run log scripted AgentAbortSignal.none (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) mintTurnId mintMessageId sessionId SessionHistory.none [ triggerItem ] Attribution.empty [] [] None ownConnectionsOf false asked
+                do! AgentTurn.run log scripted AgentAbortSignal.none (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) mintTurnId mintMessageId sessionId SessionHistory.none (AgentConversation.ofItems [ triggerItem ]) Attribution.empty [] [] None ownConnectionsOf false asked
                 Expect.equal seen.Value (Some own) "the turn actor's connections"
             }
 
@@ -124,7 +124,7 @@ let private turnTests =
                             onChunk (AgentResponseChunk.Text "Running it.")
                             return AgentCompleted ("Running it.", None)
                         }
-                do! AgentTurn.run log scripted AgentAbortSignal.none (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) mintTurnId mintMessageId sessionId SessionHistory.none [ triggerItem ] Attribution.empty [] [] None (fun _ -> []) false asked
+                do! AgentTurn.run log scripted AgentAbortSignal.none (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) mintTurnId mintMessageId sessionId SessionHistory.none (AgentConversation.ofItems [ triggerItem ]) Attribution.empty [] [] None (fun _ -> []) false asked
                 let! events = eventsOf log
                 Expect.equal
                     events
@@ -151,7 +151,7 @@ let private turnTests =
                             onChunk (AgentResponseChunk.Thinking "still weighing it up")
                             return AgentCompleted ("", None)
                         }
-                do! AgentTurn.run log scripted AgentAbortSignal.none (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) mintTurnId (mintMessageIds ()) sessionId SessionHistory.none [ triggerItem ] Attribution.empty [] [] None (fun _ -> []) false asked
+                do! AgentTurn.run log scripted AgentAbortSignal.none (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) mintTurnId (mintMessageIds ()) sessionId SessionHistory.none (AgentConversation.ofItems [ triggerItem ]) Attribution.empty [] [] None (fun _ -> []) false asked
                 let! events = eventsOf log
                 let started =
                     events |> List.filter (function AgentMessageStarted _ -> true | _ -> false) |> List.length
@@ -173,7 +173,7 @@ let private turnTests =
                             onChunk (AgentResponseChunk.Text "lo!")
                             return AgentCompleted ("Hello!", None)
                         }
-                do! AgentTurn.run log scripted AgentAbortSignal.none (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) mintTurnId mintMessageId sessionId SessionHistory.none [ triggerItem ] Attribution.empty [] [] None (fun _ -> []) false asked
+                do! AgentTurn.run log scripted AgentAbortSignal.none (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) mintTurnId mintMessageId sessionId SessionHistory.none (AgentConversation.ofItems [ triggerItem ]) Attribution.empty [] [] None (fun _ -> []) false asked
                 let! events = eventsOf log
                 Expect.equal
                     events
@@ -202,7 +202,7 @@ let private turnTests =
                             onChunk (AgentResponseChunk.Text "It finished.")
                             return AgentCompleted ("Let me run it again.It finished.", None)
                         }
-                do! AgentTurn.run log scripted AgentAbortSignal.none (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) mintTurnId (mintMessageIds ()) sessionId SessionHistory.none [ triggerItem ] Attribution.empty [] [] None (fun _ -> []) false asked
+                do! AgentTurn.run log scripted AgentAbortSignal.none (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) mintTurnId (mintMessageIds ()) sessionId SessionHistory.none (AgentConversation.ofItems [ triggerItem ]) Attribution.empty [] [] None (fun _ -> []) false asked
                 let! events = eventsOf log
                 Expect.equal
                     (events |> List.skip 2)
@@ -227,7 +227,7 @@ let private turnTests =
                             onChunk (AgentResponseChunk.Text "Done.")
                             return AgentCompleted ("Done.", None)
                         }
-                do! AgentTurn.run log scripted AgentAbortSignal.none (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) mintTurnId (mintMessageIds ()) sessionId SessionHistory.none [ triggerItem ] Attribution.empty [] [] None (fun _ -> []) false asked
+                do! AgentTurn.run log scripted AgentAbortSignal.none (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) mintTurnId (mintMessageIds ()) sessionId SessionHistory.none (AgentConversation.ofItems [ triggerItem ]) Attribution.empty [] [] None (fun _ -> []) false asked
                 let! events = eventsOf log
                 Expect.equal
                     (events |> List.skip 2)
@@ -247,7 +247,7 @@ let private turnTests =
                             onChunk AgentResponseChunk.MessageBoundary
                             return AgentCompleted ("Done.", None)
                         }
-                do! AgentTurn.run log scripted AgentAbortSignal.none (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) mintTurnId (mintMessageIds ()) sessionId SessionHistory.none [ triggerItem ] Attribution.empty [] [] None (fun _ -> []) false asked
+                do! AgentTurn.run log scripted AgentAbortSignal.none (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) mintTurnId (mintMessageIds ()) sessionId SessionHistory.none (AgentConversation.ofItems [ triggerItem ]) Attribution.empty [] [] None (fun _ -> []) false asked
                 let! events = eventsOf log
                 Expect.equal
                     (events |> List.skip 2)
@@ -261,7 +261,7 @@ let private turnTests =
             async {
                 let log = newLog ()
                 let failing : RunAgent = fun _ _ _ _ -> async { return AgentFailed ("boom", None) }
-                do! AgentTurn.run log failing AgentAbortSignal.none (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) mintTurnId mintMessageId sessionId SessionHistory.none [ triggerItem ] Attribution.empty [] [] None (fun _ -> []) false asked
+                do! AgentTurn.run log failing AgentAbortSignal.none (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) mintTurnId mintMessageId sessionId SessionHistory.none (AgentConversation.ofItems [ triggerItem ]) Attribution.empty [] [] None (fun _ -> []) false asked
                 let! events = eventsOf log
                 Expect.equal
                     (List.last events)
@@ -273,7 +273,7 @@ let private turnTests =
             async {
                 let log = newLog ()
                 let throwing : RunAgent = fun _ _ _ _ -> failwith "runner exploded"
-                do! AgentTurn.run log throwing AgentAbortSignal.none (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) mintTurnId mintMessageId sessionId SessionHistory.none [ triggerItem ] Attribution.empty [] [] None (fun _ -> []) false asked
+                do! AgentTurn.run log throwing AgentAbortSignal.none (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) mintTurnId mintMessageId sessionId SessionHistory.none (AgentConversation.ofItems [ triggerItem ]) Attribution.empty [] [] None (fun _ -> []) false asked
                 let! events = eventsOf log
                 match List.last events with
                 | AgentTurnFailed f -> Expect.equal f.Reason "runner exploded" "the thrown reason is captured"
@@ -606,7 +606,7 @@ let private liveTests =
                 let log = newLog ()
                 let mintLiveTurn () = AgentTurnId.create (string (Guid.NewGuid ())) |> expect
                 let mintLiveMessage () = MessageId.create (string (Guid.NewGuid ())) |> expect
-                do! AgentTurn.run log (Agent.run Yession.Manager.Launch.unlaunched.DataDir HostBackend) AgentAbortSignal.none (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) mintLiveTurn mintLiveMessage sessionId SessionHistory.none [ triggerItem ] Attribution.empty [] [] None (fun _ -> []) false asked
+                do! AgentTurn.run log (Agent.run Yession.Manager.Launch.unlaunched.DataDir HostBackend) AgentAbortSignal.none (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) mintLiveTurn mintLiveMessage sessionId SessionHistory.none (AgentConversation.ofItems [ triggerItem ]) Attribution.empty [] [] None (fun _ -> []) false asked
                 let! events = eventsOf log
                 match List.last events with
                 | AgentMessageCompleted completed ->
@@ -627,7 +627,7 @@ let private liveTests =
                 let log = newLog ()
                 let mintLiveTurn () = AgentTurnId.create (string (Guid.NewGuid ())) |> expect
                 let mintLiveMessage () = MessageId.create (string (Guid.NewGuid ())) |> expect
-                do! AgentTurn.run log (Agent.runWith AgentProfile.defaults Yession.Manager.Launch.unlaunched.DataDir HostBackend (Some credential)) AgentAbortSignal.none (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) mintLiveTurn mintLiveMessage sessionId SessionHistory.none [ triggerItem ] Attribution.empty [] [] None (fun _ -> []) false asked
+                do! AgentTurn.run log (Agent.runWith AgentProfile.defaults Yession.Manager.Launch.unlaunched.DataDir HostBackend (Some credential)) AgentAbortSignal.none (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) mintLiveTurn mintLiveMessage sessionId SessionHistory.none (AgentConversation.ofItems [ triggerItem ]) Attribution.empty [] [] None (fun _ -> []) false asked
                 let! events = eventsOf log
                 match List.last events with
                 | AgentMessageCompleted completed ->
@@ -703,7 +703,7 @@ let private liveTests =
                 let log = newLog ()
                 let mintLiveTurn () = AgentTurnId.create (string (Guid.NewGuid ())) |> expect
                 let mintLiveMessage () = MessageId.create (string (Guid.NewGuid ())) |> expect
-                do! AgentTurn.run log (Agent.run Yession.Manager.Launch.unlaunched.DataDir HostBackend) AgentAbortSignal.none (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) mintLiveTurn mintLiveMessage sessionId SessionHistory.none [ probeItem ] Attribution.empty [] [] None (fun _ -> []) false (AgentTurn.FromMessage probe)
+                do! AgentTurn.run log (Agent.run Yession.Manager.Launch.unlaunched.DataDir HostBackend) AgentAbortSignal.none (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) mintLiveTurn mintLiveMessage sessionId SessionHistory.none (AgentConversation.ofItems [ probeItem ]) Attribution.empty [] [] None (fun _ -> []) false (AgentTurn.FromMessage probe)
                 let! events = eventsOf log
                 match List.last events with
                 | AgentMessageCompleted completed ->
@@ -769,7 +769,7 @@ let private sessionTimeTests =
     let now = DateTimeOffset (2026, 9, 25, 13, 5, 0, TimeSpan.Zero)
     let context (history: SessionHistory) : AgentContextPack =
         { SessionId = SessionId.create "time-session" |> expect
-          Conversation = []
+          Conversation = AgentConversation.ofItems []
           TurnActor = Principal.Peer ada
           Occasion = Occasion.Woken CommandFinished
           Terminals = []
@@ -1277,7 +1277,7 @@ let private armedSchedulerOver (doc: Y.Doc) (seed: SessionEvent list) (duringTur
     let scheduler =
         Scheduler.create sessionId doc log (fun () -> Some runner)
             (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) mintTurnId mintMessageId Principal.Peer
-            (fun _ _ _ -> []) TurnPolicy.addressed StagedAttachments.none (fun _ -> []) (fun _ -> async { return () }) Set.empty
+            (fun _ _ _ -> []) TurnPolicy.addressed StagedAttachments.none (fun _ -> []) (fun _ -> async { return () }) (fun _ _ -> async { return () }) Set.empty
     scheduler, log
 
 let private armedScheduler (seed: SessionEvent list) (duringTurn: EventLog<SessionEvent> -> unit) =
@@ -1574,8 +1574,70 @@ let private schedulerOverPickedModel (choice: ModelId option) =
     let scheduler =
         Scheduler.create (SessionId.create "model-session" |> expect) doc log (fun () -> Some runner)
             (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) (fun () -> turnId) (fun () -> agentMessageId) Principal.Peer
-            (fun _ _ _ -> []) TurnPolicy.addressed StagedAttachments.none (fun _ -> []) (fun _ -> async { return () }) Set.empty
+            (fun _ _ _ -> []) TurnPolicy.addressed StagedAttachments.none (fun _ -> []) (fun _ -> async { return () }) (fun _ _ -> async { return () }) Set.empty
     scheduler, (fun () -> seen)
+
+/// A scheduler over a conversation that is over a small budget, with a model that writes
+/// `account`. Driven by the wake path, like the model choice above and for its reason.
+let private schedulerOverLongConversation (account: string) =
+    let doc = Y.Doc.Create ()
+    let log = newLog ()
+    for n in 1 .. 3 do
+        let asked = MessageId.create (sprintf "asked-%d" n) |> expect
+        let answer = MessageId.create (sprintf "answer-%d" n) |> expect
+        let turn = AgentTurnId.create (sprintf "earlier-turn-%d" n) |> expect
+        appendNow log (MessageSent { MessageId = asked; QueueId = None; Author = Principal.Peer ada; Body = String.replicate 10 "p" })
+        appendNow log (AgentTurnStarted { AgentTurnId = turn; Cause = TurnCause.TriggeredBy asked })
+        appendNow log (AgentMessageStarted { AgentTurnId = turn; MessageId = answer; Antecedent = None })
+        appendNow log (AgentMessageCompleted { AgentTurnId = turn; MessageId = answer; Body = String.replicate 8 "a" })
+    appendNow log (blockStarted "b1" true (Principal.Peer ada))
+    appendNow log (blockCompleted "b1")
+    let seen = ref None
+    let runner : RunAgent =
+        fun context _ _ _ ->
+            async {
+                seen.Value <- Some context.Conversation
+                return AgentCompleted ("done", None)
+            }
+    // Three exchanges cost 24 tokens (`Compacting.fs` says why), which is over this budget.
+    let policy : CompactionPolicy =
+        { Budget = 20; Keep = 8; CutsBefore = fun _ item -> ConversationItem.personal item }
+    let noteId = MessageId.create "msg-compaction" |> expect
+    let compact (_: Principal) (envelopes: EventEnvelope<SessionEvent> list) =
+        Compactor.compact policy log (fun () -> noteId) (Some (fun _ -> async { return Ok account })) envelopes
+    let scheduler =
+        Scheduler.create (SessionId.create "long-session" |> expect) doc log (fun () -> Some runner)
+            (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) (fun () -> turnId) (fun () -> agentMessageId) Principal.Peer
+            (fun _ _ _ -> []) TurnPolicy.addressed StagedAttachments.none (fun _ -> []) (fun _ -> async { return () }) compact Set.empty
+    scheduler, log, (fun () -> seen.Value)
+
+let private compactedTurnTests =
+    testList "A turn over a long conversation" [
+        testCaseAsync "a turn whose conversation is over its budget is sent the account" <|
+            async {
+                let scheduler, _, seen = schedulerOverLongConversation "ada asked three times"
+                scheduler.Wake ()
+                do! waitUntil "the turn ran" (fun () -> (seen ()).IsSome)
+                Expect.equal
+                    (seen () |> Option.bind (fun sent -> sent.Earlier) |> Option.map (fun earlier -> earlier.Summary))
+                    (Some "ada asked three times")
+                    "the account stands in place of the older exchanges"
+            }
+
+        testCaseAsync "the account is on the record before the turn that reads it starts" <|
+            async {
+                // The scheduler reads the page for the turn after the compaction, so the page
+                // holds the account. A turn that started first would be sent everything.
+                let scheduler, log, seen = schedulerOverLongConversation "ada asked three times"
+                scheduler.Wake ()
+                do! waitUntil "the turn ran" (fun () -> (seen ()).IsSome)
+                let! events = eventsOf log
+                let written = events |> List.findIndex (function ConversationCompacted _ -> true | _ -> false)
+                let started =
+                    events |> List.findIndex (function AgentTurnStarted s when s.AgentTurnId = turnId -> true | _ -> false)
+                Expect.isTrue (written < started) "first the account, then the turn"
+            }
+    ]
 
 let private modelChoiceTests =
     testList "The model a turn runs on" [
@@ -1628,7 +1690,7 @@ let private schedulerReadingSkills (doc: Y.Doc) (seed: SessionEvent list) (read:
     let scheduler =
         Scheduler.create (SessionId.create "skills-session" |> expect) doc log (fun () -> Some runner)
             (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) (fun () -> turnId) (fun () -> agentMessageId) Principal.Peer
-            (fun _ _ _ -> []) TurnPolicy.addressed StagedAttachments.none (fun _ -> []) (RepoSkills.refresh log mint read) Set.empty
+            (fun _ _ _ -> []) TurnPolicy.addressed StagedAttachments.none (fun _ -> []) (RepoSkills.refresh log mint read) (fun _ _ -> async { return () }) Set.empty
     scheduler, log, (fun () -> seen)
 
 let private turnSkillsTests =
@@ -2335,7 +2397,7 @@ let private compactionTests =
                             onChunk (AgentResponseChunk.ContextCompacted (180000, Some 40000))
                             return AgentCompleted ("", None)
                         }
-                do! AgentTurn.run log scripted AgentAbortSignal.none (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) mintTurnId (mintMessageIds ()) sessionId SessionHistory.none [ triggerItem ] Attribution.empty [] [] None (fun _ -> []) false asked
+                do! AgentTurn.run log scripted AgentAbortSignal.none (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) mintTurnId (mintMessageIds ()) sessionId SessionHistory.none (AgentConversation.ofItems [ triggerItem ]) Attribution.empty [] [] None (fun _ -> []) false asked
                 let! events = eventsOf log
                 Expect.equal
                     (events |> List.filter (function AgentContextCompacted _ -> true | _ -> false))
@@ -2582,7 +2644,7 @@ let private multiplayerTests =
         let plan =
             Prompting.forTurn AgentProfile.defaults Yession.Domain.Tools.ToolRegistry.empty
                 { SessionId = sessionId
-                  Conversation = [ item ]
+                  Conversation = AgentConversation.ofItems [ item ]
                   TurnActor = Principal.Peer ada
                   Occasion = Occasion.Asked item
                   Terminals = []
@@ -2634,7 +2696,7 @@ let private readingTests =
     let turnOf (conversation: ConversationItem list) =
         (Prompting.forTurn AgentProfile.defaults Yession.Domain.Tools.ToolRegistry.empty
             { SessionId = sessionId
-              Conversation = conversation
+              Conversation = AgentConversation.ofItems conversation
               TurnActor = Principal.Peer ada
               Occasion = Occasion.Asked triggerItem
               Terminals = []
@@ -2787,7 +2849,7 @@ let private addressTests =
 /// A turn's context as a strategy reads it: somebody asked, nothing else has happened.
 let private askedContext (guidance: string option) : Prompting.Context =
     { Prompting.Context.Occasion = Occasion.Asked triggerItem
-      Conversation = [ triggerItem ]
+      Conversation = AgentConversation.ofItems [ triggerItem ]
       Terminals = []
       Repos = []
       People = Attribution.empty
@@ -2954,7 +3016,7 @@ let private promptTests =
                       Status = ConversationItemStatus.Running
                       Offset = EventOffset.create 1L |> expect
                       Woke = None; CausedBy = None }
-                let context = { askedContext None with Conversation = [ starting; triggerItem ] }
+                let context = { askedContext None with Conversation = AgentConversation.ofItems [ starting; triggerItem ] }
                 Expect.stringContains
                     (Prompting.plan strategy context).Turn
                     "starting sandbox default (seatbelt)"
@@ -3112,7 +3174,7 @@ let private promptTests =
         testCase "the strategy a profile names is the one that plans its turns" <| fun () ->
             let pack : AgentContextPack =
                 { SessionId = sessionId
-                  Conversation = [ triggerItem ]
+                  Conversation = AgentConversation.ofItems [ triggerItem ]
                   TurnActor = Principal.Peer ada
                   Occasion = Occasion.Asked triggerItem
                   Terminals = []
@@ -3165,6 +3227,7 @@ let tests =
         resumeTests
         wakeTests
         modelChoiceTests
+        compactedTurnTests
         turnSkillsTests
         vocabularyTests
         prWakeTests

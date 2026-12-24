@@ -781,6 +781,14 @@ module ConversationProjection =
         // which nothing else on the screen says.
         | SessionEvent.SessionResumed r ->
             proj |> noted r.MessageId ActorRef.Session (Act.SessionResumed (r, envelope.Timestamp)) envelope
+        // The account of the older conversation: a running note while a model writes it, moved
+        // on in place when it is written or could not be.
+        | SessionEvent.ConversationCompactionStarted s ->
+            proj |> opened s.MessageId None ActorRef.Session (Act.ConversationCompacting s) envelope
+        | SessionEvent.ConversationCompacted c ->
+            proj |> resolved c.MessageId None ActorRef.Session (Act.ConversationCompacted c) Complete envelope
+        | SessionEvent.ConversationCompactionFailed f ->
+            proj |> resolved f.MessageId None ActorRef.Session (Act.ConversationCompactionFailed f) Failed envelope
         | SessionEvent.McpServerUnavailable m -> proj |> noted m.MessageId ActorRef.System (Act.McpServerUnavailable m) envelope
         // Watched pull requests fold in for the repo notes' reason: a watch is a
         // session-shaping act, and a transition is exactly what a joining human or the

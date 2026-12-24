@@ -333,7 +333,8 @@ module Chapters =
         (reading: ConversationItem list)
         (current: string option)
         : SummaryAsk =
-        { Task =
+        { Kind = SummaryKind.Name
+          Task =
             // The inner binding is NOT `current`. One name meaning an option in the outer
             // scope and its contents in the inner is the shape CI's whole-solution analyzer
             // has been wedged by before (analyzers/AGENTS.md, YES000), and it costs nothing to
@@ -402,7 +403,8 @@ module Titles =
         items |> List.filter ConversationItem.personal
 
     let summaryAsk (reading: ConversationItem list) (current: string option) : SummaryAsk =
-        { Task =
+        { Kind = SummaryKind.Name
+          Task =
             // The inner binding is NOT `current`, for the reason `Chapters.summaryAsk` says.
             match current with
             | None ->

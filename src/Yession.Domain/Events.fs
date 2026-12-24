@@ -222,6 +222,11 @@ type SessionEvent =
     // The session process started over a log a previous one wrote: the session was away, and
     // for how long. Written first thing at boot by the process itself.
     | SessionResumed of SessionResumed
+    // The session wrote an account of the older part of the conversation, to send to each
+    // turn in place of that part (`Compaction`). A start, and the two ways that it ends.
+    | ConversationCompactionStarted of ConversationCompactionStarted
+    | ConversationCompacted of ConversationCompacted
+    | ConversationCompactionFailed of ConversationCompactionFailed
     | McpServerUnavailable of McpServerNoted
     // Watched pull requests: durable facts about PRs this session keeps an eye on. The
     // watch is an attributed act like a repo add; a transition is the session observing

@@ -196,15 +196,11 @@ module AgentContextCompacted =
 
     let phrase : Phrase = Phrase.deed "summarised" (Phrase.text "its work so far in this turn, to make room")
 
-    /// A count of tokens to the nearest thousand, which is as exact as a reader uses it.
-    let private rounded (tokens: int) : string =
-        if tokens < 1000 then string tokens else sprintf "%dk" ((tokens + 500) / 1000)
-
     /// The size before and after, as the runner counted them.
     let particulars (c: AgentContextCompacted) : Phrase list =
         match c.TokensAfter with
-        | Some after -> [ Phrase.text (sprintf "%s tokens before, %s after" (rounded c.TokensBefore) (rounded after)) ]
-        | None -> [ Phrase.text (sprintf "%s tokens before" (rounded c.TokensBefore)) ]
+        | Some after -> [ Phrase.text (TokenCount.beforeAndAfter c.TokensBefore after) ]
+        | None -> [ Phrase.text (sprintf "%s tokens before" (TokenCount.describe c.TokensBefore)) ]
 
 module WakeReason =
 

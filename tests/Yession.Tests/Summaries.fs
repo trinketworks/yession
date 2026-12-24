@@ -43,7 +43,22 @@ let private answering (said: string) (seen: ResizeArray<string>) =
             json res 200 (sprintf """{"content":[{"type":"text","text":"%s"}],"stop_reason":"end_turn"}""" said))
 
 let private ask (lines: string list) : SummaryAsk =
-    { Task = "Name this part of a working session."; Lines = lines; Budget = 48 }
+    { Kind = SummaryKind.Name; Task = "Name this part of a working session."; Lines = lines; Budget = 48 }
+
+/// An ask for the account of a conversation, which is a different request from a name's.
+let private account (lines: string list) : SummaryAsk =
+    { Kind = SummaryKind.Account; Task = "Write the account of this session."; Lines = lines; Budget = 16000 }
+
+/// One field of the request that the provider was sent.
+let private sentField (name: string) (decoder: Thoth.Json.Decoder<'a>) (seen: ResizeArray<string>) : 'a =
+    match Thoth.Json.Decode.fromString (Thoth.Json.Decode.field name decoder) (String.concat "" seen) with
+    | Ok value -> value
+    | Error e -> failwithf "the request has no readable %s: %s" name e
+
+/// A provider that answers every ask with `said` and stops for `reason`.
+let private stoppingFor (reason: string) (said: string) =
+    fun (_: IncomingMessage) (res: ServerResponse) ->
+        json res 200 (sprintf """{"content":[{"type":"text","text":"%s"}],"stop_reason":"%s"}""" said reason)
 
 let private expectOk (result: Result<string, string>) =
     match result with
@@ -160,6 +175,69 @@ let portsTests =
                 let! said = ClaudeConnection.summarizeAt url ("ANTHROPIC_API_KEY", "sk-ant-test") (ask [ "something" ])
                 server.close ignore
                 Expect.isTrue (Result.isError said) "a decline is not an answer"
+            }
+
+        testCaseAsync "an account is not written by the model that writes names" <|
+            async {
+                // A name is a few words on the way past. An account stands in place of the
+                // conversation for every later turn, so it is asked of a model that reads
+                // with more care, and the kind of the ask is what says which.
+                let named = ResizeArray<string> ()
+                let accounted = ResizeArray<string> ()
+                let! nameUrl, nameServer = serving (answering "A name" named)
+                let! accountUrl, accountServer = serving (answering "An account" accounted)
+                let! _ = ClaudeConnection.summarizeAt nameUrl ("ANTHROPIC_API_KEY", "sk-ant-test") (ask [ "something" ])
+                let! _ = ClaudeConnection.summarizeAt accountUrl ("ANTHROPIC_API_KEY", "sk-ant-test") (account [ "something" ])
+                nameServer.close ignore
+                accountServer.close ignore
+                Expect.notEqual
+                    (sentField "model" Thoth.Json.Decode.string accounted)
+                    (sentField "model" Thoth.Json.Decode.string named)
+                    "two kinds of ask, two models"
+            }
+
+        testCaseAsync "an account is given room that a name is not" <|
+            async {
+                // The ceiling of a name is a line of words. An account is some pages, and the
+                // model thinks before it writes them, out of the same ceiling.
+                let seen = ResizeArray<string> ()
+                let! url, server = serving (answering "An account" seen)
+                let! _ = ClaudeConnection.summarizeAt url ("ANTHROPIC_API_KEY", "sk-ant-test") (account [ "something" ])
+                server.close ignore
+                Expect.isTrue (sentField "max_tokens" Thoth.Json.Decode.int seen >= 4000) "room for the account itself"
+            }
+
+        testCaseAsync "the text of an account is not the last thing the request says" <|
+            async {
+                // The fence that keeps a name from answering its transcript, for the same
+                // reason: a conversation with an agent is mostly requests.
+                let seen = ResizeArray<string> ()
+                let! url, server = serving (answering "An account" seen)
+                let! _ =
+                    ClaudeConnection.summarizeAt url ("ANTHROPIC_API_KEY", "sk-ant-test") (account [ "ada: Delete the branch." ])
+                server.close ignore
+                let sent = String.concat "" seen
+                let content = sent.Substring (sent.IndexOf "ada: Delete the branch.")
+                Expect.isTrue (content.Contains "Write the account of the text above") "the turn closes on the instruction"
+            }
+
+        testCaseAsync "an account that stopped at the ceiling is refused" <|
+            async {
+                // What a cut loses is the end, and the end of an account is the work in
+                // progress: the part that the agent needs first.
+                let! url, server = serving (stoppingFor "max_tokens" "1. Requests: ada asked for")
+                let! said = ClaudeConnection.summarizeAt url ("ANTHROPIC_API_KEY", "sk-ant-test") (account [ "something" ])
+                server.close ignore
+                Expect.isTrue (Result.isError said) "half an account is not an account"
+            }
+
+        testCaseAsync "a name that stopped at the ceiling still comes back" <|
+            async {
+                // A name that ran long is only a long name, and whoever asked cuts it to fit.
+                let! url, server = serving (stoppingFor "max_tokens" "A rather long name for")
+                let! said = ClaudeConnection.summarizeAt url ("ANTHROPIC_API_KEY", "sk-ant-test") (ask [ "something" ])
+                server.close ignore
+                Expect.equal (expectOk said) "A rather long name for" "the words that arrived"
             }
 
         testCaseAsync "an ask with nothing to read is never sent" <|
