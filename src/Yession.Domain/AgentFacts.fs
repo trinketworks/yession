@@ -145,6 +145,27 @@ and AgentMessageCompleted =
       MessageId : MessageId
       Body : string }
 
+/// The runner's own conversation with the model outgrew the window of the model in the middle
+/// of a turn, and the runner put a summary in place of the earlier part of it.
+///
+/// The runner does this by itself, and the session decides nothing about it. It is on the
+/// record because of what it explains. After it, the agent works from a summary of what it
+/// read and did earlier in the turn, so a detail that it had can be gone. A person who sees a
+/// long turn lose its thread can see why.
+///
+/// It is not the compaction of the CONVERSATION, which is what the session sends to every
+/// turn. This is the working context of one turn: its tool calls and their results.
+///
+/// It carries the id of the note that it shows as, like every act.
+and AgentContextCompacted =
+    { AgentTurnId : AgentTurnId
+      MessageId : MessageId
+      /// What the runner's conversation cost before the summary took its place, in tokens, as
+      /// the runner counted them.
+      TokensBefore : int
+      /// The same after it. `None` when the runner did not say.
+      TokensAfter : int option }
+
 and [<RequireQualifiedAccess>] AgentTurnFailed =
     { AgentTurnId : AgentTurnId
       Reason : string
@@ -170,6 +191,20 @@ and AgentTurnInterrupted =
 /// Its own fact rather than read off the tool-use records: a call that was refused or failed
 /// is recorded there too, and the state must not depend on telling those apart.
 and PlanningChanged = { Planning : bool }
+
+module AgentContextCompacted =
+
+    let phrase : Phrase = Phrase.deed "summarised" (Phrase.text "its work so far in this turn, to make room")
+
+    /// A count of tokens to the nearest thousand, which is as exact as a reader uses it.
+    let private rounded (tokens: int) : string =
+        if tokens < 1000 then string tokens else sprintf "%dk" ((tokens + 500) / 1000)
+
+    /// The size before and after, as the runner counted them.
+    let particulars (c: AgentContextCompacted) : Phrase list =
+        match c.TokensAfter with
+        | Some after -> [ Phrase.text (sprintf "%s tokens before, %s after" (rounded c.TokensBefore) (rounded after)) ]
+        | None -> [ Phrase.text (sprintf "%s tokens before" (rounded c.TokensBefore)) ]
 
 module WakeReason =
 

@@ -150,6 +150,10 @@ type AgentResponseChunk =
     | Text of string
     | Thinking of string
     | MessageBoundary
+    /// The runner summarised its own working context in the middle of the turn: what that
+    /// context cost before and after, in tokens, as the runner counted them. It carries no
+    /// words of the model. The session records it (`AgentContextCompacted`).
+    | ContextCompacted of before: int * after: int option
 
 /// What ONE model spent on this turn. The provider reports its spend keyed by model id
 /// because a turn is usually one model and a fallback makes it two — so which one "the"

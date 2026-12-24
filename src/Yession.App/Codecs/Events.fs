@@ -240,6 +240,24 @@ module Events =
                 { AgentThought.AgentTurnId = get.Required.Field "agentTurnId" Codec.agentTurnId.Decode
                   AgentThought.Thought = get.Required.Field "thought" Decode.string }) }
 
+    let private agentContextCompacted : Codec<AgentContextCompacted> =
+        { Encode =
+            fun (p: AgentContextCompacted) ->
+                Encode.object (
+                    [ "agentTurnId", Codec.agentTurnId.Encode p.AgentTurnId
+                      "messageId", Codec.messageId.Encode p.MessageId
+                      "tokensBefore", Encode.int p.TokensBefore ]
+                    @ (match p.TokensAfter with
+                       | Some tokens -> [ "tokensAfter", Encode.int tokens ]
+                       | None -> []))
+          Decode =
+            Decode.object (fun get ->
+                { AgentContextCompacted.AgentTurnId = get.Required.Field "agentTurnId" Codec.agentTurnId.Decode
+                  AgentContextCompacted.MessageId = get.Required.Field "messageId" Codec.messageId.Decode
+                  AgentContextCompacted.TokensBefore = get.Required.Field "tokensBefore" Decode.int
+                  // Optional because the runner does not always say it, not because a log lacks it.
+                  AgentContextCompacted.TokensAfter = get.Optional.Field "tokensAfter" Decode.int }) }
+
     let private agentMessageCompleted : Codec<AgentMessageCompleted> =
         { Encode =
             fun (p: AgentMessageCompleted) ->
@@ -1940,6 +1958,8 @@ module Events =
                     Encode.object [ "type", Encode.string "agentMessageDelta"; "payload", agentMessageDelta.Encode p ]
                 | AgentThought p ->
                     Encode.object [ "type", Encode.string "agentThought"; "payload", agentThought.Encode p ]
+                | AgentContextCompacted p ->
+                    Encode.object [ "type", Encode.string "agentContextCompacted"; "payload", agentContextCompacted.Encode p ]
                 | AgentMessageCompleted p ->
                     Encode.object [ "type", Encode.string "agentMessageCompleted"; "payload", agentMessageCompleted.Encode p ]
                 | AgentTurnFailed p ->
@@ -2111,6 +2131,8 @@ module Events =
                 | "agentMessageStarted" -> Decode.field "payload" agentMessageStarted.Decode |> Decode.map AgentMessageStarted
                 | "agentMessageDelta" -> Decode.field "payload" agentMessageDelta.Decode |> Decode.map AgentMessageDelta
                 | "agentThought" -> Decode.field "payload" agentThought.Decode |> Decode.map AgentThought
+                | "agentContextCompacted" ->
+                    Decode.field "payload" agentContextCompacted.Decode |> Decode.map AgentContextCompacted
                 | "agentMessageCompleted" -> Decode.field "payload" agentMessageCompleted.Decode |> Decode.map AgentMessageCompleted
                 | "agentTurnFailed" -> Decode.field "payload" agentTurnFailed.Decode |> Decode.map AgentTurnFailed
                 | "agentTurnInterrupted" -> Decode.field "payload" agentTurnInterrupted.Decode |> Decode.map AgentTurnInterrupted

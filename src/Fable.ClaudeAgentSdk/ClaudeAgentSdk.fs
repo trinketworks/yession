@@ -503,6 +503,21 @@ type [<AllowNullLiteral>] StreamEventMessage =
     inherit Message
     abstract ``event`` : StreamEvent with get, set
 
+/// What a compaction did to the CLI's own conversation, in tokens as the CLI counted them
+/// (`compact_metadata` of `SDKCompactBoundaryMessage` in `sdk.d.ts`). `post_tokens` is
+/// optional there.
+type [<AllowNullLiteral>] CompactMetadata =
+    abstract pre_tokens : int with get, set
+    abstract post_tokens : int option with get, set
+
+/// A `system` message. `subtype` says which one it is, and the other fields depend on it:
+/// `compact_metadata` is present on a `compact_boundary` only. Read it through
+/// `Message.classify`.
+type [<AllowNullLiteral>] SystemMessage =
+    inherit Message
+    abstract subtype : string with get, set
+    abstract compact_metadata : CompactMetadata with get, set
+
 /// The turn's spend. The SDK types these non-null (`NonNullableUsage`), and the names are
 /// the API's own snake_case rather than the SDK's camelCase elsewhere.
 type [<AllowNullLiteral>] Usage =
@@ -576,13 +591,17 @@ module StreamEvent =
         | other -> StreamEventCase.Other other
 
 /// What one message off the query is. The SDK's union has thirty-odd members; these are the
-/// four this repository reads, and `Other` carries the tag of everything else.
+/// five this repository reads, and `Other` carries the tag of everything else.
 [<RequireQualifiedAccess>]
 type MessageCase =
     | StreamEvent of StreamEventMessage
     | Assistant of AssistantMessage
     | User of UserMessage
     | Result of ResultMessage
+    /// The CLI put a summary in place of the earlier part of its own conversation, because
+    /// that conversation came near the window of the model. Every later request of this
+    /// query starts from the summary.
+    | CompactBoundary of CompactMetadata
     | Other of tag: string
 
 module Message =
@@ -593,6 +612,13 @@ module Message =
         | "assistant" -> MessageCase.Assistant !!message
         | "user" -> MessageCase.User !!message
         | "result" -> MessageCase.Result !!message
+        // `system` is a family, and the subtype says which member. One is read. A boundary
+        // that carries no metadata says nothing that a reader can use, so it is `Other`.
+        | "system" ->
+            let system : SystemMessage = !!message
+            if system.subtype = "compact_boundary" && not (isNull system.compact_metadata) then
+                MessageCase.CompactBoundary system.compact_metadata
+            else MessageCase.Other "system"
         | other -> MessageCase.Other other
 
 /// One step of the iteration: `done` first, then `value`.

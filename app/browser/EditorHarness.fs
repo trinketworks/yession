@@ -1841,6 +1841,25 @@ let private chaptersModel : ClientModel =
         |> List.collect (fun item -> if item.MessageId = eighth then [ resumed; item ] else [ item ])
     { shellModel with Conversation = ConversationProjection.ofItems kept }
 
+/// The agent's turn outgrew the window of the model, and the runner summarised its own work:
+/// the short conversation, then the note that says so.
+let private contextCompactedModel : ClientModel =
+    let noteId = MessageId.create "msg-context-compacted" |> expect
+    let note : ConversationItem =
+        { MessageId = noteId
+          Author = ActorRef.Agent
+          Content =
+            ItemContent.Act (
+                Act.ContextCompacted
+                    { AgentTurnId = AgentTurnId.create "turn-context-compacted" |> expect
+                      MessageId = noteId
+                      TokensBefore = 183412
+                      TokensAfter = Some 41250 })
+          Status = Complete
+          Offset = EventOffset.create 90L |> expect
+          Woke = None; CausedBy = None }
+    { shellModel with Conversation = ConversationProjection.ofItems (shellModel.Conversation.Items @ [ note ]) }
+
 /// The repository the launch states hold.
 let private launchRepo : RepoRef = RepoRef.create "octo/sandbox-runner" |> expect
 
@@ -2581,6 +2600,7 @@ do
                       shellModel))
           "blocks-statuses", (fun () -> show statusesModel)
           "chapters", (fun () -> show chaptersModel)
+          "context-compacted", (fun () -> show contextCompactedModel)
           "reply", (fun () -> show shortModel)
           "acts", (fun () -> show actsModel)
           "remote-cursor",

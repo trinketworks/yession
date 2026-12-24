@@ -212,6 +212,16 @@ module AgentTurn =
                         // nothing, and the transcript should go on reading that way.
                         | AgentResponseChunk.Thinking thought ->
                             Async.StartImmediate (append (AgentThought { AgentTurnId = turnId; Thought = thought }))
+                        // Recorded as a note, and it touches none of the message state either:
+                        // the runner did it, and the model said nothing.
+                        | AgentResponseChunk.ContextCompacted (before, after) ->
+                            Async.StartImmediate (
+                                append (
+                                    AgentContextCompacted
+                                        { AgentTurnId = turnId
+                                          MessageId = mintMessageId ()
+                                          TokensBefore = before
+                                          TokensAfter = after }))
                         | AgentResponseChunk.Text text ->
                             if boundary.Value && spoken.Value <> "" then
                                 let next = mintMessageId ()

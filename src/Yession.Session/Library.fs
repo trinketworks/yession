@@ -21,6 +21,7 @@ module Bootstrap =
         | AgentMessageStarted _ -> "agent-message-started"
         | AgentMessageDelta _ -> "agent-message-delta"
         | AgentThought _ -> "agent-thought"
+        | AgentContextCompacted _ -> "agent-context-compacted"
         | SandboxSetupQueued _ -> "sandbox-setup-queued"
         | GitCredentialSpent _ -> "git-credential-spent"
         | AgentMessageCompleted _ -> "agent-message-completed"

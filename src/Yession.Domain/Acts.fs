@@ -1,6 +1,7 @@
 namespace Yession.Domain.Chat
 
 open Yession.Domain
+open Yession.Domain.Agent
 open Yession.Domain.Repos
 open Yession.Domain.Sandboxes
 open Yession.Domain.Files
@@ -68,6 +69,8 @@ type Act =
     | PrUnwatched of PrUnwatched
     | PrCreated of PrCreated
     | PrTransitioned of PrTransitioned
+    /// The runner summarised its own working context in the middle of a turn.
+    | ContextCompacted of AgentContextCompacted
     /// Any act that reports a watched thing changing (`WatchChanged`), noticed well after it
     /// happened at the source. A wrapper rather than a field on every act, because lateness
     /// is not any one act's fact: it is how far the session's own record trails the world,
@@ -123,6 +126,7 @@ module Act =
         | Act.PrUnwatched p -> PrUnwatched.phrase p
         | Act.PrCreated p -> PrCreated.phrase p
         | Act.PrTransitioned p -> PrTransitioned.phrase p
+        | Act.ContextCompacted _ -> AgentContextCompacted.phrase
         | Act.SessionResumed (r, at) -> SessionResumed.phrase at r
         | Act.SessionStarted _ -> SessionStarted.phrase
 
@@ -172,6 +176,7 @@ module Act =
         | Act.PrUnwatched _
         | Act.PrCreated _
         | Act.PrTransitioned _
+        | Act.ContextCompacted _
         | Act.SessionResumed _
         | Act.SessionStarted _ -> []
 
@@ -225,6 +230,7 @@ module Act =
         | Act.OfflineAccessAsked a -> Away.OfflineAccessAsked.particulars a
         | Act.OfflineAccessSettled _ -> []
         | Act.ShellProfileSet p -> ShellProfileSet.particulars p
+        | Act.ContextCompacted c -> AgentContextCompacted.particulars c
         | Act.RepoRemoved _
         | Act.RepoBranchSwitched _
         | Act.RepoCapabilitiesApproved _
@@ -305,6 +311,7 @@ module Act =
         | Act.PrUnwatched _ -> "unwatched", "pull request", "pull requests"
         | Act.PrCreated _ -> "opened", "pull request", "pull requests"
         | Act.PrTransitioned _ -> "noted", "pull request", "pull requests"
+        | Act.ContextCompacted _ -> "summarised", "turn's work", "turns' work"
         | Act.SessionResumed _ -> "resumed", "session", "sessions"
         | Act.SessionStarted _ -> "started", "session", "sessions"
 

@@ -407,6 +407,8 @@ let private frameSerializationTests =
                   AgentMessageStarted { AgentTurnId = turnId; MessageId = messageId; Antecedent = None }
                   AgentMessageStarted { AgentTurnId = turnId; MessageId = messageId; Antecedent = Some (MessageId.create "msg-0" |> expect) }
                   AgentMessageDelta { AgentTurnId = turnId; MessageId = messageId; Delta = "d" }
+                  AgentContextCompacted { AgentTurnId = turnId; MessageId = messageId; TokensBefore = 180000; TokensAfter = Some 40000 }
+                  AgentContextCompacted { AgentTurnId = turnId; MessageId = messageId; TokensBefore = 180000; TokensAfter = None }
                   AgentMessageCompleted { AgentTurnId = turnId; MessageId = messageId; Body = "done" }
                   AgentTurnFailed { AgentTurnId = turnId; Reason = "overloaded"; ProcessEnded = None }
                   // A turn found cut off at boot: when its process was last heard from rides it.
