@@ -179,7 +179,12 @@ module AgentTurn =
                       People = people
                       OwnConnections = ownConnectionsOf turnActor
                       Planning = planning }
-                do! append (AgentContextBuilt { AgentTurnId = turnId; MessageCount = List.length conversation })
+                do!
+                    append (
+                        AgentContextBuilt
+                            { AgentTurnId = turnId
+                              MessageCount = List.length conversation
+                              ConversationTokens = Some (AgentReading.tokens people conversation) })
 
                 // Where one message ends and the next begins, decided from the stream alone.
                 // The first message opens before the model has said anything, so the chat

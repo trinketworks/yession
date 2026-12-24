@@ -98,7 +98,14 @@ and WakeReason =
 
 and AgentContextBuilt =
     { AgentTurnId : AgentTurnId
-      MessageCount : int }
+      MessageCount : int
+      /// What the conversation of this turn costs the model to read, as the session estimated
+      /// it when it built the context (`AgentReading.tokens`). On the record because the
+      /// session decides from this number when a conversation is too long for a turn, and a
+      /// reader of the log must see the number that the session saw.
+      ///
+      /// `None` is a turn that a session recorded before it measured.
+      ConversationTokens : int option }
 
 and AgentMessageStarted =
     { AgentTurnId : AgentTurnId

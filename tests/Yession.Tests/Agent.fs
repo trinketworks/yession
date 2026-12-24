@@ -129,7 +129,7 @@ let private turnTests =
                 Expect.equal
                     events
                     [ AgentTurnStarted { AgentTurnId = turnId; Cause = TurnCause.TriggeredBy humanMessageId }
-                      AgentContextBuilt { AgentTurnId = turnId; MessageCount = 1 }
+                      AgentContextBuilt { AgentTurnId = turnId; MessageCount = 1; ConversationTokens = Some (AgentReading.tokens Attribution.empty [ triggerItem ]) }
                       AgentMessageStarted { AgentTurnId = turnId; MessageId = agentMessageId; Antecedent = None }
                       AgentThought { AgentTurnId = turnId; Thought = "the repo declares a dev sandbox" }
                       AgentMessageDelta { AgentTurnId = turnId; MessageId = agentMessageId; Delta = "Running it." }
@@ -178,7 +178,7 @@ let private turnTests =
                 Expect.equal
                     events
                     [ AgentTurnStarted { AgentTurnId = turnId; Cause = TurnCause.TriggeredBy humanMessageId }
-                      AgentContextBuilt { AgentTurnId = turnId; MessageCount = 1 }
+                      AgentContextBuilt { AgentTurnId = turnId; MessageCount = 1; ConversationTokens = Some (AgentReading.tokens Attribution.empty [ triggerItem ]) }
                       AgentMessageStarted { AgentTurnId = turnId; MessageId = agentMessageId; Antecedent = None }
                       AgentMessageDelta { AgentTurnId = turnId; MessageId = agentMessageId; Delta = "Hel" }
                       AgentMessageDelta { AgentTurnId = turnId; MessageId = agentMessageId; Delta = "lo!" }
@@ -2553,6 +2553,64 @@ let private multiplayerTests =
             Expect.isEmpty projection.Items "silence is not drawn as an empty reply"
     ]
 
+/// What a turn reads of the conversation (`AgentReading`), and what that costs it. The prompt
+/// and the session's measure are two readers of the same lines.
+let private readingTests =
+    let act : ItemContent =
+        ItemContent.Act (
+            Act.RepoRemoved
+                { MessageId = humanMessageId
+                  Repo = RepoRef.create "trinketworks/yession" |> expect
+                  Actor = PeerRef ada })
+    let turnOf (conversation: ConversationItem list) =
+        (Prompting.forTurn AgentProfile.defaults Yession.Domain.Tools.ToolRegistry.empty
+            { SessionId = sessionId
+              Conversation = conversation
+              TurnActor = Principal.Peer ada
+              Occasion = Occasion.Asked triggerItem
+              Terminals = []
+              Repos = []
+              Model = None
+              Now = DateTimeOffset.UtcNow
+              History = SessionHistory.none
+              People = Attribution.empty
+              OwnConnections = []
+              Planning = false }).Turn
+    testList "What a turn reads of the conversation" [
+
+        testCase "a text of five characters is estimated at two tokens" <| fun () ->
+            Expect.equal (TokenEstimate.ofText "abcde") 2 "a part of a token costs a whole one"
+
+        testCase "a message that is still streaming is not read" <| fun () ->
+            Expect.isFalse (AgentReading.reads { triggerItem with Status = Streaming }) "its words are not final"
+
+        testCase "an act that is still under way is read" <| fun () ->
+            Expect.isTrue (AgentReading.reads { triggerItem with Content = act; Status = ConversationItemStatus.Running }) "the agent acts on it"
+
+        testCase "an act that is still under way says so in its line" <| fun () ->
+            let said = AgentReading.line Attribution.empty { triggerItem with Content = act; Status = ConversationItemStatus.Running }
+            Expect.isTrue (said.EndsWith "(still under way)") "the line does not read as work that finished"
+
+        testCase "how a turn stopped is not read" <| fun () ->
+            let stopped = { triggerItem with Author = ActorRef.Agent; Content = ItemContent.Stopped (TurnStop.Interrupted ada) }
+            Expect.isFalse (AgentReading.reads stopped) "the agent never said it"
+
+        testCase "the prompt prints the lines that the session measures" <| fun () ->
+            let conversation =
+                [ triggerItem
+                  { triggerItem with Author = ActorRef.Agent; Content = ItemContent.Message "Hello." }
+                  { triggerItem with Content = ItemContent.Message "half a sen"; Status = Streaming } ]
+            Expect.stringContains
+                (turnOf conversation)
+                (AgentReading.lines Attribution.empty conversation |> String.concat "\n")
+                "one reading, printed and measured"
+
+        testCase "a conversation costs its lines and the break after each" <| fun () ->
+            let conversation = [ triggerItem; { triggerItem with Author = ActorRef.Agent; Content = ItemContent.Message "Hello." } ]
+            let printed = (AgentReading.lines Attribution.empty conversation |> String.concat "\n") + "\n"
+            Expect.equal (AgentReading.tokens Attribution.empty conversation) (TokenEstimate.ofText printed) "the measure is of the text the turn is sent"
+    ]
+
 /// Who a message is for, and whether that starts a turn: the mention parse and the policy the
 /// scheduler is handed, then the scheduler honouring it.
 let private addressTests =
@@ -3045,6 +3103,7 @@ let tests =
         armTests
         restartTests
         multiplayerTests
+        readingTests
         addressTests
         Tag.needs "Agent E2E" [ Tag.Ports; Tag.Native ] (fun () -> e2eTests)
         Tag.needs "Agent live SDK" [ Tag.LiveAgent; Tag.Native ] (fun () -> liveTests)
