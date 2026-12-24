@@ -49,6 +49,9 @@ type SessionEvent =
     | AgentMessageStarted of AgentMessageStarted
     | AgentMessageDelta of AgentMessageDelta
     | AgentThought of AgentThought
+    // The runner summarised its own working context in the middle of a turn. A note in the
+    // timeline, because it explains a turn that lost a detail.
+    | AgentContextCompacted of AgentContextCompacted
     | AgentMessageCompleted of AgentMessageCompleted
     | AgentTurnFailed of AgentTurnFailed
     // An explicit interrupt (Phase 3, Step 17): the turn's terminal event when a peer

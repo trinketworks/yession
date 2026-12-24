@@ -763,6 +763,10 @@ module ConversationProjection =
         // The event is in the log for whoever goes looking; putting it on a screen is a
         // separate decision, with a person to make it.
         | SessionEvent.AgentThought _ -> proj
+        // The runner summarised its own working context. A note under the agent's name,
+        // because it happened in the agent's turn, and after it the agent works from less.
+        | SessionEvent.AgentContextCompacted c ->
+            proj |> noted c.MessageId ActorRef.Agent (Act.ContextCompacted c) envelope
         // The MCP set changing (Plan 17). `ActorRef.System`, because nobody in the session
         // did it, and the DELTA only — the Process compares what it was last told, from
         // its own events, against the newly resolved set, so a boot, a reconnect and a

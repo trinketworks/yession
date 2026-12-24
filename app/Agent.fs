@@ -363,6 +363,11 @@ module Turn =
         // A tool's answer coming back. What the turn SAYS is read off the deltas; the calls
         // a message carries are `BuiltinCalls`' to read.
         | MessageCase.User _ -> state, []
+        // The CLI summarised its own conversation. Nothing of the turn's state moves: the
+        // model has said nothing, and the summary is the CLI's to hold. The session is told,
+        // so that the record shows where a turn began to work from a summary.
+        | MessageCase.CompactBoundary compacted ->
+            state, [ AgentResponseChunk.ContextCompacted (compacted.pre_tokens, compacted.post_tokens) ]
         | MessageCase.Other _ -> state, []
 
     /// What the turn answers with: the reason it stopped, or what the model said.

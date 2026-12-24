@@ -1856,6 +1856,22 @@ module private Stream =
 
     let thought (said: string) : Message = deltaOf (delta "thinking_delta" (fun d -> d.thinking <- said))
 
+    /// A `system` message of one subtype, with whatever the case sets on it.
+    let system (subtype: string) (fill: SystemMessage -> unit) : Message =
+        jsOptions<SystemMessage> (fun m ->
+            m.``type`` <- "system"
+            m.subtype <- subtype
+            fill m)
+        :> Message
+
+    /// The CLI's own compaction, with the counts it gives.
+    let compacted (before: int) (after: int option) : Message =
+        system "compact_boundary" (fun m ->
+            m.compact_metadata <-
+                jsOptions<CompactMetadata> (fun c ->
+                    c.pre_tokens <- before
+                    c.post_tokens <- after))
+
     /// The ending the SDK yields, with whatever else the case is about on it.
     let ending (subtype: string) (fills: (ResultMessage -> unit) list) : Message =
         jsOptions<ResultMessage> (fun r ->
@@ -2287,6 +2303,59 @@ let private boundaryTests =
                       Stream.blockStop ])
                 [ AgentResponseChunk.Thinking "I shall" ]
                 "one thought, not two"
+    ]
+
+/// The runner summarises its own working context when a turn outgrows the window of the
+/// model. The session does not decide that. It records it, as a note.
+let private compactionTests =
+    let compacted : AgentContextCompacted =
+        { AgentTurnId = turnId; MessageId = laterMessageId; TokensBefore = 180000; TokensAfter = Some 40000 }
+    testList "The runner's own compaction" [
+        testCase "a compact boundary reaches the session with its counts" <| fun () ->
+            Expect.equal
+                (Stream.forwarded [ Stream.compacted 180000 (Some 40000) ])
+                [ AgentResponseChunk.ContextCompacted (180000, Some 40000) ]
+                "what the runner counted, before and after"
+
+        testCase "a compact boundary that gives no count after it still reaches the session" <| fun () ->
+            Expect.equal
+                (Stream.forwarded [ Stream.compacted 180000 None ])
+                [ AgentResponseChunk.ContextCompacted (180000, None) ]
+                "the count that it gave"
+
+        testCase "a system message of another kind forwards nothing" <| fun () ->
+            Expect.equal (Stream.forwarded [ Stream.system "status" ignore ]) [] "only the boundary is read"
+
+        testCaseAsync "a compaction in a turn is on the record" <|
+            async {
+                let log = newLog ()
+                let scripted : RunAgent =
+                    fun _context _capabilities _signal onChunk ->
+                        async {
+                            onChunk (AgentResponseChunk.ContextCompacted (180000, Some 40000))
+                            return AgentCompleted ("", None)
+                        }
+                do! AgentTurn.run log scripted AgentAbortSignal.none (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) mintTurnId (mintMessageIds ()) sessionId SessionHistory.none [ triggerItem ] Attribution.empty [] [] None (fun _ -> []) false asked
+                let! events = eventsOf log
+                Expect.equal
+                    (events |> List.filter (function AgentContextCompacted _ -> true | _ -> false))
+                    [ AgentContextCompacted compacted ]
+                    "the turn, the note's id and both counts"
+            }
+
+        testCase "a compaction in a turn is a note under the agent's name" <| fun () ->
+            let projection, _ =
+                ConversationProjection.applyEvents None [ envelope 0L (AgentContextCompacted compacted) ] ConversationProjection.empty
+            Expect.equal
+                (projection.Items |> List.map (fun item -> item.Author, item.Content))
+                [ ActorRef.Agent, ItemContent.Act (Act.ContextCompacted compacted) ]
+                "one note, and the agent's"
+
+        testCase "the note says what the context cost before and after" <| fun () ->
+            Expect.stringContains
+                (Act.sentence (Act.ContextCompacted compacted) |> Phrase.said)
+                "180k tokens before, 40k after"
+                "both counts are in the sentence"
     ]
 
 let private bodyTests =
@@ -3084,6 +3153,7 @@ let tests =
         deltaTests
         thoughtTests
         boundaryTests
+        compactionTests
         bodyTests
         spendTests
         schemaTests
