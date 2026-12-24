@@ -187,13 +187,19 @@ module Events =
     let private agentContextBuilt : Codec<AgentContextBuilt> =
         { Encode =
             fun (p: AgentContextBuilt) ->
-                Encode.object
+                Encode.object (
                     [ "agentTurnId", Codec.agentTurnId.Encode p.AgentTurnId
                       "messageCount", Encode.int p.MessageCount ]
+                    @ (match p.ConversationTokens with
+                       | Some tokens -> [ "conversationTokens", Encode.int tokens ]
+                       | None -> []))
           Decode =
             Decode.object (fun get ->
                 { AgentContextBuilt.AgentTurnId = get.Required.Field "agentTurnId" Codec.agentTurnId.Decode
-                  AgentContextBuilt.MessageCount = get.Required.Field "messageCount" Decode.int }) }
+                  AgentContextBuilt.MessageCount = get.Required.Field "messageCount" Decode.int
+                  // Optional in: a turn written before the session measured its conversation
+                  // has no number, and none is the honest reading.
+                  AgentContextBuilt.ConversationTokens = get.Optional.Field "conversationTokens" Decode.int }) }
 
     let private agentMessageStarted : Codec<AgentMessageStarted> =
         { Encode =

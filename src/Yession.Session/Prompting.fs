@@ -302,19 +302,9 @@ module Prompting =
 
     // --- what the turn's message is made of ----------------------------------------------
 
-    /// A person by the name everybody here sees them under, so "@swift-heron" in a message
-    /// names someone the agent can find in the transcript; the id only for somebody the log
-    /// never named. Never the agent's own name: a person who joined under it would otherwise
-    /// put lines in the transcript the model reads as its own.
-    let private label (people: Attribution.State) (author: ActorRef) =
-        match Attribution.nameOf people author, author with
-        | Some name, _ when not (name.Trim().Equals (agent, StringComparison.OrdinalIgnoreCase)) -> name
-        | _, ActorRef.Agent -> agent
-        | _, UserRef u -> UserId.value u
-        | _, PeerRef p -> PeerId.value p
-        | _, ActorRef.Session -> "session-process"
-        | _, ActorRef.System -> "system"
-        | _, ActorRef.Configured repo -> RepoRef.value repo
+    /// A person by the name everybody here sees them under (`AgentReading.label`): one spelling
+    /// for the conversation's lines and for every other place this prompt names somebody.
+    let private label = AgentReading.label
 
     /// The session's own time, first: an agent that does not know a night passed reads a pull
     /// request's "checks pending" from before it as if it were a minute old. `Moment.stamp`
@@ -335,44 +325,10 @@ module Prompting =
             |> Option.defaultValue ""
         sprintf "It is now %s.%s%s" (stamp context.Now) started resumed
 
-    /// The conversation, one line per item: each item that is complete, and each act that is
-    /// still under way. `said`, never `Body`: an act note's body is its headline, and a
-    /// transcript built from headlines would tell the agent a sandbox started without telling
-    /// it whose credential went in.
-    ///
-    /// An act under way is in because the agent acts on it. A repo's sandbox takes some time to
-    /// start. Without its line, an agent asked for work in that sandbox saw no sandbox at all.
-    /// It ran its commands in the default sandbox, which does not have the toolchain of the
-    /// repo. A message that is still streaming stays out: its words are not final.
+    /// The conversation, one line per item. Which items, and how each one reads, is
+    /// `AgentReading`'s: the session measures the same lines that this prints.
     let private conversationText (context: Context) =
-        let shown (item: ConversationItem) =
-            match item.Status, item.Content with
-            | Complete, _ -> true
-            | Running, ItemContent.Act _ -> true
-            | Running, (ItemContent.Message _ | ItemContent.Stopped _)
-            | Streaming, _
-            | Failed, _ -> false
-        let line (item: ConversationItem) =
-            let said = sprintf "%s: %s" (label context.People item.Author) (ConversationItem.said item)
-            match item.Status with
-            | Running -> said + " (still under way)"
-            | Complete
-            | Streaming
-            | Failed -> said
-        let lines =
-            context.Conversation
-            |> List.filter shown
-            // A stop is the process's account of how a turn ended, filed under the agent's
-            // name because it is the agent's turn. Read back under that name it would be the
-            // agent saying "interrupted by ada": words nobody said.
-            |> List.filter (fun item ->
-                match item.Content with
-                | ItemContent.Stopped _ -> false
-                | ItemContent.Message _
-                | ItemContent.Act _ -> true)
-            |> List.map line
-            |> String.concat "\n"
-        "Conversation so far:\n" + lines
+        "Conversation so far:\n" + (AgentReading.lines context.People context.Conversation |> String.concat "\n")
 
     /// What the terminals did, as its own section and never folded into the conversation: the
     /// model must be able to tell what someone SAID from what a machine PRINTED, and a block

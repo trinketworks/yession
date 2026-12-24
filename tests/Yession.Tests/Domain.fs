@@ -402,7 +402,8 @@ let private frameSerializationTests =
                   AgentTurnStarted { AgentTurnId = turnId; Cause = TurnCause.Woke (StreamEnded (TerminalId.create "term-1" |> expect)) }
                   AgentTurnStarted { AgentTurnId = turnId; Cause = TurnCause.Woke (IntegrationLost (TerminalId.create "term-1" |> expect)) }
                   AgentTurnStarted { AgentTurnId = turnId; Cause = TurnCause.Woke (CutOff turnId) }
-                  AgentContextBuilt { AgentTurnId = turnId; MessageCount = 3 }
+                  AgentContextBuilt { AgentTurnId = turnId; MessageCount = 3; ConversationTokens = Some 12 }
+                  AgentContextBuilt { AgentTurnId = turnId; MessageCount = 3; ConversationTokens = None }
                   AgentMessageStarted { AgentTurnId = turnId; MessageId = messageId; Antecedent = None }
                   AgentMessageStarted { AgentTurnId = turnId; MessageId = messageId; Antecedent = Some (MessageId.create "msg-0" |> expect) }
                   AgentMessageDelta { AgentTurnId = turnId; MessageId = messageId; Delta = "d" }
