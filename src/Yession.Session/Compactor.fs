@@ -75,3 +75,85 @@ module Compactor =
                 ()
             | None -> ()
         }
+
+    /// The compaction of ONE session: at most one account is written at a time, whoever asked
+    /// for it.
+    ///
+    /// Two things ask. A turn that is about to start asks, and waits, because the turn must
+    /// be sent the account. And the end of a turn asks, and does not wait: the conversation
+    /// has just grown, and the session is usually idle then, so the account is ready before
+    /// the next person speaks and no turn waits for it.
+    type Compactor =
+        { /// Before a turn reads the conversation: compact it if it is too long, on this
+          /// writer, and answer when that is done. `envelopes` is the log as the caller just
+          /// read it.
+          ///
+          /// When an account is being written already, this waits for that one first. Then it
+          /// reads the log again and asks the policy again: the log that the caller read is
+          /// older than that account, and a plan made from it would cover the same items a
+          /// second time. An account that was written leaves nothing to do. One that failed
+          /// is tried again here, on this writer, because the turn is about to start and its
+          /// own credential can work where the other one did not.
+          BeforeTurn : Summarize option -> EventEnvelope<SessionEvent> list -> Async<unit>
+          /// A turn took the slot, or left it. When it left, compact the conversation if it
+          /// is too long, on the session's own writer, and do not wait.
+          TurnChanged : bool -> unit
+          /// Whether an account is being written now. A session with one in flight is in
+          /// use, with nobody connected and no turn running.
+          Running : unit -> bool }
+
+    /// `background` is the writer for a compaction that nobody waits for, read each time
+    /// one starts: a credential that arrives during the session then starts to work with no
+    /// relaunch, as for a turn.
+    let create
+        (policy: CompactionPolicy)
+        (log: EventLog<SessionEvent>)
+        (mintMessageId: unit -> MessageId)
+        (background: unit -> Summarize option)
+        : Compactor =
+        let mutable running = false
+        let mutable waiting : (unit -> unit) list = []
+        let finish () =
+            running <- false
+            let resumed = waiting
+            waiting <- []
+            resumed |> List.iter (fun resume -> resume ())
+        /// One compaction, with the flag held for as long as it runs. The flag is taken
+        /// before the first wait, so two callers cannot both find it free.
+        let run (summarize: Summarize option) (read: Async<EventEnvelope<SessionEvent> list>) : Async<unit> =
+            async {
+                running <- true
+                try
+                    let! envelopes = read
+                    do! compact policy log mintMessageId summarize envelopes
+                finally
+                    finish ()
+            }
+        let wholeLog =
+            async {
+                let! page = log.Read None System.Int32.MaxValue
+                return page.Events
+            }
+        let rec beforeTurn (summarize: Summarize option) (read: Async<EventEnvelope<SessionEvent> list>) : Async<unit> =
+            async {
+                if running then
+                    do! Async.FromContinuations (fun (resume, _, _) -> waiting <- resume :: waiting)
+                    return! beforeTurn summarize wholeLog
+                else
+                    do! run summarize read
+            }
+        { BeforeTurn = fun summarize envelopes -> beforeTurn summarize (async { return envelopes })
+          TurnChanged =
+            fun turnRunning ->
+                if not turnRunning && not running then
+                    // With no writer there is nothing to start. A run that only read the log
+                    // would still hold the flag while it did, and a turn that started then
+                    // would wait for nothing.
+                    match background () with
+                    | None -> ()
+                    | Some write ->
+                        // A failure here is nobody's to hear: the note on the record says
+                        // what happened, and the next turn asks again.
+                        Async.StartImmediate (run (Some write) wholeLog |> Async.Catch |> Async.Ignore)
+          Running = fun () -> running }
+

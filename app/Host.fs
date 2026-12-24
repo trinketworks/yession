@@ -831,16 +831,22 @@ let startFull
         // much (`Compactor.compact`). On the credential of the person whose turn it is: the
         // account is written so that THEIR turn can run, it is part of what that turn costs,
         // and that credential is the one a turn is known to have.
-        let compactFor (actor: Principal) (envelopes: EventEnvelope<SessionEvent> list) : Async<unit> =
-            Compactor.compact
+        //
+        // And after a turn ends, with nobody waiting (`Compactor.TurnChanged`). That one is on
+        // the CREATOR's credential, for the reason naming is: nobody asked for it, so the
+        // session cannot spend whoever is connected. Whose session it is has a stable answer.
+        let compactor =
+            Compactor.create
                 Yession.Domain.Chat.CompactionPolicy.standard
                 log
                 mintMessageId
-                (summarize (CredentialFor.Person actor))
-                envelopes
+                (fun () -> summarize (CredentialFor.ofOption (Attribution.creator attribution)))
+        let compactFor (actor: Principal) (envelopes: EventEnvelope<SessionEvent> list) : Async<unit> =
+            compactor.BeforeTurn (summarize (CredentialFor.Person actor)) envelopes
         let scheduler =
             Scheduler.create sessionId doc log runAgent capabilitiesFor emitUsage mintTurnId mintMessageId principalFor transcripts.ReadRange Yession.Domain.Chat.TurnPolicy.addressed staging ownConnectionsOf (RepoSkills.refresh log mintMessageId skillsOf) compactFor initialConsumed
         let drain () = scheduler.Drain ()
+        scheduler.OnTurnChanged (fun () -> compactor.TurnChanged (Option.isSome (scheduler.RunningTurn ())))
         let sweepAttachments () = StagedAttachments.sweep doc staging (clock.Now ())
         // The attachment rules decide what goes; this beat is only how often they are asked.
         let stopAttachmentSweep = Clock.every clock attachmentSweepBeat sweepAttachments
@@ -973,6 +979,9 @@ let startFull
         let isBusy () =
             not (Map.isEmpty connections)
             || Option.isSome (scheduler.RunningTurn ())
+            // An account being written after a turn, with nobody watching. Reaping the
+            // session now would end it half-written.
+            || compactor.Running ()
             // A command running in a terminal is a session in use even with nobody
             // watching — a long build is exactly the case an outside observer would get
             // wrong, and reaping the session would kill the build.

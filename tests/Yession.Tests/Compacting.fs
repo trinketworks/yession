@@ -369,6 +369,135 @@ let private compactorTests =
             }
     ]
 
+/// A model that does not answer until the case opens the gate, and then answers `answer`.
+let private gated (answer: Result<string, string>) : Summarize * (unit -> unit) =
+    let opened = ref false
+    let held : (unit -> unit) option ref = ref None
+    let write : Summarize =
+        fun _ ->
+            Async.FromContinuations (fun (resume, _, _) ->
+                if opened.Value then resume answer else held.Value <- Some (fun () -> resume answer))
+    let openGate () =
+        opened.Value <- true
+        let resume = held.Value
+        held.Value <- None
+        resume |> Option.iter (fun go -> go ())
+    write, openGate
+
+let private answering (account: string) : Summarize = fun _ -> async { return Ok account }
+
+/// A session's compactor over three exchanges that exceed its budget, with `background` as
+/// the writer nobody waits for.
+let private compactorOver (background: Summarize option) =
+    async {
+        let! log = logOf 3
+        return Compactor.create (policy 20 8) log mint (fun () -> background), log
+    }
+
+/// Start a turn's own compaction and say whether it has answered.
+let private beforeTurn (compactor: Compactor.Compactor) (log: EventLog<SessionEvent>) (write: Summarize) =
+    async {
+        let! envelopes = read log
+        let answered = ref false
+        Async.StartImmediate (
+            async {
+                do! compactor.BeforeTurn (Some write) envelopes
+                answered.Value <- true
+            }
+        )
+        return fun () -> answered.Value
+    }
+
+let private startsOf (log: EventLog<SessionEvent>) =
+    async {
+        let! envelopes = read log
+        return envelopes |> List.filter (fun e -> match e.Event with ConversationCompactionStarted _ -> true | _ -> false) |> List.length
+    }
+
+let private sessionTests =
+    testList "One session's compactions" [
+        testCaseAsync "when a turn ends over the budget, the session writes the account with nobody asking" <|
+            async {
+                let! compactor, log = compactorOver (Some (answering "written while idle"))
+                compactor.TurnChanged false
+                let! state = stateOf log
+                Expect.equal (state.Earlier |> Option.map (fun e -> e.Summary)) (Some "written while idle") "ready before the next person speaks"
+            }
+
+        testCaseAsync "a turn that takes the slot starts no compaction" <|
+            async {
+                let! compactor, log = compactorOver (Some (answering "an account"))
+                compactor.TurnChanged true
+                let! starts = startsOf log
+                Expect.equal starts 0 "the turn has the conversation it was sent"
+            }
+
+        testCaseAsync "with no writer of its own, the end of a turn starts nothing" <|
+            async {
+                let! compactor, _ = compactorOver None
+                compactor.TurnChanged false
+                Expect.isFalse (compactor.Running ()) "a turn that starts now must not wait for nothing"
+            }
+
+        testCaseAsync "a session is in use while an account is being written" <|
+            async {
+                let write, _ = gated (Ok "an account")
+                let! compactor, _ = compactorOver (Some write)
+                compactor.TurnChanged false
+                Expect.isTrue (compactor.Running ()) "nobody is connected and no turn runs, and it is still at work"
+            }
+
+        testCaseAsync "a session is no longer in use for it when the account is written" <|
+            async {
+                let write, openGate = gated (Ok "an account")
+                let! compactor, _ = compactorOver (Some write)
+                compactor.TurnChanged false
+                openGate ()
+                Expect.isFalse (compactor.Running ()) "the work is done"
+            }
+
+        testCaseAsync "a turn that starts while an account is being written waits for it" <|
+            async {
+                let write, _ = gated (Ok "an account")
+                let! compactor, log = compactorOver (Some write)
+                compactor.TurnChanged false
+                let! answered = beforeTurn compactor log (answering "the turn's own")
+                Expect.isFalse (answered ()) "the turn must be sent that account"
+            }
+
+        testCaseAsync "a turn that waited goes on when the account is written" <|
+            async {
+                let write, openGate = gated (Ok "an account")
+                let! compactor, log = compactorOver (Some write)
+                compactor.TurnChanged false
+                let! answered = beforeTurn compactor log (answering "the turn's own")
+                openGate ()
+                Expect.isTrue (answered ()) "nothing holds it now"
+            }
+
+        testCaseAsync "the turn that waited does not have the account written a second time" <|
+            async {
+                let write, openGate = gated (Ok "an account")
+                let! compactor, log = compactorOver (Some write)
+                compactor.TurnChanged false
+                let! _ = beforeTurn compactor log (answering "the turn's own")
+                openGate ()
+                let! starts = startsOf log
+                Expect.equal starts 1 "one account covers those items"
+            }
+
+        testCaseAsync "a turn that waited for a compaction that failed tries on its own writer" <|
+            async {
+                let write, openGate = gated (Error "the creator's sign-in has ended")
+                let! compactor, log = compactorOver (Some write)
+                compactor.TurnChanged false
+                let! _ = beforeTurn compactor log (answering "the turn's own")
+                openGate ()
+                let! state = stateOf log
+                Expect.equal (state.Earlier |> Option.map (fun e -> e.Summary)) (Some "the turn's own") "its credential can work where the other did not"
+            }
+    ]
+
 let private promptTests =
     let asked = person 5L
     let turnOf (conversation: AgentConversation) =
@@ -410,5 +539,6 @@ let tests =
         askTests
         foldTests
         compactorTests
+        sessionTests
         promptTests
     ]
