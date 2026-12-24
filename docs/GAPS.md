@@ -1114,8 +1114,10 @@ After the fixes land, one pass rewrites it to what still reproduces.
     is one very long message.
   - The measure is an estimate (four characters to a token), not the provider's count.
   - A compaction runs when a turn ends, on the creator's credential, and when a turn starts
-    over the budget, on that person's credential (that turn waits for it). No person can ask
-    for one.
+    over the budget, on that person's credential (that turn waits for it).
+  - A person asks for one with a message that starts with `/compact`, and can say after it
+    what the account must keep. Nothing in the composer offers the command, and the cut is
+    always just before that message: a person cannot choose where.
   - The agent cannot read what an account covers. No tool reads the session history.
   - The work of an earlier turn (its tool calls and commands) reaches an account only through
     what the agent said about it.

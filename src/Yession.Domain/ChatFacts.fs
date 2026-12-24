@@ -127,7 +127,10 @@ and ConversationCompactionStarted =
     { MessageId : MessageId
       /// The last event that the account will cover: every item of the conversation at or
       /// before it.
-      Through : EventOffset }
+      Through : EventOffset
+      /// The message that asked for it, when a person did (`CompactionRequest`). `None`
+      /// when the session decided that the conversation was too long.
+      CausedBy : Cause option }
 
 /// The account is written. From here, a turn is sent this account and then the items after
 /// `Through`.

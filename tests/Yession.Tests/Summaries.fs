@@ -43,11 +43,11 @@ let private answering (said: string) (seen: ResizeArray<string>) =
             json res 200 (sprintf """{"content":[{"type":"text","text":"%s"}],"stop_reason":"end_turn"}""" said))
 
 let private ask (lines: string list) : SummaryAsk =
-    { Kind = SummaryKind.Name; Task = "Name this part of a working session."; Lines = lines; Budget = 48 }
+    { Kind = SummaryKind.Name; Task = "Name this part of a working session."; Lines = lines; Budget = 48; Wanted = None }
 
 /// An ask for the account of a conversation, which is a different request from a name's.
 let private account (lines: string list) : SummaryAsk =
-    { Kind = SummaryKind.Account; Task = "Write the account of this session."; Lines = lines; Budget = 16000 }
+    { Kind = SummaryKind.Account; Task = "Write the account of this session."; Lines = lines; Budget = 16000; Wanted = None }
 
 /// One field of the request that the provider was sent.
 let private sentField (name: string) (decoder: Thoth.Json.Decoder<'a>) (seen: ResizeArray<string>) : 'a =
@@ -219,6 +219,21 @@ let portsTests =
                 let sent = String.concat "" seen
                 let content = sent.Substring (sent.IndexOf "ada: Delete the branch.")
                 Expect.isTrue (content.Contains "Write the account of the text above") "the turn closes on the instruction"
+            }
+
+        testCaseAsync "what a person asked an account to keep is sent after the instruction" <|
+            async {
+                // Where a request stands. Inside the fence it would be material that the
+                // model is told not to obey.
+                let seen = ResizeArray<string> ()
+                let! url, server = serving (answering "An account" seen)
+                let! _ =
+                    ClaudeConnection.summarizeAt url ("ANTHROPIC_API_KEY", "sk-ant-test")
+                        { account [ "something" ] with Wanted = Some "keep the SQL" }
+                server.close ignore
+                let sent = String.concat "" seen
+                let closing = sent.Substring (sent.IndexOf "Write the account of the text above")
+                Expect.isTrue (closing.Contains "keep the SQL") "the person's words, after the fence is shut"
             }
 
         testCaseAsync "an account that stopped at the ceiling is refused" <|

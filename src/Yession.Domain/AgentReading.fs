@@ -69,6 +69,8 @@ module AgentReading =
         match item.Status, item.Content with
         | _, ItemContent.Stopped _ -> false
         | _, ItemContent.Act act when ofCompaction act -> false
+        // A request to the session was not said to the agent (`CompactionRequest`).
+        | _, ItemContent.Message body when ConversationItem.personal item && Option.isSome (CompactionRequest.ofBody body) -> false
         | Complete, (ItemContent.Message _ | ItemContent.Act _) -> true
         | Running, ItemContent.Act _ -> true
         | Running, ItemContent.Message _

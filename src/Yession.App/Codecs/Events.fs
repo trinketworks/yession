@@ -103,11 +103,18 @@ module Events =
     let private conversationCompactionStarted : Codec<ConversationCompactionStarted> =
         { Encode =
             fun (p: ConversationCompactionStarted) ->
-                Encode.object [ "messageId", Codec.messageId.Encode p.MessageId; "through", Codec.eventOffset.Encode p.Through ]
+                Encode.object
+                    [ "messageId", Codec.messageId.Encode p.MessageId
+                      "through", Codec.eventOffset.Encode p.Through
+                      "causedBy", Encode.option Codec.cause.Encode p.CausedBy ]
           Decode =
             Decode.object (fun get ->
                 { ConversationCompactionStarted.MessageId = get.Required.Field "messageId" Codec.messageId.Decode
-                  ConversationCompactionStarted.Through = get.Required.Field "through" Codec.eventOffset.Decode }) }
+                  ConversationCompactionStarted.Through = get.Required.Field "through" Codec.eventOffset.Decode
+                  // Optional in: a compaction written before a person could ask for one
+                  // names no cause, and the session decided every one of those.
+                  ConversationCompactionStarted.CausedBy =
+                    get.Optional.Field "causedBy" (Decode.option Codec.cause.Decode) |> Option.flatten }) }
 
     let private conversationCompacted : Codec<ConversationCompacted> =
         { Encode =

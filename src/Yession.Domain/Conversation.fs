@@ -784,7 +784,7 @@ module ConversationProjection =
         // The account of the older conversation: a running note while a model writes it, moved
         // on in place when it is written or could not be.
         | SessionEvent.ConversationCompactionStarted s ->
-            proj |> opened s.MessageId None ActorRef.Session (Act.ConversationCompacting s) envelope
+            proj |> opened s.MessageId s.CausedBy ActorRef.Session (Act.ConversationCompacting s) envelope
         | SessionEvent.ConversationCompacted c ->
             proj |> resolved c.MessageId None ActorRef.Session (Act.ConversationCompacted c) Complete envelope
         | SessionEvent.ConversationCompactionFailed f ->
