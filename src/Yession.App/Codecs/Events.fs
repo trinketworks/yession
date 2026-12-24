@@ -100,6 +100,41 @@ module Events =
                 { SessionResumed.MessageId = get.Required.Field "messageId" Codec.messageId.Decode
                   SessionResumed.LastHeardAt = get.Required.Field "lastHeardAt" Codec.timestamp.Decode }) }
 
+    let private conversationCompactionStarted : Codec<ConversationCompactionStarted> =
+        { Encode =
+            fun (p: ConversationCompactionStarted) ->
+                Encode.object [ "messageId", Codec.messageId.Encode p.MessageId; "through", Codec.eventOffset.Encode p.Through ]
+          Decode =
+            Decode.object (fun get ->
+                { ConversationCompactionStarted.MessageId = get.Required.Field "messageId" Codec.messageId.Decode
+                  ConversationCompactionStarted.Through = get.Required.Field "through" Codec.eventOffset.Decode }) }
+
+    let private conversationCompacted : Codec<ConversationCompacted> =
+        { Encode =
+            fun (p: ConversationCompacted) ->
+                Encode.object
+                    [ "messageId", Codec.messageId.Encode p.MessageId
+                      "through", Codec.eventOffset.Encode p.Through
+                      "summary", Encode.string p.Summary
+                      "tokensBefore", Encode.int p.TokensBefore
+                      "tokensAfter", Encode.int p.TokensAfter ]
+          Decode =
+            Decode.object (fun get ->
+                { ConversationCompacted.MessageId = get.Required.Field "messageId" Codec.messageId.Decode
+                  ConversationCompacted.Through = get.Required.Field "through" Codec.eventOffset.Decode
+                  ConversationCompacted.Summary = get.Required.Field "summary" Decode.string
+                  ConversationCompacted.TokensBefore = get.Required.Field "tokensBefore" Decode.int
+                  ConversationCompacted.TokensAfter = get.Required.Field "tokensAfter" Decode.int }) }
+
+    let private conversationCompactionFailed : Codec<ConversationCompactionFailed> =
+        { Encode =
+            fun (p: ConversationCompactionFailed) ->
+                Encode.object [ "messageId", Codec.messageId.Encode p.MessageId; "reason", Encode.string p.Reason ]
+          Decode =
+            Decode.object (fun get ->
+                { ConversationCompactionFailed.MessageId = get.Required.Field "messageId" Codec.messageId.Decode
+                  ConversationCompactionFailed.Reason = get.Required.Field "reason" Decode.string }) }
+
     let private sessionNamed : Codec<SessionNamed> =
         { Encode =
             fun (p: SessionNamed) ->
@@ -2104,6 +2139,16 @@ module Events =
                     Encode.object [ "type", Encode.string "mcpServerAvailable"; "payload", mcpServerNoted.Encode p ]
                 | SessionResumed p ->
                     Encode.object [ "type", Encode.string "sessionResumed"; "payload", sessionResumed.Encode p ]
+                | ConversationCompactionStarted p ->
+                    Encode.object
+                        [ "type", Encode.string "conversationCompactionStarted"
+                          "payload", conversationCompactionStarted.Encode p ]
+                | ConversationCompacted p ->
+                    Encode.object [ "type", Encode.string "conversationCompacted"; "payload", conversationCompacted.Encode p ]
+                | ConversationCompactionFailed p ->
+                    Encode.object
+                        [ "type", Encode.string "conversationCompactionFailed"
+                          "payload", conversationCompactionFailed.Encode p ]
                 | McpServerUnavailable p ->
                     Encode.object [ "type", Encode.string "mcpServerUnavailable"; "payload", mcpServerNoted.Encode p ]
                 | SessionEvent.PrWatched p ->
@@ -2214,6 +2259,12 @@ module Events =
                 | "toolUseStarted" -> Decode.field "payload" toolUseStarted.Decode |> Decode.map ToolUseStarted
                 | "toolUseFinished" -> Decode.field "payload" toolUseFinished.Decode |> Decode.map ToolUseFinished
                 | "sessionResumed" -> Decode.field "payload" sessionResumed.Decode |> Decode.map SessionResumed
+                | "conversationCompactionStarted" ->
+                    Decode.field "payload" conversationCompactionStarted.Decode |> Decode.map ConversationCompactionStarted
+                | "conversationCompacted" ->
+                    Decode.field "payload" conversationCompacted.Decode |> Decode.map ConversationCompacted
+                | "conversationCompactionFailed" ->
+                    Decode.field "payload" conversationCompactionFailed.Decode |> Decode.map ConversationCompactionFailed
                 | "mcpServerAvailable" ->
                     Decode.field "payload" mcpServerNoted.Decode |> Decode.map McpServerAvailable
                 | "mcpServerUnavailable" ->

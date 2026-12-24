@@ -86,7 +86,8 @@ module AgentTurn =
         (sessionId: SessionId)
         // When the session began and last came back, off the same page as the conversation.
         (history: SessionHistory)
-        (conversation: ConversationItem list)
+        // The conversation as this turn is sent it (`Compaction.sent`), off the same page.
+        (conversation: AgentConversation)
         // Who is who, off the same page as the conversation, so the transcript can call
         // each author by the name the people here see.
         (people: Attribution.State)
@@ -149,7 +150,7 @@ module AgentTurn =
                 let occasion =
                     match trigger with
                     | FromMessage message ->
-                        conversation
+                        conversation.Recent
                         |> List.tryFind (fun item -> item.MessageId = message.MessageId)
                         |> Option.defaultValue
                             { MessageId = message.MessageId
@@ -183,8 +184,8 @@ module AgentTurn =
                     append (
                         AgentContextBuilt
                             { AgentTurnId = turnId
-                              MessageCount = List.length conversation
-                              ConversationTokens = Some (AgentReading.tokens people conversation) })
+                              MessageCount = List.length conversation.Recent
+                              ConversationTokens = Some (AgentConversation.tokens people conversation) })
 
                 // Where one message ends and the next begins, decided from the stream alone.
                 // The first message opens before the model has said anything, so the chat

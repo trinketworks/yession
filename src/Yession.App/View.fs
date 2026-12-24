@@ -3918,6 +3918,13 @@ module View =
         let toldRow (act: Act) =
             html $"""
                 <div class="{Style.actNoteToldRow}">{Entity.render people ActorRef.Agent (EntityRef.Actor ActorRef.Agent)} {Dom.Text.actSaid} <span class="{Style.actNoteTold}" data-act-said>{Phrase.said (Act.sentence act)}</span></div>"""
+        // The account that a compaction wrote, whole. It is what the agent is told of the
+        // conversation before that point, so it stands in the fold where another act has the
+        // sentence the agent read. Plain text, for `toldRow`'s reason: it is a quote of what a
+        // prompt holds.
+        let accountRows (account: string) =
+            [ html $"""<div class="{Style.actNoteToldRow}">{Entity.render people ActorRef.Agent (EntityRef.Actor ActorRef.Agent)} {Dom.Text.actSaid}</div>"""
+              html $"""<div class="{Style.actNoteAccount}" data-act-account>{account}</div>""" ]
         // A sandbox start shows its TITLE and nothing else on the line: which sandbox, drawn
         // as a reference (under the repo that declared it, that is the bare `dev`). Everything
         // the sentence also carries — the backend, what it is for, where the checkout sits,
@@ -4199,6 +4206,11 @@ module View =
                               <div class="{Style.actNoteFactVal}"><code class="{Style.actNotePath}">{detail}</code></div>
                             </div>"""
                     Act.deed act, actNoteParticulars by act, [ detailRow; toldRow act ]
+                // The agent is not told that an account was written. It is told the account,
+                // so that is what the fold holds. A compaction that failed told it nothing.
+                | Act.ConversationCompacted c -> Act.deed act, actNoteParticulars by act, accountRows c.Summary
+                | Act.ConversationCompacting _
+                | Act.ConversationCompactionFailed _ -> Act.deed act, actNoteParticulars by act, []
                 | _ -> Act.deed act, actNoteParticulars by act, [ toldRow act ]
             // The fold (`foldArrow`/`foldBody`): the particulars under the title, behind the
             // arrow on the gutter. While the act is still RUNNING the gutter holds the mark
@@ -4231,9 +4243,11 @@ module View =
             // and a `<div>` rather than a `<button>` here is exactly what lets the two
             // coexist (a link cannot sit inside a button).
             let header =
-                match item.Status with
-                | ConversationItemStatus.Running -> html $"""{running}{titleSpan}"""
-                | Complete | Streaming | ConversationItemStatus.Failed ->
+                match item.Status, folded with
+                | ConversationItemStatus.Running, _ -> html $"""{running}{titleSpan}"""
+                // Nothing to unfold, so no arrow: a control that opens nothing is not offered.
+                | (Complete | Streaming | ConversationItemStatus.Failed), [] -> titleSpan
+                | (Complete | Streaming | ConversationItemStatus.Failed), _ :: _ ->
                     foldClickRow key notOnLink [ foldArrow key Icon.right Dom.Text.details; titleSpan ]
             let fold = foldBody key Style.actNoteFoldInner folded
             html $"""

@@ -55,9 +55,20 @@ module AgentReading =
     /// A stop stays out too. It is the process's account of how a turn ended, filed under the
     /// agent's name because it is the agent's turn. Read back under that name it would be the
     /// agent saying "interrupted by ada": words nobody said.
+    ///
+    /// The notes of a compaction stay out as well. What a compaction did is told to a turn as
+    /// the account itself (`AgentConversation.Earlier`), and a line that says an account was
+    /// written adds nothing to it.
     let reads (item: ConversationItem) : bool =
+        let ofCompaction (act: Act) =
+            match act with
+            | Act.ConversationCompacting _
+            | Act.ConversationCompacted _
+            | Act.ConversationCompactionFailed _ -> true
+            | _ -> false
         match item.Status, item.Content with
         | _, ItemContent.Stopped _ -> false
+        | _, ItemContent.Act act when ofCompaction act -> false
         | Complete, (ItemContent.Message _ | ItemContent.Act _) -> true
         | Running, ItemContent.Act _ -> true
         | Running, ItemContent.Message _

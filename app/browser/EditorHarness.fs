@@ -1860,6 +1860,55 @@ let private contextCompactedModel : ClientModel =
           Woke = None; CausedBy = None }
     { shellModel with Conversation = ConversationProjection.ofItems (shellModel.Conversation.Items @ [ note ]) }
 
+/// The session wrote an account of the older conversation for the agent (`Compaction`): the
+/// short conversation, then the note of that compaction in the state a case asks for.
+let private conversationCompactionModel (settled: (ItemContent * ConversationItemStatus) option) (unfolded: bool) : ClientModel =
+    let noteId = MessageId.create "msg-conversation-compacted" |> expect
+    let through = EventOffset.create 12L |> expect
+    let content, status =
+        match settled with
+        | Some shown -> shown
+        | None ->
+            ItemContent.Act (Act.ConversationCompacting { MessageId = noteId; Through = through }), ConversationItemStatus.Running
+    let note : ConversationItem =
+        { MessageId = noteId
+          Author = ActorRef.Session
+          Content = content
+          Status = status
+          Offset = EventOffset.create 90L |> expect
+          Woke = None; CausedBy = None }
+    let model = { shellModel with Conversation = ConversationProjection.ofItems (shellModel.Conversation.Items @ [ note ]) }
+    if unfolded then { model with OpenFolds = Set.add (FoldKey.Act noteId) model.OpenFolds } else model
+
+let private conversationCompacted : ItemContent * ConversationItemStatus =
+    ItemContent.Act (
+        Act.ConversationCompacted
+            { MessageId = MessageId.create "msg-conversation-compacted" |> expect
+              Through = EventOffset.create 12L |> expect
+              Summary =
+                String.concat
+                    "\n"
+                    [ "1. Requests: swift-heron asked for the migration of the billing tables, and then for a rollback plan."
+                      "2. Instructions and limits: swift-heron: \"never run a migration against production from here\"."
+                      "3. Decisions: the migration runs in two steps, so that the old column stays readable."
+                      "4. Findings: migrations are in db/migrate. `check` runs them against a scratch database."
+                      "5. Work done: wrote db/migrate/0042_split_amount.sql. `check` passed."
+                      "6. Failures: the first version locked the table. It now adds the column first."
+                      "7. Open items: the rollback plan is not written."
+                      "8. Latest work: swift-heron said \"ship it\". The branch is rebased and pushed." ]
+              TokensBefore = 41300
+              TokensAfter = 11800 }
+    ),
+    Complete
+
+let private conversationCompactionFailed : ItemContent * ConversationItemStatus =
+    ItemContent.Act (
+        Act.ConversationCompactionFailed
+            { MessageId = MessageId.create "msg-conversation-compacted" |> expect
+              Reason = "the provider answered 529: overloaded" }
+    ),
+    ConversationItemStatus.Failed
+
 /// The repository the launch states hold.
 let private launchRepo : RepoRef = RepoRef.create "octo/sandbox-runner" |> expect
 
@@ -2601,6 +2650,10 @@ do
           "blocks-statuses", (fun () -> show statusesModel)
           "chapters", (fun () -> show chaptersModel)
           "context-compacted", (fun () -> show contextCompactedModel)
+          "conversation-compacting", (fun () -> show (conversationCompactionModel None false))
+          "conversation-compacted", (fun () -> show (conversationCompactionModel (Some conversationCompacted) false))
+          "conversation-compacted-open", (fun () -> show (conversationCompactionModel (Some conversationCompacted) true))
+          "conversation-compaction-failed", (fun () -> show (conversationCompactionModel (Some conversationCompactionFailed) false))
           "reply", (fun () -> show shortModel)
           "acts", (fun () -> show actsModel)
           "remote-cursor",

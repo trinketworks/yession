@@ -2222,6 +2222,52 @@ let private uiChecklistTests =
             Expect.isFalse (quote.Contains "data-entity") "a quote of what the agent read carries no drawn references"
             Expect.isFalse (quote.Contains "<a ") "and nothing in it leads anywhere the agent could not go"
 
+        // The same promise where the agent is told the most. A compaction puts an account in
+        // place of the older conversation, and from then on the account is what the agent
+        // knows of it. So the note's fold holds the account, whole, and not a sentence saying
+        // that one was written: that sentence is the one thing the agent is not told.
+        testCase "what a compaction says behind its disclosure is the account the agent was told" <| fun () ->
+            let noteId = MessageId.create "msg-compacted" |> expect
+            let account = "1. Requests: ada asked for the migration. 2. Instructions and limits: none."
+            let note : ConversationItem =
+                { MessageId = noteId
+                  Author = ActorRef.Session
+                  Content =
+                    ItemContent.Act (
+                        Act.ConversationCompacted
+                            { MessageId = noteId
+                              Through = EventOffset.create 1L |> expect
+                              Summary = account
+                              TokensBefore = 41000
+                              TokensAfter = 12000 })
+                  Status = Complete
+                  Offset = EventOffset.create 2L |> expect
+                  Woke = None; CausedBy = None }
+            let model =
+                { representativeModel with
+                    Conversation = { representativeModel.Conversation with Recent = List.rev ([ note ]) } }
+            let behind = Support.behindFold (FoldKey.Act noteId) model
+            let element = behind.Substring (behind.IndexOf "data-act-account")
+            Expect.equal (Support.readable (element.Substring (element.IndexOf ">" + 1))) account "the account, as the prompt holds it"
+
+        // A compaction that failed told the agent nothing, so there is nothing behind it, and
+        // a control that opens nothing is not offered.
+        testCase "a compaction that failed offers nothing to unfold" <| fun () ->
+            let noteId = MessageId.create "msg-compaction-failed" |> expect
+            let note : ConversationItem =
+                { MessageId = noteId
+                  Author = ActorRef.Session
+                  Content = ItemContent.Act (Act.ConversationCompactionFailed { MessageId = noteId; Reason = "overloaded" })
+                  Status = ConversationItemStatus.Failed
+                  Offset = EventOffset.create 2L |> expect
+                  Woke = None; CausedBy = None }
+            let model =
+                { representativeModel with
+                    Conversation = { representativeModel.Conversation with Recent = List.rev ([ note ]) } }
+            Expect.isFalse
+                ((Support.render model).Contains (Dom.attr "data-fold" (FoldKey.value (FoldKey.Act noteId))))
+                "no arrow over an empty fold"
+
         // The fold is a CONTROL, and says which way it is: a real button carrying its
         // expanded state, so a keyboard reaches it and a screen reader hears it — and the
         // particulars it fronts say the same thing, so a test (or a stylesheet) reading

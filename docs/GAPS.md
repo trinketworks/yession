@@ -1106,11 +1106,24 @@ After the fixes land, one pass rewrites it to what still reproduces.
   structured tool-result schema. The agent can read back its own terminal commands
   (`read_terminal`, plus the digest on the context pack, Plan 13 stages 3a/3b). No tool reads
   session history beyond the prompt transcript.
-- **The context pack is a flat transcript** rebuilt per turn from the full projection, with no
-  windowing, summarisation or token budgeting. Bodies are Markdown, but the transcript is a naive
-  `author: body` join with no multi-line handling. Long sessions or large rich bodies will
-  eventually overflow the model context. Only the terminal digest has a bound (an output tail,
-  with the elided count stated).
+- **The conversation a turn is sent is compacted, with gaps.** When the conversation costs more
+  than the budget of `CompactionPolicy.standard`, the session writes an account of its older part
+  before the turn starts, and the turn is sent the account and the items after it (`Compaction`,
+  `Compactor`). The log keeps every word. What is missing:
+  - No cut falls inside an exchange. One exchange that is over the budget is sent whole, and so
+    is one very long message.
+  - The measure is an estimate (four characters to a token), not the provider's count.
+  - The compaction runs when a turn starts, on that person's credential, and the turn waits for
+    it. Nothing compacts while the session is idle, and no person can ask for one.
+  - The agent cannot read what an account covers. No tool reads the session history.
+  - The work of an earlier turn (its tool calls and commands) reaches an account only through
+    what the agent said about it.
+  - Each account is written from the account before it, so a detail can wear away over many
+    compactions. Nothing writes an account again from the log.
+  - The request for an account asks for no fallback model. A refusal is a failed compaction.
+  - What an account cost to write is not recorded. A turn's spend is (`AgentUsage`).
+  - Bodies are Markdown, but the transcript is a naive `author: body` join with no multi-line
+    handling.
 - **Turn discipline is complete** (Phase 3). The queue drain enforces single-flight, interrupt is
   explicit, and property tests pin the invariants. But:
   - The queue has **no size cap**.

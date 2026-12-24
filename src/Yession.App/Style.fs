@@ -3770,6 +3770,10 @@ module Style =
     /// The row that holds it reads as ONE line of prose — `agent told “…”` — wrapping where
     /// the words do, rather than a key column with the quote parked beneath it.
     let actNoteToldRow = cls [ actNoteFactVal; "text-ink-faint" ]
+    /// The account that a compaction wrote, which is what the agent is told in place of the
+    /// older conversation. Some pages in sections, so it keeps its own line breaks, in the
+    /// voice of every other value in the fold.
+    let actNoteAccount = cls [ actNoteFactVal; "whitespace-pre-wrap" ]
     /// A line this host could not honour exactly. One step brighter than the other
     /// particulars (`ink-dim`, not `ink-faint`), so the one fact that means "you did not get
     /// quite what you asked for" is the one the eye catches - without the line having to grow

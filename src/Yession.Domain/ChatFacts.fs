@@ -113,6 +113,43 @@ and SessionResumed =
       /// wrote. As close as the log can come to when it stopped.
       LastHeardAt : System.DateTimeOffset }
 
+/// The session began to write an account of the older part of the conversation, to send to
+/// each turn in place of that part (`Compaction`).
+///
+/// Nothing leaves the log, and nothing changes for a person who reads the conversation. What
+/// changes is what a TURN is sent: a turn is sent the conversation whole each time, so a long
+/// one costs more at every turn, and in the end it does not fit the model.
+///
+/// A fact of its own, and the first of two, because the account takes a model some time to
+/// write. The note that this opens says so while that time passes, and the fact that ends it
+/// (`ConversationCompacted` or `ConversationCompactionFailed`) carries the same id.
+and ConversationCompactionStarted =
+    { MessageId : MessageId
+      /// The last event that the account will cover: every item of the conversation at or
+      /// before it.
+      Through : EventOffset }
+
+/// The account is written. From here, a turn is sent this account and then the items after
+/// `Through`.
+///
+/// The account is on the record because it is what the agent is told. A person can read
+/// what the agent read, as for every act.
+and ConversationCompacted =
+    { MessageId : MessageId
+      Through : EventOffset
+      /// The account, as a model wrote it. It covers the account before it too, when there
+      /// was one: each compaction reads the last account and the items after it.
+      Summary : string
+      /// What the conversation cost a turn before (`TokenEstimate`), and after.
+      TokensBefore : int
+      TokensAfter : int }
+
+/// The account could not be written, and why. Turns are sent the conversation as they were
+/// before. The next turn tries again.
+and ConversationCompactionFailed =
+    { MessageId : MessageId
+      Reason : string }
+
 // --- What each chat act SAYS (see RepoFacts.fs for why the prose lives beside the event) ---
 
 module SessionStarted =
@@ -126,6 +163,23 @@ module SessionResumed =
         [ Segment.Text "session "
           Segment.Verb "resumed"
           Segment.Text (sprintf " after being stopped for %s" (Elapsed.describe (resumedAt - r.LastHeardAt))) ]
+
+module ConversationCompactionStarted =
+
+    let phrase : Phrase = Phrase.deed "summarising" (Phrase.text "the earlier conversation for the agent")
+
+module ConversationCompacted =
+
+    let phrase : Phrase = Phrase.deed "summarised" (Phrase.text "the earlier conversation for the agent")
+
+    let particulars (c: ConversationCompacted) : Phrase list =
+        [ Phrase.text (TokenCount.beforeAndAfter c.TokensBefore c.TokensAfter) ]
+
+module ConversationCompactionFailed =
+
+    let phrase : Phrase = [ Segment.Verb "could not summarise"; Segment.Text " the earlier conversation for the agent" ]
+
+    let particulars (f: ConversationCompactionFailed) : Phrase list = [ Phrase.text f.Reason ]
 
 module CommandRefused =
 

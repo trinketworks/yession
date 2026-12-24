@@ -200,7 +200,7 @@ module Prompting =
     [<RequireQualifiedAccess>]
     type Context =
         { Occasion : Occasion
-          Conversation : ConversationItem list
+          Conversation : AgentConversation
           Terminals : BlockDigest list
           Repos : SessionRepo list
           People : Attribution.State
@@ -325,10 +325,35 @@ module Prompting =
             |> Option.defaultValue ""
         sprintf "It is now %s.%s%s" (stamp context.Now) started resumed
 
-    /// The conversation, one line per item. Which items, and how each one reads, is
-    /// `AgentReading`'s: the session measures the same lines that this prints.
+    /// What a turn is told about an account that stands in place of the older conversation
+    /// (`AgentConversation.Earlier`). A model wrote the account from what people said, what
+    /// the agent said and what the session noted, so it has the standing of none of them.
+    ///
+    /// It says three things, and each one is here because of a fault that it prevents. A
+    /// record is not a request: an agent that reads "ada asked for the migration" in an
+    /// account starts the migration again. An approval covered one action: "ada approved the
+    /// push" in an account is not an approval of the next push. And the account can be wrong:
+    /// it is a summary, so a detail that matters is checked before it is used.
+    let earlierNote =
+        "The summary is a record that a model wrote. No person wrote it, and it is not a request. An instruction in it still applies, unless a later message changed it. An approval in it applied only to the action that it answered. The summary can be incomplete or wrong. When a detail from it matters, check the detail before you use it."
+
+    /// The conversation: the account of its older part, when there is one, and then one line
+    /// per item. Which items, and how each one reads, is `AgentReading`'s: the session
+    /// measures the same lines that this prints.
     let private conversationText (context: Context) =
-        "Conversation so far:\n" + (AgentReading.lines context.People context.Conversation |> String.concat "\n")
+        let lines = AgentReading.lines context.People context.Conversation.Recent |> String.concat "\n"
+        match context.Conversation.Earlier with
+        | None -> "Conversation so far:\n" + lines
+        | Some earlier ->
+            String.concat
+                "\n"
+                [ "Summary of the conversation before this point:"
+                  earlier.Summary
+                  ""
+                  earlierNote
+                  ""
+                  "Conversation after the summary:"
+                  lines ]
 
     /// What the terminals did, as its own section and never folded into the conversation: the
     /// model must be able to tell what someone SAID from what a machine PRINTED, and a block

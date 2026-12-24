@@ -827,8 +827,19 @@ let startFull
               Share = fun actor name upload -> stagingRef.Value.Share actor name upload
               Listed = fun () -> stagingRef.Value.Listed ()
               Discard = fun upload -> stagingRef.Value.Discard upload }
+        // The account of the older conversation, written before a turn that would be sent too
+        // much (`Compactor.compact`). On the credential of the person whose turn it is: the
+        // account is written so that THEIR turn can run, it is part of what that turn costs,
+        // and that credential is the one a turn is known to have.
+        let compactFor (actor: Principal) (envelopes: EventEnvelope<SessionEvent> list) : Async<unit> =
+            Compactor.compact
+                Yession.Domain.Chat.CompactionPolicy.standard
+                log
+                mintMessageId
+                (summarize (CredentialFor.Person actor))
+                envelopes
         let scheduler =
-            Scheduler.create sessionId doc log runAgent capabilitiesFor emitUsage mintTurnId mintMessageId principalFor transcripts.ReadRange Yession.Domain.Chat.TurnPolicy.addressed staging ownConnectionsOf (RepoSkills.refresh log mintMessageId skillsOf) initialConsumed
+            Scheduler.create sessionId doc log runAgent capabilitiesFor emitUsage mintTurnId mintMessageId principalFor transcripts.ReadRange Yession.Domain.Chat.TurnPolicy.addressed staging ownConnectionsOf (RepoSkills.refresh log mintMessageId skillsOf) compactFor initialConsumed
         let drain () = scheduler.Drain ()
         let sweepAttachments () = StagedAttachments.sweep doc staging (clock.Now ())
         // The attachment rules decide what goes; this beat is only how often they are asked.
@@ -1073,6 +1084,8 @@ let startFull
                  | Some at -> SessionResumed { MessageId = boot; LastHeardAt = at }
                  | None -> SessionStarted { MessageId = boot })
         do! terminals.ReconcileAtBoot ()
+        // The account that process was having written, if it left one unfinished.
+        do! Compactor.endAbandoned log
         // And the turn that process was running, then what people queued, then what the log
         // still owes — in that order, which is the scheduler's to keep (`Scheduler.Boot`).
         // The drain also repairs the crash window (Step 19): a replayed doc may hold entries

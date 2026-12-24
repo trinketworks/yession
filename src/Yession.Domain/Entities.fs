@@ -114,6 +114,17 @@ module Phrase =
             | Segment.Text _
             | Segment.Verb _ -> None)
 
+/// A count of tokens as a reader is told it: to the nearest thousand, which is as exact as a
+/// reader uses it. One spelling for every note that says what a context cost.
+module TokenCount =
+
+    let describe (tokens: int) : string =
+        if tokens < 1000 then string tokens else sprintf "%dk" ((tokens + 500) / 1000)
+
+    /// What something cost before and after, as one particular of a note.
+    let beforeAndAfter (before: int) (after: int) : string =
+        sprintf "%s tokens before, %s after" (describe before) (describe after)
+
 /// A stretch of time as a person says it at a glance: the largest unit that fits. One
 /// spelling for every sentence that says how long, so the gap a resumed session names and the
 /// lateness a watched change carries read alike.

@@ -122,6 +122,11 @@ module Scheduler =
         // has them. It reads the page for the turn after that, so the page holds each list
         // that the read recorded.
         (readSkills: SessionRepo list -> Async<unit>)
+        // Compact the conversation before a turn of this person reads it, if it is too long
+        // (`Compactor.compact`). The scheduler asks when a turn is about to start, after the
+        // skills and before it takes the slot, and gives the log as it just read it. It reads
+        // the page for the turn after that, so the page holds the account that this wrote.
+        (compact: Principal -> EventEnvelope<SessionEvent> list -> Async<unit>)
         (initialConsumed: Set<string>)
         : SessionScheduler =
 
@@ -228,6 +233,11 @@ module Scheduler =
                                 // the scheduler drops its failure: the turn runs with the
                                 // lists that the log has.
                                 let! _ = readSkills (reposOf page.Events) |> Async.Catch
+                                // And the account of the older conversation, if this turn
+                                // would be sent too much. Before the slot too, and for the
+                                // same reason. A failure here must not hold the scheduler
+                                // either: the turn is then sent the conversation as it stands.
+                                let! _ = compact (AgentTurn.TurnTrigger.actor trigger) page.Events |> Async.Catch
                                 let! page = log.Read None System.Int32.MaxValue
                                 generation <- generation + 1
                                 let turn =
@@ -253,7 +263,7 @@ module Scheduler =
                                         (Digest.window events)
                                 let repos =
                                     events |> List.fold ReposProjection.applyEvent ReposProjection.empty
-                                do! AgentTurn.run log agent (signalFor turn) capabilitiesFor emitUsage (fun () -> turn.TurnId) mintMessageId sessionId (SessionHistory.ofEnvelopes page.Events) projection.Items people terminals repos.Repos (selectedModel ()) ownConnectionsOf (Planning.ofEvents events) trigger
+                                do! AgentTurn.run log agent (signalFor turn) capabilitiesFor emitUsage (fun () -> turn.TurnId) mintMessageId sessionId (SessionHistory.ofEnvelopes page.Events) (Compaction.sent (Compaction.ofEvents events) projection.Items) people terminals repos.Repos (selectedModel ()) ownConnectionsOf (Planning.ofEvents events) trigger
                                 // Release the slot and re-arm — unless an interrupt
                                 // already released it (and possibly started a successor).
                                 match running with
@@ -296,9 +306,11 @@ module Scheduler =
                         match AgentWake.pendingReason events with
                         | None -> drainBusy <- false
                         | Some (reason, turnActor) ->
-                            // As on the message path: the skills and then the page for the
-                            // turn, before the scheduler takes the slot.
+                            // As on the message path: the skills, the account of the older
+                            // conversation and then the page for the turn, before the
+                            // scheduler takes the slot.
                             let! _ = readSkills (reposOf page.Events) |> Async.Catch
+                            let! _ = compact turnActor page.Events |> Async.Catch
                             let! page = log.Read None System.Int32.MaxValue
                             let events = page.Events |> List.map (fun envelope -> envelope.Event)
                             generation <- generation + 1
@@ -330,7 +342,7 @@ module Scheduler =
                                     mintMessageId
                                     sessionId
                                     (SessionHistory.ofEnvelopes page.Events)
-                                    projection.Items
+                                    (Compaction.sent (Compaction.ofEvents events) projection.Items)
                                     (Attribution.ofEvents events)
                                     terminals
                                     repos.Repos

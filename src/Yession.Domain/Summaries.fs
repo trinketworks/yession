@@ -5,7 +5,20 @@ namespace Yession.Domain.Agent
 // and the rest of this namespace is compiled after that — so a seam declared beside
 // `RunAgent` would be one no domain rule could name.
 
-/// A few words about some conversation, and what they are FOR.
+/// What KIND of words an ask wants. The surface that asks knows it, as it knows the task, and
+/// it decides how much model the ask is worth and how long the answer may run. An
+/// implementation reads it for that. It does not read the task to guess it.
+[<RequireQualifiedAccess>]
+type SummaryKind =
+    /// A few words that NAME something, on a line that a person reads at a glance. The
+    /// smallest model writes it, on the way past.
+    | Name
+    /// An ACCOUNT of a conversation, which a reader continues the work from in place of the
+    /// conversation. A fact that it loses is lost to that reader, so it is worth a model that
+    /// reads with care, and an answer of some pages.
+    | Account
+
+/// Some words about some conversation, and what they are FOR.
 ///
 /// The task and the budget travel WITH the lines because the surface the words go on is what
 /// knows them — a chapter's rule holds one line of 48 characters, and a provider told only
@@ -13,7 +26,8 @@ namespace Yession.Domain.Agent
 /// left to an implementation is how it asks a model, which is the only part of this a second
 /// implementation would do differently.
 type SummaryAsk =
-    { /// What the words are for, written to be handed to a model as it stands.
+    { Kind : SummaryKind
+      /// What the words are for, written to be handed to a model as it stands.
       Task : string
       /// What to read, oldest first, already flattened to plain lines — no conversation types
       /// cross this seam, so something outside this domain could answer it.
