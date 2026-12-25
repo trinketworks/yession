@@ -337,6 +337,12 @@ let startFull
         let lastHeardAt = replayed.Events |> List.tryLast |> Option.map (fun e -> e.Timestamp)
         latestOffset <- replayed.Events |> List.tryLast |> Option.map (fun e -> e.Offset)
         replayed.Events |> List.iter (fun e -> recordAttribution e.Event)
+        let leftBehind =
+            Yession.Domain.Chat.ConversationProjection.applyEvents
+                None
+                replayed.Events
+                Yession.Domain.Chat.ConversationProjection.empty
+            |> fst
         let initialConsumed =
             replayed.Events |> List.choose (fun e -> QueueDrain.consumedOf e.Event) |> Set.ofList
         // The terminal drain's own exactly-once anchor, and the terminals a previous
@@ -1096,8 +1102,11 @@ let startFull
                  | Some at -> SessionResumed { MessageId = boot; LastHeardAt = at }
                  | None -> SessionStarted { MessageId = boot })
         do! terminals.ReconcileAtBoot ()
-        // The account that process was having written, if it left one unfinished.
-        do! Compactor.endAbandoned log
+        // What that process was in the middle of and nothing will end now: a sandbox coming up,
+        // a clone, an account. From the replay, which holds nothing that THIS process began.
+        for actor, ended in Yession.Domain.Chat.ConversationProjection.abandoned leftBehind do
+            let! _ = log.Append actor ended
+            ()
         // And the turn that process was running, then what people queued, then what the log
         // still owes — in that order, which is the scheduler's to keep (`Scheduler.Boot`).
         // The drain also repairs the crash window (Step 19): a replayed doc may hold entries

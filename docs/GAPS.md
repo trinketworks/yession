@@ -1116,6 +1116,9 @@ After the fixes land, one pass rewrites it to what still reproduces.
   - No cut falls inside an exchange. One exchange that is over the budget is sent whole. One
     item is sent with at most 8,000 characters of it (`AgentReading.line`), and the agent reads
     the rest from the record.
+  - No cut passes an act that still runs while a place before it is left. A repo that waits
+    for a person (`RepoAwaitsPerson`) runs for as long as the person takes, so the first
+    compaction after it can cover less than the policy wants.
   - The measure is an estimate (four characters to a token), not the provider's count.
   - A compaction runs when a turn ends, on the creator's credential, and when a turn starts
     over the budget, on that person's credential (that turn waits for it).

@@ -88,25 +88,6 @@ module Compactor =
                     ()
         }
 
-    /// At boot: end the compaction that the process before this one started and did not end.
-    /// That process is gone and its request with it, so the note it opened would run for ever,
-    /// and no later compaction may cut past an item that is still under way.
-    let endAbandoned (log: EventLog<SessionEvent>) : Async<unit> =
-        async {
-            let! page = log.Read None System.Int32.MaxValue
-            let state = Compaction.ofEnvelopes page.Events
-            match state.Running with
-            | Some messageId ->
-                let! _ =
-                    log.Append
-                        ActorRef.Session
-                        (ConversationCompactionFailed
-                            { MessageId = messageId
-                              Reason = "the session was restarted while a model wrote the summary" })
-                ()
-            | None -> ()
-        }
-
     /// The compaction of ONE session: at most one account is written at a time, whichever
     /// occasion started it.
     ///

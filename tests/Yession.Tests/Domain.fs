@@ -5287,8 +5287,72 @@ let private startedSandboxTests =
             Expect.equal (ConversationProjection.startedSandboxes ConversationProjection.empty) [] "nothing to offer"
     ]
 
+/// What a process was in the middle of when it died, and how the next one ends it.
+let private abandonedTests =
+    let at (offset: int64) (event: SessionEvent) : EventEnvelope<SessionEvent> =
+        { EventId = EventId.fresh ()
+          SessionId = SessionId.create "session-1" |> expect
+          Offset = EventOffset.create offset |> expect
+          Actor = ActorRef.Agent
+          Timestamp = DateTimeOffset (2026, 9, 24, 0, 0, 0, TimeSpan.Zero)
+          Event = event }
+    let act = MessageId.create "act" |> expect
+    let hello = RepoRef.create "octo/hello" |> expect
+    let dev = SandboxRef.inScope hello (SandboxName.create "dev" |> expect)
+    let starting =
+        SessionEvent.WorkSandboxStarting
+            { MessageId = act
+              Sandbox = dev
+              Backend = "docker"
+              Description = None
+              Commit = None
+              Actor = ActorRef.Agent
+              OnBehalfOf = None
+              CausedBy = None }
+    let cloning = SessionEvent.RepoAdded { MessageId = act; Repo = hello; Actor = ActorRef.Agent }
+    let compacting =
+        SessionEvent.ConversationCompactionStarted
+            { MessageId = act; Through = EventOffset.create 1L |> expect; CausedBy = None }
+    let waiting =
+        SessionEvent.RepoAwaitsPerson
+            { MessageId = act
+              Repo = hello
+              Sandbox = Some dev
+              Person = Principal.Peer (PeerId.create "ada" |> expect)
+              Actor = ActorRef.Configured hello
+              CausedBy = None }
+    let left (events: SessionEvent list) : ConversationProjection =
+        ConversationProjection.applyEvents
+            None
+            (events |> List.mapi (fun i event -> at (int64 i + 1L) event))
+            ConversationProjection.empty
+        |> fst
+    /// Each item's status after the next process has ended what this one left.
+    let afterTheNextBoot (events: SessionEvent list) : ConversationItemStatus list =
+        left (events @ (ConversationProjection.abandoned (left events) |> List.map snd))
+        |> fun proj -> proj.Items |> List.map (fun item -> item.Status)
+
+    testList "What a process left running" [
+        testCase "a sandbox that was coming up has failed to start" <| fun () ->
+            Expect.equal (afterTheNextBoot [ starting ]) [ ConversationItemStatus.Failed ] "its start died with the process"
+
+        testCase "a repo that was being cloned has failed to clone" <| fun () ->
+            Expect.equal (afterTheNextBoot [ cloning ]) [ ConversationItemStatus.Failed ] "its clone died with the process"
+
+        testCase "an account that was being written has failed" <| fun () ->
+            Expect.equal (afterTheNextBoot [ compacting ]) [ ConversationItemStatus.Failed ] "its request died with the process"
+
+        testCase "a repo that waits for a person still waits" <| fun () ->
+            Expect.equal (afterTheNextBoot [ waiting ]) [ ConversationItemStatus.Running ] "the next process waits for them too"
+
+        testCase "a clone that ended is not ended again" <| fun () ->
+            let ended = SessionEvent.RepoCloneFailed { MessageId = act; Repo = hello; Reason = "no such repo"; Actor = ActorRef.Agent }
+            Expect.isEmpty (ConversationProjection.abandoned (left [ cloning; ended ])) "it has its outcome"
+    ]
+
 let tests =
     testList "Domain" [
+        abandonedTests
         identityTests
         launchTests
         shellWordsTests
