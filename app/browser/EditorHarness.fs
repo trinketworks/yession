@@ -1869,7 +1869,7 @@ let private conversationCompactionModel (settled: (ItemContent * ConversationIte
         match settled with
         | Some shown -> shown
         | None ->
-            ItemContent.Act (Act.ConversationCompacting { MessageId = noteId; Through = through }), ConversationItemStatus.Running
+            ItemContent.Act (Act.ConversationCompacting { MessageId = noteId; Through = through; CausedBy = None }), ConversationItemStatus.Running
     let note : ConversationItem =
         { MessageId = noteId
           Author = ActorRef.Session

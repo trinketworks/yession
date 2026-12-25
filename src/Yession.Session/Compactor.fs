@@ -24,30 +24,57 @@ module Compactor =
     /// `None` for the writer is a session where nothing can summarize, and then nothing
     /// happens: no start, no failure. The conversation is sent whole, as it was before there
     /// was compaction.
+    ///
+    /// `asked` is the message of a person who asked for the compaction, when one did
+    /// (`CompactionRequest`). Then the budget is not asked (`Compaction.asked`), the account
+    /// is told what that person wants kept, and nothing is silent: a person who asked and saw
+    /// nothing happen cannot tell a refusal from a fault, so each way that it does not happen
+    /// is a failure on the record with its reason.
     let compact
         (policy: CompactionPolicy)
         (log: EventLog<SessionEvent>)
         (mintMessageId: unit -> MessageId)
+        (asked: (MessageSent * CompactionRequest) option)
         (summarize: Summarize option)
         (envelopes: EventEnvelope<SessionEvent> list)
         : Async<unit> =
         async {
+            let events = envelopes |> List.map (fun envelope -> envelope.Event)
+            let state = Compaction.ofEvents events
+            let refuse (reason: string) =
+                async {
+                    match asked with
+                    | Some _ ->
+                        let! _ =
+                            log.Append
+                                ActorRef.Session
+                                (ConversationCompactionFailed { MessageId = mintMessageId (); Reason = reason })
+                        ()
+                    | None -> ()
+                }
             match summarize with
-            | None -> ()
+            | None -> do! refuse "nothing here can write the summary: no Claude sign-in is connected for it"
             | Some write ->
-                let events = envelopes |> List.map (fun envelope -> envelope.Event)
                 let projection, _ = ConversationProjection.applyEvents None envelopes ConversationProjection.empty
                 let people = Attribution.ofEvents events
-                let state = Compaction.ofEvents events
-                match Compaction.plan policy people state projection.Items with
-                | None -> ()
+                let planned =
+                    match asked with
+                    | Some _ -> Compaction.asked policy people state projection.Items
+                    | None -> Compaction.plan policy people state projection.Items
+                match planned with
+                | None when Option.isSome state.Running -> do! refuse "a summary is being written already"
+                | None -> do! refuse "there is nothing before this message to summarise"
                 | Some planned ->
                     let messageId = mintMessageId ()
                     let! _ =
                         log.Append
                             ActorRef.Session
-                            (ConversationCompactionStarted { MessageId = messageId; Through = planned.Through })
-                    let! written = write (Compaction.ask people state.Earlier planned.Covers) |> Async.Catch
+                            (ConversationCompactionStarted
+                                { MessageId = messageId
+                                  Through = planned.Through
+                                  CausedBy = asked |> Option.map (fun (message, _) -> Cause.Item message.MessageId) })
+                    let wanted = asked |> Option.bind (fun (_, request) -> request.Wanted)
+                    let! written = write (Compaction.ask people state.Earlier planned.Covers wanted) |> Async.Catch
                     let answer =
                         match written with
                         | Choice1Of2 answer -> answer
@@ -84,9 +111,9 @@ module Compactor =
     /// has just grown, and the session is usually idle then, so the account is ready before
     /// the next person speaks and no turn waits for it.
     type Compactor =
-        { /// Before a turn reads the conversation: compact it if it is too long, on this
-          /// writer, and answer when that is done. `envelopes` is the log as the caller just
-          /// read it.
+        { /// Compact for an occasion, on this writer, and answer when that is done. Before a
+          /// turn reads the conversation, that is only if the conversation is too long.
+          /// `envelopes` is the log as the caller just read it.
           ///
           /// When an account is being written already, this waits for that one first. Then it
           /// reads the log again and asks the policy again: the log that the caller read is
@@ -94,7 +121,11 @@ module Compactor =
           /// second time. An account that was written leaves nothing to do. One that failed
           /// is tried again here, on this writer, because the turn is about to start and its
           /// own credential can work where the other one did not.
-          BeforeTurn : Summarize option -> EventEnvelope<SessionEvent> list -> Async<unit>
+          ///
+          /// A person's request comes through here too (`CompactionOccasion.Asked`), for the
+          /// same reason: at most one account at a time, and the scheduler reads the log
+          /// after it.
+          Compact : CompactionOccasion -> Summarize option -> EventEnvelope<SessionEvent> list -> Async<unit>
           /// A turn took the slot, or left it. When it left, compact the conversation if it
           /// is too long, on the session's own writer, and do not wait.
           TurnChanged : bool -> unit
@@ -120,12 +151,16 @@ module Compactor =
             resumed |> List.iter (fun resume -> resume ())
         /// One compaction, with the flag held for as long as it runs. The flag is taken
         /// before the first wait, so two callers cannot both find it free.
-        let run (summarize: Summarize option) (read: Async<EventEnvelope<SessionEvent> list>) : Async<unit> =
+        let run
+            (asked: (MessageSent * CompactionRequest) option)
+            (summarize: Summarize option)
+            (read: Async<EventEnvelope<SessionEvent> list>)
+            : Async<unit> =
             async {
                 running <- true
                 try
                     let! envelopes = read
-                    do! compact policy log mintMessageId summarize envelopes
+                    do! compact policy log mintMessageId asked summarize envelopes
                 finally
                     finish ()
             }
@@ -134,15 +169,25 @@ module Compactor =
                 let! page = log.Read None System.Int32.MaxValue
                 return page.Events
             }
-        let rec beforeTurn (summarize: Summarize option) (read: Async<EventEnvelope<SessionEvent> list>) : Async<unit> =
+        let rec whenFree
+            (asked: (MessageSent * CompactionRequest) option)
+            (summarize: Summarize option)
+            (read: Async<EventEnvelope<SessionEvent> list>)
+            : Async<unit> =
             async {
                 if running then
                     do! Async.FromContinuations (fun (resume, _, _) -> waiting <- resume :: waiting)
-                    return! beforeTurn summarize wholeLog
+                    return! whenFree asked summarize wholeLog
                 else
-                    do! run summarize read
+                    do! run asked summarize read
             }
-        { BeforeTurn = fun summarize envelopes -> beforeTurn summarize (async { return envelopes })
+        { Compact =
+            fun occasion summarize envelopes ->
+                let asked =
+                    match occasion with
+                    | CompactionOccasion.BeforeTurn _ -> None
+                    | CompactionOccasion.Asked (message, request) -> Some (message, request)
+                whenFree asked summarize (async { return envelopes })
           TurnChanged =
             fun turnRunning ->
                 if not turnRunning && not running then
@@ -154,6 +199,6 @@ module Compactor =
                     | Some write ->
                         // A failure here is nobody's to hear: the note on the record says
                         // what happened, and the next turn asks again.
-                        Async.StartImmediate (run (Some write) wholeLog |> Async.Catch |> Async.Ignore)
+                        Async.StartImmediate (run None (Some write) wholeLog |> Async.Catch |> Async.Ignore)
           Running = fun () -> running }
 

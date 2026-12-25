@@ -828,9 +828,9 @@ let startFull
               Listed = fun () -> stagingRef.Value.Listed ()
               Discard = fun upload -> stagingRef.Value.Discard upload }
         // The account of the older conversation, written before a turn that would be sent too
-        // much (`Compactor.compact`). On the credential of the person whose turn it is: the
-        // account is written so that THEIR turn can run, it is part of what that turn costs,
-        // and that credential is the one a turn is known to have.
+        // much, or when a person asks (`Compactor.compact`). On the credential of the person
+        // whose turn it is, or who asked: the account is written for them, it is part of what
+        // their turn costs, and that credential is the one a turn is known to have.
         //
         // And after a turn ends, with nobody waiting (`Compactor.TurnChanged`). That one is on
         // the CREATOR's credential, for the reason naming is: nobody asked for it, so the
@@ -841,8 +841,9 @@ let startFull
                 log
                 mintMessageId
                 (fun () -> summarize (CredentialFor.ofOption (Attribution.creator attribution)))
-        let compactFor (actor: Principal) (envelopes: EventEnvelope<SessionEvent> list) : Async<unit> =
-            compactor.BeforeTurn (summarize (CredentialFor.Person actor)) envelopes
+        let compactFor (occasion: Yession.Domain.Chat.CompactionOccasion) (envelopes: EventEnvelope<SessionEvent> list) : Async<unit> =
+            let payer = Yession.Domain.Chat.CompactionOccasion.payer occasion
+            compactor.Compact occasion (summarize (CredentialFor.Person payer)) envelopes
         let scheduler =
             Scheduler.create sessionId doc log runAgent capabilitiesFor emitUsage mintTurnId mintMessageId principalFor transcripts.ReadRange Yession.Domain.Chat.TurnPolicy.addressed staging ownConnectionsOf (RepoSkills.refresh log mintMessageId skillsOf) compactFor initialConsumed
         let drain () = scheduler.Drain ()

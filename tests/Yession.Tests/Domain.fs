@@ -539,7 +539,9 @@ let private frameSerializationTests =
                   // Plan 17: the two the operator's declarations produce.
                   McpServerAvailable { MessageId = messageId; Name = McpServerName.create "serial" |> expect }
                   SessionResumed { MessageId = messageId; LastHeardAt = DateTimeOffset (2026, 9, 25, 4, 0, 0, TimeSpan.Zero) }
-                  ConversationCompactionStarted { MessageId = messageId; Through = EventOffset.create 12L |> expect }
+                  ConversationCompactionStarted { MessageId = messageId; Through = EventOffset.create 12L |> expect; CausedBy = None }
+                  ConversationCompactionStarted
+                      { MessageId = messageId; Through = EventOffset.create 12L |> expect; CausedBy = Some (Cause.Item messageId) }
                   ConversationCompacted
                       { MessageId = messageId
                         Through = EventOffset.create 12L |> expect

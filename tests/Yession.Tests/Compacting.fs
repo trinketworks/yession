@@ -128,8 +128,78 @@ let private planTests =
                 "six items of four tokens"
     ]
 
+/// What a person sent to ask for a compaction, as an item of the conversation and as the
+/// message that the log holds.
+let private asking (n: int64) (body: string) : ConversationItem = item n (PeerRef ada) body
+
+let private sentBy (n: int64) (body: string) : MessageSent =
+    { MessageId = messageId n; QueueId = None; Author = Principal.Peer ada; Body = body }
+
+let private requestTests =
+    testList "A person asks for a compaction" [
+        testCase "the command alone asks for one" <| fun () ->
+            Expect.equal (CompactionRequest.ofBody "/compact") (Some { Wanted = None }) "nothing said about what to keep"
+
+        testCase "words after the command say what the account must keep" <| fun () ->
+            Expect.equal
+                (CompactionRequest.ofBody "/compact keep the SQL and the failed attempts")
+                (Some { Wanted = Some "keep the SQL and the failed attempts" })
+                "the person's own words"
+
+        testCase "space around the command does not matter" <| fun () ->
+            Expect.equal (CompactionRequest.ofBody "  /compact\n") (Some { Wanted = None }) "a person typed it"
+
+        testCase "a word that only starts with the command is not the command" <| fun () ->
+            Expect.isNone (CompactionRequest.ofBody "/compaction is slow") "that is a sentence"
+
+        testCase "the command inside a sentence asks for nothing" <| fun () ->
+            Expect.isNone (CompactionRequest.ofBody "should I run /compact now?") "a question about it is not a request"
+
+        testCase "the newest request in a batch is the one that counts" <| fun () ->
+            let later = sentBy 2L "/compact keep the plan"
+            Expect.equal
+                (CompactionRequest.newest [ sentBy 1L "/compact"; later; sentBy 3L "thanks" ] |> Option.map fst)
+                (Some later)
+                "the person changed what they asked for"
+
+        testCase "a request starts no turn" <| fun () ->
+            Expect.isNone (TurnPolicy.addressed Attribution.empty [ sentBy 1L "/compact" ]) "it was said to the session, not to the agent"
+
+        testCase "a message beside a request still starts its turn" <| fun () ->
+            let question = sentBy 2L "and then run the tests"
+            Expect.equal
+                (TurnPolicy.addressed Attribution.empty [ sentBy 1L "/compact"; question ])
+                (Some question)
+                "the request does not take the turn away from it"
+
+        testCase "a turn is not told a request" <| fun () ->
+            Expect.isFalse (AgentReading.reads (asking 7L "/compact keep the SQL")) "the agent can do nothing with it"
+
+        testCase "a compaction that a person asked for does not wait for the budget" <| fun () ->
+            Expect.isSome
+                (Compaction.asked (policy 1000 8) Attribution.empty Compaction.none (three @ [ asking 7L "/compact" ]))
+                "the person said now"
+
+        testCase "a compaction that a person asked for covers everything before the message that asked" <| fun () ->
+            Expect.equal
+                (Compaction.asked (policy 1000 8) Attribution.empty Compaction.none (three @ [ asking 7L "/compact" ]) |> covered)
+                (Some (ids [ 1L; 2L; 3L; 4L; 5L; 6L ]))
+                "nothing is kept back that an account may cover"
+
+        testCase "a request with nothing before it has nothing to compact" <| fun () ->
+            Expect.isNone
+                (Compaction.asked (policy 1000 8) Attribution.empty Compaction.none [ asking 1L "/compact" ])
+                "there is no earlier conversation"
+
+        testCase "the ask carries what the person wants kept" <| fun () ->
+            Expect.equal
+                (Compaction.ask Attribution.empty None [ person 1L ] (Some "keep the SQL")).Wanted
+                (Some "keep the SQL")
+                "apart from the task and from the lines"
+    ]
+
 let private started (n: int64) (through: int64) =
-    ConversationCompactionStarted { MessageId = messageId n; Through = offset through }
+    ConversationCompactionStarted { MessageId = messageId n; Through = offset through; CausedBy = None }
 
 let private compacted (n: int64) (through: int64) (summary: string) =
     ConversationCompacted { MessageId = messageId n; Through = offset through; Summary = summary; TokensBefore = 24; TokensAfter = 12 }
@@ -188,17 +258,17 @@ let private askTests =
     let covers = [ person 1L; agent 2L ]
     testList "What a model is asked for an account" [
         testCase "the ask is for an account" <| fun () ->
-            Expect.equal (Compaction.ask Attribution.empty None covers).Kind SummaryKind.Account "not a name"
+            Expect.equal (Compaction.ask Attribution.empty None covers None).Kind SummaryKind.Account "not a name"
 
         testCase "the lines of the ask are the lines a turn reads" <| fun () ->
             Expect.equal
-                (Compaction.ask Attribution.empty None covers).Lines
+                (Compaction.ask Attribution.empty None covers None).Lines
                 (AgentReading.lines Attribution.empty covers)
                 "the account is of the text that it stands in place of"
 
         testCase "a later ask starts with the account in force" <| fun () ->
             let earlier = { Summary = "ada asked for the migration"; Through = offset 0L }
-            let lines = (Compaction.ask Attribution.empty (Some earlier) covers).Lines
+            let lines = (Compaction.ask Attribution.empty (Some earlier) covers None).Lines
             Expect.stringContains (List.head lines) "ada asked for the migration" "the new account must carry it on"
 
         testCase "the note of a compaction is not read by a turn" <| fun () ->
@@ -275,7 +345,7 @@ let private compactWith (write: Summarize option) =
     async {
         let! log = logOf 3
         let! envelopes = read log
-        do! Compactor.compact (policy 20 8) log mint write envelopes
+        do! Compactor.compact (policy 20 8) log mint None write envelopes
         return log
     }
 
@@ -337,7 +407,7 @@ let private compactorTests =
                             asks.Value <- asks.Value + 1
                             return Ok "an account"
                         }
-                do! Compactor.compact (policy 24 8) log mint (Some write) envelopes
+                do! Compactor.compact (policy 24 8) log mint None (Some write) envelopes
                 Expect.equal asks.Value 0 "nothing is too long"
             }
 
@@ -401,7 +471,7 @@ let private beforeTurn (compactor: Compactor.Compactor) (log: EventLog<SessionEv
         let answered = ref false
         Async.StartImmediate (
             async {
-                do! compactor.BeforeTurn (Some write) envelopes
+                do! compactor.Compact (CompactionOccasion.BeforeTurn (Principal.Peer ada)) (Some write) envelopes
                 answered.Value <- true
             }
         )
@@ -498,6 +568,80 @@ let private sessionTests =
             }
     ]
 
+/// Three exchanges and then ada's request, on a log, and the message that asked.
+let private logWithRequest (body: string) =
+    async {
+        let! log = logOf 3
+        let request = { MessageId = MessageId.create "request" |> expect; QueueId = None; Author = Principal.Peer ada; Body = body }
+        let! _ = log.Append ActorRef.Session (MessageSent request)
+        return log, request
+    }
+
+let private askedTests =
+    /// Run the compaction that `body` asks for, under a budget the conversation is inside.
+    let askedWith (body: string) (write: Summarize option) =
+        async {
+            let! log, request = logWithRequest body
+            let! envelopes = read log
+            let wanted = CompactionRequest.ofBody body |> Option.defaultValue { Wanted = None }
+            do! Compactor.compact (policy 1000 8) log mint (Some (request, wanted)) write envelopes
+            return log, request
+        }
+    let reasons (log: EventLog<SessionEvent>) =
+        async {
+            let! envelopes = read log
+            return envelopes |> List.choose (fun e -> match e.Event with ConversationCompactionFailed f -> Some f.Reason | _ -> None)
+        }
+    testList "A compaction that a person asked for, run" [
+        testCaseAsync "it is written although the conversation is inside its budget" <|
+            async {
+                let! log, _ = askedWith "/compact" (Some (answering "asked for"))
+                let! state = stateOf log
+                Expect.equal (state.Earlier |> Option.map (fun e -> e.Summary)) (Some "asked for") "the person said now"
+            }
+
+        testCaseAsync "its note names the message that asked" <|
+            async {
+                let! log, request = askedWith "/compact" (Some (answering "asked for"))
+                let! envelopes = read log
+                Expect.equal
+                    (envelopes |> List.choose (fun e -> match e.Event with ConversationCompactionStarted s -> Some s.CausedBy | _ -> None))
+                    [ Some (Cause.Item request.MessageId) ]
+                    "a reader can see why the session did it"
+            }
+
+        testCaseAsync "the model is told what the person wants kept" <|
+            async {
+                let asks = ResizeArray<SummaryAsk> ()
+                let write : Summarize =
+                    fun ask ->
+                        async {
+                            asks.Add ask
+                            return Ok "an account"
+                        }
+                let! _ = askedWith "/compact keep the SQL" (Some write)
+                Expect.equal (asks |> Seq.map (fun a -> a.Wanted) |> List.ofSeq) [ Some "keep the SQL" ] "their words reach the ask"
+            }
+
+        testCaseAsync "with nothing to write it, the person is told so on the record" <|
+            async {
+                let! log, _ = askedWith "/compact" None
+                let! said = reasons log
+                Expect.equal (List.length said) 1 "a request that nothing answers looks like a fault"
+            }
+
+        testCaseAsync "with nothing before the request, the person is told so on the record" <|
+            async {
+                let log = InMemoryEventLog.create sessionId (fun () -> DateTimeOffset.UtcNow)
+                let request = { MessageId = MessageId.create "request" |> expect; QueueId = None; Author = Principal.Peer ada; Body = "/compact" }
+                let! _ = log.Append ActorRef.Session (MessageSent request)
+                let! envelopes = read log
+                do! Compactor.compact (policy 1000 8) log mint (Some (request, { Wanted = None })) (Some (answering "an account")) envelopes
+                let! said = reasons log
+                Expect.equal said [ "there is nothing before this message to summarise" ] "why nothing happened"
+            }
+    ]
+
 let private promptTests =
     let asked = person 5L
     let turnOf (conversation: AgentConversation) =
@@ -534,11 +678,13 @@ let private promptTests =
 let tests =
     testList "Conversation compaction" [
         planTests
+        requestTests
         stateTests
         shapedTests
         askTests
         foldTests
         compactorTests
         sessionTests
+        askedTests
         promptTests
     ]
