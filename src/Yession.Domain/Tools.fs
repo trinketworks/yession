@@ -139,6 +139,12 @@ module SessionTool =
     [<Literal>]
     let ExecuteCommand = "execute_command"
 
+    /// The tool that reads the conversation's own record. Named here because what a turn is
+    /// sent names it: an item too long to send whole says how to read the rest
+    /// (`AgentReading.line`).
+    [<Literal>]
+    let ReadConversation = "read_conversation"
+
 /// A picture a tool hands the model to LOOK at — an image block beside the answer's text,
 /// which is the only way a model sees one. Without it an agent that took a screenshot could
 /// share it and open it in front of everyone else, and then had to describe what it showed

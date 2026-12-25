@@ -651,7 +651,8 @@ let private recordTests =
           said 8L ActorRef.Agent "Done. The migration ran in 4 seconds."
           said 12L (PeerRef ada) "Now write the rollback." ]
     let read (query: ConversationQuery) = ConversationRecord.read Attribution.empty conversation query
-    let everything = { Search = None; Before = None }
+    let everything = ConversationQuery.Items (None, None)
+    let searching (words: string) = ConversationQuery.Items (Some words, None)
     /// Six items of ten thousand characters, so that one answer cannot hold them all.
     let long = [ for n in 1L .. 6L -> said n (PeerRef ada) (String.replicate 10000 "x") ]
     testList "The record of the conversation" [
@@ -666,19 +667,19 @@ let private recordTests =
             Expect.stringContains (read everything) "#8 agent: Done." "the number that the next question can name"
 
         testCase "a search answers only the items that hold the words" <| fun () ->
-            Expect.isFalse ((read { everything with Search = Some "rollback" }).Contains "#3 ") "the first message does not hold them"
+            Expect.isFalse ((read (searching "rollback")).Contains "#3 ") "the first message does not hold them"
 
         testCase "a search does not mind the case of the words" <| fun () ->
-            Expect.stringContains (read { everything with Search = Some "MIGRATION RAN" }) "#8 agent" "a person is not spelling an identifier"
+            Expect.stringContains (read (searching "MIGRATION RAN")) "#8 agent" "a person is not spelling an identifier"
 
         testCase "a search that finds nothing says so" <| fun () ->
             Expect.equal
-                (read { everything with Search = Some "kubernetes" })
+                (read (searching "kubernetes"))
                 "No item of the conversation holds \"kubernetes\"."
                 "the agent must not read silence as an answer"
 
         testCase "a question about the items before a place answers none at or after it" <| fun () ->
-            Expect.isFalse ((read { everything with Before = Some 8L }).Contains "#8 ") "only what came before"
+            Expect.isFalse ((read (ConversationQuery.Items (None, Some 8L))).Contains "#8 ") "only what came before"
 
         testCase "an answer that cannot hold every item says where to go on" <| fun () ->
             Expect.stringContains
@@ -695,12 +696,72 @@ let private recordTests =
                 ((ConversationRecord.read Attribution.empty (conversation @ [ stopped ]) everything).Contains "#9 ")
                 "it is the conversation in full, not a second view of it"
 
-        testCase "one item that is longer than a whole answer is cut, and says so" <| fun () ->
-            let huge = [ said 1L (PeerRef ada) (String.replicate 30000 "x") ]
+        testCase "one item that is longer than a whole answer is cut, and says how to read all of it" <| fun () ->
+            let huge = [ said 7L (PeerRef ada) (String.replicate 30000 "x") ]
             Expect.stringContains
                 (ConversationRecord.read Attribution.empty huge everything)
-                "more characters. They are not shown."
+                "ask with item = 7"
                 "the agent knows that the answer is not the whole item"
+
+        testCase "one item is answered whole by its place" <| fun () ->
+            Expect.equal
+                (read (ConversationQuery.Item (8L, 1)))
+                "Item #8, whole:\nagent: Done. The migration ran in 4 seconds."
+                "that item and no other"
+
+        testCase "an item that the conversation does not hold is said to be missing" <| fun () ->
+            Expect.equal (read (ConversationQuery.Item (9L, 1))) "The conversation has no item #9." "the agent named a place that holds nothing"
+
+        testCase "a long item is answered in parts, and each part says where the next is" <| fun () ->
+            let huge = [ said 7L (PeerRef ada) (String.replicate 30000 "x") ]
+            Expect.stringContains
+                (ConversationRecord.read Attribution.empty huge (ConversationQuery.Item (7L, 1)))
+                "part 1 of 2. To read the next part, ask again with part = 2."
+                "thirty thousand characters are two answers"
+
+        testCase "the parts of a long item hold all of it between them" <| fun () ->
+            let body = String.replicate 15000 "a" + String.replicate 15000 "b"
+            let huge = [ said 7L (PeerRef ada) body ]
+            let textOf (part: int) =
+                let answer = ConversationRecord.read Attribution.empty huge (ConversationQuery.Item (7L, part))
+                answer.Substring (answer.IndexOf "\n" + 1)
+            Expect.equal (textOf 1 + textOf 2) ("ada: " + body) "nothing is lost where one part ends"
+
+        testCase "a part that a long item does not have is said to be missing" <| fun () ->
+            let huge = [ said 7L (PeerRef ada) (String.replicate 30000 "x") ]
+            Expect.equal
+                (ConversationRecord.read Attribution.empty huge (ConversationQuery.Item (7L, 3)))
+                "Item #7 has 2 parts. There is no part 3."
+                "the agent knows where the item ends"
+    ]
+
+/// One item too long to send whole at every turn (`AgentReading.line`).
+let private longItemTests =
+    let long = item 42L (PeerRef ada) ("START " + String.replicate 20000 "x" + " END")
+    let sent = AgentReading.line Attribution.empty long
+    testList "An item too long to send whole" [
+        testCase "an item of ordinary length is sent whole" <| fun () ->
+            Expect.equal (AgentReading.line Attribution.empty (person 1L)) (AgentReading.whole Attribution.empty (person 1L)) "nothing is left out"
+
+        testCase "a long item is sent with its start" <| fun () ->
+            Expect.isTrue (sent.StartsWith "ada: START ") "what the item is"
+
+        testCase "a long item is sent with its end" <| fun () ->
+            Expect.isTrue (sent.EndsWith " END") "where the item came to"
+
+        testCase "a long item says how to read the whole of it" <| fun () ->
+            Expect.stringContains sent (sprintf "use %s with item = 42" Yession.Domain.Tools.SessionTool.ReadConversation) "the tool and the place"
+
+        testCase "a long item costs a turn no more than a short one may" <| fun () ->
+            Expect.isTrue
+                (AgentReading.tokens Attribution.empty [ long ] < TokenEstimate.ofLength (AgentReading.ItemChars + 400))
+                "the cap, and the mark that says what was left out"
+
+        testCase "the record still answers a long item whole" <| fun () ->
+            Expect.stringContains
+                (ConversationRecord.read Attribution.empty [ long ] (ConversationQuery.Item (42L, 1)))
+                (String.replicate 20000 "x")
+                "what a turn is sent is cut, and what the log holds is not"
     ]
 
 let private promptTests =
@@ -751,5 +812,6 @@ let tests =
         sessionTests
         askedTests
         recordTests
+        longItemTests
         promptTests
     ]
