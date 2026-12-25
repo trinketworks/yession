@@ -1371,16 +1371,24 @@ let private connectedSomewhere () =
 /// chapter for the life of the process. The gate has to promise what the dispatcher can
 /// deliver, which means asking about the same credential the dispatcher will go and get.
 let private summarize (credential: CredentialFor) : Summarize option =
+    // An account is written by the runner that runs a turn, so it is given what a turn's
+    // runner is given (`runAgent`, below): the backend, the operator's network and the data
+    // directory.
+    let summarizeOn =
+        ClaudeConnection.summarize
+            agentBackend
+            (resourceProfile |> Option.defaultValue ProfileFile.empty).Agent.Network
+            dataDir
     if not (envCreds || (claudeTargetFor credential).IsSome) then None
     else
         Some (fun ask ->
             async {
                 match! resolveCredential credential with
                 | Error reason -> return Error reason
-                | Ok (Some credential) -> return! ClaudeConnection.summarize credential ask
+                | Ok (Some credential) -> return! summarizeOn credential ask
                 | Ok None ->
                     match ambientCredential () with
-                    | Some credential -> return! ClaudeConnection.summarize credential ask
+                    | Some credential -> return! summarizeOn credential ask
                     // Unreachable, as at the catalogue: `Ok None` means the ambient credential
                     // is what this would run on, and that is what `ambientCredential` answers.
                     | None -> return Error "no credential to write with"

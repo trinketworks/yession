@@ -411,6 +411,12 @@ type [<AllowNullLiteral>] Options =
     /// continues that conversation and the prompt is its next message. Unset = a new
     /// conversation.
     abstract resume : string with get, set
+    /// How hard the model works: `low`, `medium`, `high`, `xhigh` or `max` (`EffortLevel` in
+    /// `sdk.d.ts`). Unset = the model's own default.
+    abstract effort : string with get, set
+    /// `false` = the CLI does not write this conversation to its HOME, and nothing can
+    /// continue it. Unset = it writes it.
+    abstract persistSession : bool with get, set
 
 // --- what a query yields ------------------------------------------------------------------
 //
@@ -545,10 +551,17 @@ type [<AllowNullLiteral>] ModelUsageMap =
 /// The one message that ends a turn. `result` carries the final text on `subtype =
 /// "success"` and is absent on every other subtype, so read `subtype` first. `modelUsage` is
 /// keyed by model id — which is the only place a turn says which models actually ran.
+///
+/// `subtype = "success"` does not say that the provider answered. A request that the provider
+/// refused also ends in a `success`, with `is_error` set and the CLI's sentence about the
+/// failure in `result`. `stop_reason` is why the model stopped, as the API said it
+/// (`max_tokens`, `refusal`, `end_turn`), and `None` when the API said nothing.
 type [<AllowNullLiteral>] ResultMessage =
     inherit Message
     abstract subtype : string with get, set
     abstract result : string with get, set
+    abstract is_error : bool with get, set
+    abstract stop_reason : string option with get, set
     abstract usage : Usage with get, set
     abstract modelUsage : ModelUsageMap with get, set
 

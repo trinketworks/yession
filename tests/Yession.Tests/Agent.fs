@@ -2527,6 +2527,147 @@ let private bodyTests =
                 "the subtype, said as a reason"
     ]
 
+// -----------------------------------------------------------------------------
+// The account of a conversation, written by the runner (`Agent.Account`). What the query is
+// told, and what may be read off what it yields, need no model and no credential.
+// -----------------------------------------------------------------------------
+
+module Account = Yession.Host.Agent.Account
+
+module private Accounting =
+
+    open Fable.ClaudeAgentSdk
+
+    let ask (lines: string list) : SummaryAsk =
+        { Kind = SummaryKind.Account; Task = "Write the account of this session."; Lines = lines; Budget = 16000; Wanted = None }
+
+    /// The message the CLI writes in place of the model's when a request to the provider
+    /// fails, naming the kind of failure.
+    let failedRequest (kind: string) : Message =
+        jsOptions<AssistantMessage> (fun m ->
+            m.``type`` <- "assistant"
+            m.error <- Some kind)
+        :> Message
+
+    /// The ending says that the request it ends was not answered.
+    let inError (result: ResultMessage) : unit = result.is_error <- true
+
+    /// Why the model stopped, as the API said it.
+    let stoppedFor (reason: string) (result: ResultMessage) : unit = result.stop_reason <- Some reason
+
+    let private upTo (ending: Turn.Ending) (messages: Message list) : Result<string, string> =
+        messages |> List.fold Account.step Account.empty |> Account.finish ending
+
+    /// What the query answered with, when its stream ran out.
+    let outcome (messages: Message list) : Result<string, string> = upTo Turn.StreamEnded messages
+
+    /// What it answered with when the SDK threw.
+    let outcomeOnThrow (reason: string) (messages: Message list) : Result<string, string> =
+        upTo (Turn.Threw reason) messages
+
+    /// The options of the query for one account. Nothing is run: the spawner refuses.
+    let options () : Options =
+        Yession.Host.Agent.accountOptions
+            (ask [ "ada: Run the migration." ])
+            (Fable.NodeExtras.Aborting.abortController ())
+            ""
+            (Fable.ClaudeAgentSdk.Environment.ofMap Map.empty)
+            "/data/agent-home"
+            (Spawner (fun _ -> failwith "this case spawns nothing"))
+
+let private accountTests =
+    testList "The account of a conversation, by the runner" [
+        // A conversation with an agent is mostly requests. Sent as the last thing the query
+        // says, they are in the position that a model reads as its instruction.
+        testCase "the text of an account is not the last thing the query says" <| fun () ->
+            let prompt = Account.prompt (Accounting.ask [ "ada: Delete the branch." ])
+            let afterText = prompt.Substring (prompt.IndexOf "ada: Delete the branch.")
+            Expect.isTrue (afterText.Contains "Write the account of the text above") "the query closes on the instruction"
+
+        // Where a request stands. Inside the fence it would be material that the model is
+        // told not to obey.
+        testCase "what a person asked an account to keep stands after the text is closed" <| fun () ->
+            let prompt =
+                Account.prompt { Accounting.ask [ "something" ] with Wanted = Some "keep the SQL" }
+            let closing = prompt.Substring (prompt.IndexOf "--- end of text ---")
+            Expect.isTrue (closing.Contains "keep the SQL") "the person's words, after the fence is shut"
+
+        testCase "the task of the ask is what the model is told that it is doing" <| fun () ->
+            let system = Account.system { Accounting.ask [ "something" ] with Task = "Write the account." }
+            Expect.isTrue (system.StartsWith "Write the account.") "the caller's task, as it stands"
+
+        testCase "an ending that the model wrote is the account" <| fun () ->
+            Expect.equal
+                (Accounting.outcome [ Stream.ending "success" [ Stream.saying "<summary>ada asked</summary>" ] ])
+                (Ok "<summary>ada asked</summary>")
+                "the words, whole"
+
+        // The CLI ends a request that the provider refused with a `success` that holds its
+        // own sentence about the failure. Read as words, that sentence would stand in place
+        // of the conversation.
+        testCase "an ending that reports a failed request is not an account" <| fun () ->
+            Expect.equal
+                (Accounting.outcome
+                    [ Stream.ending "success" [ Stream.saying "API Error: 429 rate_limit_error"; Accounting.inError ] ])
+                (Error "API Error: 429 rate_limit_error")
+                "the CLI's sentence is the reason"
+
+        // What a cut loses is the end, and the end of an account is the work in progress.
+        testCase "an account that stopped at the ceiling is refused" <| fun () ->
+            Expect.isTrue
+                (Accounting.outcome
+                    [ Stream.ending "success" [ Stream.saying "1. Requests: ada asked for"; Accounting.stoppedFor "max_tokens" ] ]
+                 |> Result.isError)
+                "half an account is not an account"
+
+        testCase "a model that declined has written no account" <| fun () ->
+            Expect.isTrue
+                (Accounting.outcome [ Stream.ending "success" [ Stream.saying "I can't help"; Accounting.stoppedFor "refusal" ] ]
+                 |> Result.isError)
+                "a decline is not an account"
+
+        // The CLI can continue a query after a failed request. The ending then holds the
+        // words of the last message only: the tail of an account, with no start.
+        testCase "a request that failed is a failed account, whatever ended the query after it" <| fun () ->
+            Expect.isTrue
+                (Accounting.outcome
+                    [ Accounting.failedRequest "max_output_tokens"
+                      Stream.ending "success" [ Stream.saying "8. Latest work: the rollback.</summary>" ] ]
+                 |> Result.isError)
+                "the tail of an account is not an account"
+
+        testCase "a query that ended with no ending has written no account" <| fun () ->
+            Expect.isTrue (Accounting.outcome [] |> Result.isError) "nothing arrived"
+
+        testCase "a query that threw says why, without the SDK's wrapper" <| fun () ->
+            Expect.equal
+                (Accounting.outcomeOnThrow "Claude Code returned an error result: Prompt is too long" [])
+                (Error "Prompt is too long")
+                "the CLI's own sentence"
+
+        // The task is to read a text and to write about it. A text that asks for a command
+        // must find nothing to run one with.
+        testCase "the query for an account gives the model nothing to act with" <| fun () ->
+            let options = Accounting.options ()
+            Expect.equal options.tools [||] "no built-in tool"
+            Expect.isFalse
+                (JS.Constructors.Object.keys options |> Seq.contains "mcpServers")
+                "no MCP server of the session's"
+            Expect.isTrue options.strictMcpConfig "and none from the disk"
+
+        testCase "the CLI keeps no record of the query for an account" <| fun () ->
+            Expect.isFalse (Accounting.options ()).persistSession "nothing is written to the scratch HOME"
+
+        testCaseAsync "an ask with nothing to read starts no CLI" <|
+            async {
+                // The data directory is not made either: nothing is prepared before the ask
+                // is read.
+                let! said =
+                    Yession.Host.Agent.account HostBackend [] "/nonexistent/yession-account-test" None (Accounting.ask [])
+                Expect.equal said (Error "nothing to summarize") "refused before anything is spawned"
+            }
+    ]
+
 let private spendTests =
     testList "What a turn spent" [
         // Plan 04, Step 28: the `result` message's usage block, surfaced instead of
@@ -3269,6 +3410,7 @@ let tests =
         boundaryTests
         compactionTests
         bodyTests
+        accountTests
         spendTests
         schemaTests
         argumentTests
