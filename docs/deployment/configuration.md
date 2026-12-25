@@ -21,6 +21,7 @@ examples use the prefix too (`YESSION_PROXY_PORT`, `YESSION_SERIAL_PORT`).
 | an option | you, the operator, for this Manager | `--port`, `--idle-timeout`, `--data-dir` |
 | `YESSION_MANAGER_URL` / `YESSION_SESSION_URL` | you, and every session reads them too | [addressing.md](addressing.md) |
 | `YESSION_BIN_*` | you or the package. It names an executable a session runs | `YESSION_BIN_GIT`, `YESSION_BIN_BWRAP` |
+| `YESSION_BIN_*_DEFAULT` | the Nix package. It records a default that the package filled in ([nix.md](nix.md)) | `YESSION_BIN_GIT_DEFAULT` |
 | `YESSION_SESSION_*` | you. It is per-session policy, today set once per host | `YESSION_SESSION_WORK_BACKEND`, `YESSION_SESSION_GIT_BACKEND`, `YESSION_SESSION_RESOURCES`, `YESSION_SESSION_DOORS`, `YESSION_SESSION_GRANT_CLAIM` |
 | `YESSION_LAUNCH` | nobody — the Manager mints it per launch | — |
 

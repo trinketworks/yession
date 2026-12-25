@@ -12,6 +12,11 @@ addon, which it builds from source, and defaults `YESSION_BIN_CLAUDE`, `YESSION_
 package does not take it from nixpkgs, so the version of `claude` changes only when the version
 of the SDK changes. Set the variable to run a different `claude`.
 
+Set a `YESSION_BIN_*` variable in the environment of the Manager, and each session runs the
+program that you named. Leave it unset, and each session runs the program of its own build, also
+when `--spawn-bin` starts sessions on a newer build than the Manager. The wrapper records a
+default that it filled in as `YESSION_BIN_*_DEFAULT`. Do not set that one.
+
 Pin the input and leave its nixpkgs alone, because the package builds the addon against that
 pin:
 
