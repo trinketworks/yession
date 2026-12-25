@@ -230,24 +230,32 @@ module Compaction =
         | Complete
         | Failed -> false
 
+    /// A message whose words still arrive. No cut passes one: the words after it would be in
+    /// no account and in nothing that a turn reads.
+    let private speaking (item: ConversationItem) : bool = item.Status = Streaming
+
     /// The places where the log agrees with the list, for each place: the index of the item that
     /// it is just before, and one more for the place after the last item.
     ///
-    /// Every item before such a place is settled, and holds an earlier place in the log than
-    /// every item after it. An account names its end as a place in the log (`Through`), and a
-    /// turn reads the items after that place, so an end that the two orders disagree about
-    /// would lose an item or tell it twice.
-    let private sound (all: ConversationItem[]) : bool[] =
+    /// Every item before such a place holds an earlier place in the log than every item after
+    /// it. An account names its end as a place in the log (`Through`), and a turn reads the
+    /// items after that place, so an end that the two orders disagree about would lose an item
+    /// or tell it twice.
+    ///
+    /// And no item before it `blocks`, of those that no account covers. One that an account
+    /// covers is passed already, whatever became of it.
+    let private sound (blocks: ConversationItem -> bool) (state: CompactionState) (all: ConversationItem[]) : bool[] =
         let offsetOf (item: ConversationItem) = EventOffset.value item.Offset
         // The earliest place in the log that any item from each place on holds.
         let earliestFrom = Array.scanBack (fun item earliest -> min (offsetOf item) earliest) all System.Int64.MaxValue
-        // And the latest that any item before it holds, with whether all of those are settled.
+        // And the latest that any item before it holds, with whether none of those blocks.
         let before =
             all
             |> Array.scan
-                (fun (latest, settled) item -> max latest (offsetOf item), settled && not (unsettled item))
+                (fun (latest, clear) item ->
+                    max latest (offsetOf item), clear && not (uncovered state item && blocks item))
                 (System.Int64.MinValue, true)
-        Array.map2 (fun (latest, settled) earliest -> settled && latest < earliest) before earliestFrom
+        Array.map2 (fun (latest, clear) earliest -> clear && latest < earliest) before earliestFrom
 
     /// The plan of an account that ends at a place, written from these accounts and the items
     /// before the place that no account covers.
@@ -282,8 +290,13 @@ module Compaction =
     /// next compaction goes on from there. Where every place is over it, the earliest one is
     /// the cut: the smallest thing that can be asked.
     ///
-    /// A place is allowed only when it covers something new and the log agrees with the list
-    /// there (`sound`).
+    /// A place is allowed only when it covers something new, the log agrees with the list
+    /// there (`sound`), and every item before it is settled.
+    ///
+    /// Where no such place is left, a cut may pass an act that is still RUNNING. One act that
+    /// nothing ever ends would otherwise stop every compaction after it, and the conversation
+    /// would grow until no turn can be sent. A turn is told the state of its sandboxes and
+    /// repos new from the log, so it still hears how the act ended.
     let private cut
         (policy: CompactionPolicy)
         (people: Attribution.State)
@@ -296,9 +309,9 @@ module Compaction =
         // What the items from each place on cost.
         let costFrom = Array.scanBack (fun item cost -> cost + AgentReading.tokens people [ item ]) all 0
         let firstFresh = all |> Array.tryFindIndex (uncovered state) |> Option.defaultValue count
-        let sound = sound all
         // Newest first.
-        let allowed =
+        let places (blocks: ConversationItem -> bool) : int list =
+            let sound = sound blocks state all
             all
             |> Array.mapFold (fun preceding item -> policy.CutsBefore preceding item, item :: preceding) []
             |> fst
@@ -307,6 +320,10 @@ module Compaction =
             |> Array.map fst
             |> Array.rev
             |> List.ofArray
+        let allowed =
+            match places unsettled with
+            | [] -> places speaking
+            | settled -> settled
         // What a model reads for the account of a cut: the accounts in force, and what the cut
         // newly covers.
         let standing = AgentConversation.tokens people { Earlier = state.Earlier; Recent = [] }
@@ -361,7 +378,7 @@ module Compaction =
         : CompactionPlan option =
         let all = Array.ofList items
         let points = policy.SealPoints items |> List.map (fun point -> point.At, point.Kind) |> Map.ofList
-        let sound = sound all
+        let sound = sound unsettled state all
         let covers (planned: CompactionPlan) = AgentReading.tokens people planned.Covers
         /// The account to a place, over these accounts.
         let over (place: int) (kind: SealKind) (kept: EarlierConversation list) : CompactionPlan option =

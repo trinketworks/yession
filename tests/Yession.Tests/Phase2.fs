@@ -2824,6 +2824,40 @@ let private appendListenerTests =
 
 let private persistenceTests =
     testList "Durable event log" [
+        testCaseAsync "a start that the last process died in the middle of is ended at boot" <|
+            async {
+                let dir = "tests/Yession.Tests/out/.data"
+                let path = sprintf "%s/abandoned-%d.events.jsonl" dir (int (DateTimeOffset.UtcNow.ToUnixTimeMilliseconds ()) % 100000)
+                let sessionId = SessionId.create "abandoned-session" |> expect
+                let makeLog (id: SessionId) = EventStore.openLog path id (fun () -> DateTimeOffset.UtcNow)
+                let start = MessageId.create "start" |> expect
+                let! _ =
+                    (makeLog sessionId).Append
+                        ActorRef.Session
+                        (SessionEvent.WorkSandboxStarting
+                            { MessageId = start
+                              Sandbox = SandboxRef.parse "dev" |> expect
+                              Backend = "docker"
+                              Description = None
+                              Commit = None
+                              Actor = ActorRef.Session
+                              OnBehalfOf = None
+                              CausedBy = None })
+
+                let m = InProcessManager.createWith None None (Some makeLog)
+                let! _ = m.StartSession { SessionLaunchRequest.SessionId = sessionId }
+                let managed = (m.Registered ()) |> List.head
+                let! page = managed.Host.Log.Read None Int32.MaxValue
+                let ended =
+                    page.Events
+                    |> List.choose (fun e ->
+                        match e.Event with
+                        | SessionEvent.WorkSandboxStartFailed failed -> Some failed.MessageId
+                        | _ -> None)
+                Expect.equal ended [ start ] "nothing else will end it"
+                do! m.Stop ()
+            }
+
         testCaseAsync "a restarted session keeps its history and continues its offsets" <|
             async {
                 let dir = "tests/Yession.Tests/out/.data"

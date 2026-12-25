@@ -897,6 +897,46 @@ module ConversationProjection =
                     proj, highWater)
             (projection, appliedThrough)
 
+    /// What ends each act that a process left running when it died, oldest first, and who the
+    /// act was for. `proj` is the conversation as that process left it.
+    ///
+    /// The act was that process's to end, and nothing else will: a clone, a sandbox coming up
+    /// or a request to a model died with it. Left alone, it reads as still under way for the
+    /// rest of the session, and a compaction does not cut past it while another place is left.
+    ///
+    /// Two things that run are not here. A repo that waits for a person still waits in the
+    /// process after this one (`Waits.openStart`). And a message still streaming belongs to
+    /// its turn, which the scheduler ends at boot.
+    let abandoned (proj: ConversationProjection) : (ActorRef * SessionEvent) list =
+        proj.Items
+        |> List.choose (fun item ->
+            match item.Status, item.Content with
+            | Running, ItemContent.Act (Act.SandboxStarting s) ->
+                Some
+                    (item.Author,
+                     SessionEvent.WorkSandboxStartFailed
+                         { MessageId = s.MessageId
+                           Sandbox = s.Sandbox
+                           Reason = "the session was restarted while the sandbox was coming up"
+                           Actor = s.Actor
+                           OnBehalfOf = s.OnBehalfOf
+                           CausedBy = s.CausedBy })
+            | Running, ItemContent.Act (Act.RepoAdded r) ->
+                Some
+                    (item.Author,
+                     SessionEvent.RepoCloneFailed
+                         { MessageId = r.MessageId
+                           Repo = r.Repo
+                           Reason = "the session was restarted while the repo was being cloned"
+                           Actor = r.Actor })
+            | Running, ItemContent.Act (Act.ConversationCompacting c) ->
+                Some
+                    (item.Author,
+                     ConversationCompactionFailed
+                         { MessageId = c.MessageId
+                           Reason = "the session was restarted while a model wrote the summary" })
+            | _ -> None)
+
     /// Every artifact this session holds, at its latest version, most recently shared first.
     ///
     /// DERIVED rather than kept: the share is already an act in `Items`, and a second copy in

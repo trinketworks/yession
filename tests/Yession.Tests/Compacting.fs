@@ -117,6 +117,22 @@ let private planTests =
             let conversation = [ person 1L; streaming ] @ [ person 3L; agent 4L; person 5L; agent 6L; person 7L; agent 8L ]
             Expect.isNone (plan (policy 20 8) Compaction.none conversation) "its words are not final, so no account can cover it"
 
+        testCase "a cut falls before an act that still runs, while a place there is allowed" <| fun () ->
+            let running = { agent 4L with Status = ConversationItemStatus.Running }
+            let conversation = [ person 1L; agent 2L; person 3L; running; person 5L; agent 6L ]
+            Expect.equal
+                (plan (policy 16 8) Compaction.none conversation |> covered)
+                (Some (ids [ 1L; 2L ]))
+                "how the act ends is not known yet"
+
+        testCase "an act that nothing ever ends does not stop the compactions after it" <| fun () ->
+            let running = { agent 2L with Status = ConversationItemStatus.Running }
+            let conversation = [ person 1L; running; person 3L; agent 4L; person 5L; agent 6L ]
+            Expect.equal
+                (plan (policy 16 8) Compaction.none conversation |> covered)
+                (Some (ids [ 1L; 2L; 3L; 4L ]))
+                "no place before it is left, and a conversation that only grows can not be sent"
+
         testCase "the policy says where a cut may fall" <| fun () ->
             let beforeTheSecondAnswer : CompactionPolicy =
                 { policy 20 16 with CutsBefore = fun _ item -> item.MessageId = messageId 4L }
@@ -237,6 +253,13 @@ let private sealTests =
 
         testCase "a seal point that an account covers is sealed already" <| fun () ->
             Expect.isNone (planAfter (sealingAt [ 2L ]) (accountThrough 2L) three) "nothing has ended since"
+
+        testCase "an act that an account covers does not hold the seals after it, though it still runs" <| fun () ->
+            let conversation = [ person 1L; { agent 2L with Status = ConversationItemStatus.Running }; person 3L; agent 4L ]
+            Expect.equal
+                (planAfter (sealingAt [ 4L ]) (accountThrough 2L) conversation |> covered)
+                (Some (ids [ 3L; 4L ]))
+                "a cut has passed it already"
 
         testCase "a seal never passes an item that is still under way" <| fun () ->
             let conversation = [ person 1L; { agent 2L with Status = ConversationItemStatus.Streaming }; person 3L; agent 4L ]
@@ -820,23 +843,6 @@ let private compactorTests =
                 Expect.equal (List.length envelopes) (List.length expected) "no start and no failure"
             }
 
-        testCaseAsync "a compaction that a stopped session left running is ended at boot" <|
-            async {
-                let! log = logOf 1
-                let! _ = log.Append ActorRef.Session (started 10L 2L)
-                do! Compactor.endAbandoned log
-                let! state = stateOf log
-                Expect.isNone state.Running "nothing is writing it any more"
-            }
-
-        testCaseAsync "a boot with no compaction running records nothing" <|
-            async {
-                let! log = logOf 1
-                let! before = read log
-                do! Compactor.endAbandoned log
-                let! after = read log
-                Expect.equal (List.length after) (List.length before) "there was nothing to end"
-            }
     ]
 
 /// A model that does not answer until the case opens the gate, and then answers `answer`.
