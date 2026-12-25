@@ -363,45 +363,13 @@ module Prompting =
     /// attributed like a chat line invites it to reply to the output.
     let private terminalActivity (context: Context) =
         let render (block: BlockDigest) =
-            let outcome =
-                match block.Status with
-                | BlockRunning -> "still running"
-                | BlockFinished (CommandSucceeded code) -> sprintf "exit %d" code
-                | BlockFinished (CommandFailed code) -> sprintf "exit %d" code
-                | BlockFinished (CommandExecutionFailed reason) -> sprintf "could not run: %s" reason
-                | BlockFinished CommandTimedOut -> "timed out"
-                | BlockFinished (CommandNotRun said) -> sprintf "did not run. The shell rejected the line: %s" said
-                | BlockFinished (CommandOutcomeUnknown reason) -> sprintf "result unknown. %s" reason
-                | BlockFinished (CommandKilledForMemory kill) -> sprintf "%s: %s" MemoryKill.headline (MemoryKill.cause kill)
-                | BlockEnded reason -> sprintf "ended, exit status unknown: %s" reason
-                // The agent is told it was refused, and by whom. This is the feedback the
-                // review gate owes whoever it refused: without it a rejected command is
-                // indistinguishable from one that vanished, and the model reasonably tries again.
-                // The session's own refusals name no party: its token is internal, and the
-                // reason already says why.
-                | BlockRejected ((ActorRef.Session | ActorRef.System), Some why) -> sprintf "refused: %s" why
-                | BlockRejected (by, Some why) -> sprintf "refused by %s: %s" (label context.People by) why
-                | BlockRejected (by, None) -> sprintf "refused by %s" (label context.People by)
             let elided =
                 if block.Elided > 0 then
                     sprintf "[%d earlier characters omitted. The whole output is in the transcript.]\n" block.Elided
                 else ""
-            // Where, from the field: the title is only the terminal's name, and the same
-            // command means a different thing in a different sandbox.
-            let place =
-                match block.Sandbox with
-                | Some sandbox when sandbox <> SandboxRef.defaultRef -> sprintf " in %s" (SandboxRef.render sandbox)
-                | Some _
-                | None -> ""
-            sprintf
-                "[%s%s] %s ran: %s (%s)\n%s%s"
-                (TerminalTitle.named block.Sandbox block.Title)
-                place
-                (label context.People block.Author)
-                block.Command
-                outcome
-                elided
-                block.OutputTail
+            // Where it ran, who ran it, the command and how it ended are one line that an
+            // account of the conversation reads too (`BlockDigest.ran`).
+            sprintf "%s\n%s%s" (BlockDigest.ran (label context.People) block) elided block.OutputTail
         sprintf
             "Terminal activity since your last turn (you did not see this before now):\n%s"
             (context.Terminals |> List.map render |> String.concat "\n\n")

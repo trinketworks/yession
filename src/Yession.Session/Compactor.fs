@@ -74,7 +74,16 @@ module Compactor =
                                   Through = planned.Through
                                   CausedBy = asked |> Option.map (fun (message, _) -> Cause.Item message.MessageId) })
                     let wanted = asked |> Option.bind (fun (_, request) -> request.Wanted)
-                    let! written = write (Compaction.ask people state.Earlier planned.Covers wanted) |> Async.Catch
+                    // What was run in the stretch that the account covers: lost to every
+                    // later turn unless the account holds it.
+                    let commands =
+                        Yession.Domain.Terminals.Digest.ranBetween
+                            (AgentReading.label people)
+                            (state.Earlier |> Option.map (fun earlier -> earlier.Through))
+                            planned.Through
+                            envelopes
+                    let! written =
+                        write (Compaction.ask people state.Earlier planned.Covers commands wanted) |> Async.Catch
                     let answer =
                         match written with
                         | Choice1Of2 answer -> answer

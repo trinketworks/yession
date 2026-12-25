@@ -1122,8 +1122,9 @@ After the fixes land, one pass rewrites it to what still reproduces.
   - The agent reads what an account covers with `read_conversation`: the conversation's items,
     by search, page by page, or one item whole. It cannot read the tool results or the terminal
     output of an earlier turn that way.
-  - The work of an earlier turn (its tool calls and commands) reaches an account only through
-    what the agent said about it.
+  - An account is told the commands that were run in the stretch it covers, and how each ended
+    (`Digest.ranBetween`), without what they printed. The other tool calls of a turn (a file
+    read, a search) reach an account only through what the agent said about them.
   - Each account is written from the account before it, so a detail can wear away over many
     compactions. Nothing writes an account again from the log.
   - The request for an account asks for no fallback model. A refusal is a failed compaction.

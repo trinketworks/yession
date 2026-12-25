@@ -867,6 +867,47 @@ type BlockDigest =
       /// describe the wrong thing.
       Elided : int }
 
+/// One block as a reader that is not a screen is told it. `name` says what to call a party.
+module BlockDigest =
+
+    /// How the block ended, or that it has not.
+    let outcome (name: ActorRef -> string) (block: BlockDigest) : string =
+        match block.Status with
+        | BlockRunning -> "still running"
+        | BlockFinished (CommandSucceeded code) -> sprintf "exit %d" code
+        | BlockFinished (CommandFailed code) -> sprintf "exit %d" code
+        | BlockFinished (CommandExecutionFailed reason) -> sprintf "could not run: %s" reason
+        | BlockFinished CommandTimedOut -> "timed out"
+        | BlockFinished (CommandNotRun said) -> sprintf "did not run. The shell rejected the line: %s" said
+        | BlockFinished (CommandOutcomeUnknown reason) -> sprintf "result unknown. %s" reason
+        | BlockFinished (CommandKilledForMemory kill) -> sprintf "%s: %s" MemoryKill.headline (MemoryKill.cause kill)
+        | BlockEnded reason -> sprintf "ended, exit status unknown: %s" reason
+        // The agent is told it was refused, and by whom. This is the feedback the
+        // review gate owes whoever it refused: without it a rejected command is
+        // indistinguishable from one that vanished, and the model reasonably tries again.
+        // The session's own refusals name no party: its token is internal, and the
+        // reason already says why.
+        | BlockRejected ((ActorRef.Session | ActorRef.System), Some why) -> sprintf "refused: %s" why
+        | BlockRejected (by, Some why) -> sprintf "refused by %s: %s" (name by) why
+        | BlockRejected (by, None) -> sprintf "refused by %s" (name by)
+
+    /// The block as one line: where it ran, who ran it, the command, and how it ended.
+    let ran (name: ActorRef -> string) (block: BlockDigest) : string =
+        // Where, from the field: the title is only the terminal's name, and the same
+        // command means a different thing in a different sandbox.
+        let place =
+            match block.Sandbox with
+            | Some sandbox when sandbox <> SandboxRef.defaultRef -> sprintf " in %s" (SandboxRef.render sandbox)
+            | Some _
+            | None -> ""
+        sprintf
+            "[%s%s] %s ran: %s (%s)"
+            (TerminalTitle.named block.Sandbox block.Title)
+            place
+            (name block.Author)
+            block.Command
+            (outcome name block)
+
 /// What an agent turn is told about the terminals since it last ran (Plan 13, stage 3a).
 module Digest =
 
@@ -918,3 +959,46 @@ module Digest =
                       Status = block.Status
                       OutputTail = (if elided > 0 then output.Substring elided else output)
                       Elided = elided } ]
+
+    /// The most characters of one command in `ranBetween`. A command can be a script of many
+    /// lines, and what a reader of these lines wants is which command it was.
+    let private commandCap = 300
+
+    /// Every block that started after `after` and at or before `through`, as one line, with
+    /// the place in the log where it started. Oldest first.
+    ///
+    /// With no output: what a command printed is in the transcript, and the reader of these
+    /// lines is an account of the conversation (`Compaction.ask`), which wants what was run
+    /// and how it ended. The outcome is the one the whole log holds, so a block that ended
+    /// after `through` still says how.
+    let ranBetween
+        (name: ActorRef -> string)
+        (after: EventOffset option)
+        (through: EventOffset)
+        (envelopes: EventEnvelope<SessionEvent> list)
+        : (EventOffset * string) list =
+        let inStretch (offset: EventOffset) =
+            let at = EventOffset.value offset
+            at <= EventOffset.value through
+            && (match after with
+                | Some earlier -> at > EventOffset.value earlier
+                | None -> true)
+        let started =
+            envelopes
+            |> List.choose (fun envelope ->
+                match envelope.Event with
+                | SessionEvent.TerminalBlockStarted block when inStretch envelope.Offset ->
+                    Some (BlockId.value block.BlockId, envelope.Offset)
+                | _ -> None)
+            |> Map.ofList
+        let proj =
+            envelopes
+            |> List.fold (fun proj envelope -> Projection.applyEvent proj envelope.Timestamp envelope.Event) Projection.empty
+        build (fun _ _ _ -> "") (started |> Map.toSeq |> Seq.map fst |> Set.ofSeq) proj
+        |> List.choose (fun block ->
+            let short =
+                if block.Command.Length <= commandCap then block
+                else { block with Command = block.Command.Substring (0, commandCap) + "…" }
+            Map.tryFind (BlockId.value block.BlockId) started
+            |> Option.map (fun at -> at, BlockDigest.ran name short))
+        |> List.sortBy (fun (at, _) -> EventOffset.value at)
