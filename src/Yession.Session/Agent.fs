@@ -237,6 +237,13 @@ module AgentTurn =
                                           MessageId = mintMessageId ()
                                           TokensBefore = before
                                           TokensAfter = after }))
+                        // Under the model that the session picked for this turn, because the
+                        // next turn on the same pick is what the window is for.
+                        | AgentResponseChunk.WindowReported (answered, tokens) ->
+                            Async.StartImmediate (
+                                append (
+                                    AgentWindowReported
+                                        { AgentTurnId = turnId; Chosen = model; Model = answered; Tokens = tokens }))
                         | AgentResponseChunk.Text text ->
                             if boundary.Value && spoken.Value <> "" then
                                 let next = mintMessageId ()

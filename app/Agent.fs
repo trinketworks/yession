@@ -225,7 +225,11 @@ module Turn =
           Conversation : string option
           /// The provider refused the credential of this turn. The CLI says so in the `error`
           /// of the assistant message that it writes for the failed request.
-          Refused : bool }
+          Refused : bool
+          /// The model that wrote the last message of the turn's own conversation. A turn
+          /// runs more than one model: the runner has a small one for work of its own, and
+          /// the ending names them all alike.
+          Answered : string option }
 
     let empty : State =
         { Body = ""
@@ -234,6 +238,7 @@ module Turn =
           Failed = None
           Conversation = None
           Refused = false
+          Answered = None
           Usage =
             { InputTokens = 0
               OutputTokens = 0
@@ -330,11 +335,15 @@ module Turn =
             if isNull message.session_id then state
             else { state with Conversation = Some message.session_id }
         match Message.classify message with
-        // Read for one fact only. The words of the message arrive as deltas, above.
+        // Read for two facts only. The words of the message arrive as deltas, above.
         | MessageCase.Assistant said ->
             match said.error with
             | Some "authentication_failed" -> { state with Refused = true }, []
-            | _ -> state, []
+            | Some _ -> state, []
+            // A subagent's message is not of this conversation, and its window is not the one
+            // that this conversation has to fit.
+            | None when Option.isSome said.parent_tool_use_id || isNull said.message -> state, []
+            | None -> { state with Answered = said.message.model |> Option.orElse state.Answered }, []
         | MessageCase.StreamEvent partial ->
             match StreamEvent.classify partial.``event`` with
             // One `message_start` per API round: the model beginning its next message, which
@@ -364,13 +373,21 @@ module Turn =
             | StreamEventCase.Other _ -> state, []
         | MessageCase.Result result ->
             let state = { state with Usage = usageFrom result }
+            let window =
+                state.Answered
+                |> Option.bind (fun model ->
+                    state.Usage.Models
+                    |> List.tryFind (fun spend -> spend.Model = model)
+                    |> Option.bind (fun spend -> spend.ContextWindow)
+                    |> Option.map (fun tokens -> AgentResponseChunk.WindowReported (model, tokens)))
+                |> Option.toList
             if result.subtype = "success" then
                 // The ending's own text, and nothing in its place when it has none: the
                 // fallback to what was streamed lives in `outcome`, because an ending is not
                 // the only way a turn ends and both ways fall back to the same text.
                 let said = result.result
-                { state with Body = (if String.IsNullOrEmpty said then "" else said) }, []
-            else { state with Failed = Some ("agent run ended: " + result.subtype) }, []
+                { state with Body = (if String.IsNullOrEmpty said then "" else said) }, window
+            else { state with Failed = Some ("agent run ended: " + result.subtype) }, window
         // A tool's answer coming back. What the turn SAYS is read off the deltas; the calls
         // a message carries are `BuiltinCalls`' to read.
         | MessageCase.User _ -> state, []

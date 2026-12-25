@@ -42,10 +42,11 @@ let private agent (n: int64) = item n ActorRef.Agent (String.replicate 8 "a")
 let private three = [ person 1L; agent 2L; person 3L; agent 4L; person 5L; agent 6L ]
 
 /// A policy on the scale of those items, which cuts where the product's does. It waits for
-/// nothing after a failure, unless a case gives it a wait.
+/// nothing after a failure, unless a case gives it a wait, and an account may cover anything.
 let private policy (budget: int) (keep: int) : CompactionPolicy =
-    { Budget = budget
+    { Budget = fun _ -> budget
       Keep = keep
+      Reads = Int32.MaxValue
       CutsBefore = fun _ item -> ConversationItem.personal item
       RetryAfter = fun _ -> TimeSpan.Zero }
 
@@ -54,7 +55,7 @@ let private policy (budget: int) (keep: int) : CompactionPolicy =
 let private noon = DateTimeOffset (2026, 1, 1, 12, 0, 0, TimeSpan.Zero)
 
 let private plan (policy: CompactionPolicy) (state: CompactionState) (items: ConversationItem list) =
-    Compaction.plan policy Attribution.empty noon state items
+    Compaction.plan policy Attribution.empty noon None state items
 
 /// A policy that waits ten minutes after a failure, however many there were.
 let private tenMinutes (budget: int) (keep: int) : CompactionPolicy =
@@ -70,7 +71,7 @@ let private covered (planned: CompactionPlan option) : MessageId list option =
 let private ids (ns: int64 list) = ns |> List.map messageId
 
 let private accountThrough (n: int64) : CompactionState =
-    { Earlier = Some { Summary = "an account"; Through = offset n }; Running = None; Failing = None }
+    { Compaction.none with Earlier = Some { Summary = "an account"; Through = offset n } }
 
 let private planTests =
     testList "Which compaction a policy asks for" [
@@ -163,8 +164,94 @@ let private planTests =
             Expect.equal seen.Value [ 3 ] "three failed one after another"
     ]
 
+/// An event on the record, at a place and a time.
+let private recorded (n: int64) (at: DateTimeOffset) (event: SessionEvent) : EventEnvelope<SessionEvent> =
+    { EventId = EventId.fresh ()
+      SessionId = sessionId
+      Offset = offset n
+      Actor = ActorRef.Session
+      Timestamp = at
+      Event = event }
+
+/// Where a session stands whose last turn on `chosen` reported this window.
+let private reporting (chosen: ModelId option) (tokens: int) : CompactionState =
+    { Compaction.none with Windows = Map.ofList [ chosen, tokens ] }
+
+let private windowTests =
+    let opus = ModelId.create "opus" |> expect
+    /// A policy that compacts these three exchanges only in a window of 100 tokens.
+    let bySize : CompactionPolicy =
+        { policy 0 8 with
+            Budget =
+                fun window ->
+                    match window with
+                    | Some 100 -> 20
+                    | Some _
+                    | None -> 1000 }
+    let planOn (chosen: ModelId option) (state: CompactionState) =
+        Compaction.plan bySize Attribution.empty noon chosen state three
+    testList "The window that a budget is for" [
+        testCase "the budget is for the window that the last turn on this model reported" <| fun () ->
+            Expect.isSome (planOn (Some opus) (reporting (Some opus) 100)) "the next turn has that window"
+
+        // A person picked another model since. Its window is not known, and the last one's
+        // says nothing about it.
+        testCase "a window that another model reported says nothing about this one" <| fun () ->
+            Expect.isNone (planOn None (reporting (Some opus) 100)) "no turn on this choice has reported"
+
+        testCase "the window of a model is read off the record, the latest one" <| fun () ->
+            let reported (n: int64) (tokens: int) =
+                recorded
+                    n
+                    noon
+                    (AgentWindowReported
+                        { AgentTurnId = AgentTurnId.create "turn-1" |> expect; Chosen = Some opus; Model = "claude-opus-5-5"; Tokens = tokens })
+            let state = Compaction.ofEnvelopes [ reported 1L 200000; reported 2L 1000000 ]
+            Expect.equal (Compaction.windowOf (Some opus) state) (Some 1000000) "a newer runner knew the model"
+    ]
+
+let private readsTests =
+    /// Five exchanges: 40 tokens, where each account may cover at most `reads`.
+    let five = [ for n in 1L .. 10L -> if n % 2L = 1L then person n else agent n ]
+    let planReading (reads: int) (state: CompactionState) =
+        plan { policy 20 8 with Reads = reads } state five |> covered
+    testList "What one account is asked to cover" [
+        testCase "a cut that would cover more than a model can read moves back to one that does not" <| fun () ->
+            Expect.equal
+                (planReading 17 Compaction.none)
+                (Some (ids [ 1L; 2L; 3L; 4L ]))
+                "two exchanges are 16 tokens, and three are 24"
+
+        testCase "where every place covers more than a model can read, the earliest place is the cut" <| fun () ->
+            Expect.equal (planReading 4 Compaction.none) (Some (ids [ 1L; 2L ])) "the smallest thing that can be asked"
+
+        // The account in force is read with the rest, so it takes its part of the room.
+        testCase "the account in force counts in what a model reads" <| fun () ->
+            let standing =
+                { Compaction.none with Earlier = Some { Summary = String.replicate 32 "s"; Through = offset 2L } }
+            Expect.equal
+                (planReading 17 standing)
+                (Some (ids [ 3L; 4L ]))
+                "eight tokens of account and one exchange, where two would be 24"
+    ]
+
+/// The numbers that this product runs on, as what they have to keep true.
+let private productTests =
+    let budget = AutoCompaction.policy.Budget
+    testList "The product's own budget" [
+        testCase "a larger window has a larger budget" <| fun () ->
+            Expect.isTrue (budget (Some 1000000) > budget (Some 200000)) "it follows the window"
+
+        testCase "a window that nobody reported has the budget of the smallest one" <| fun () ->
+            Expect.equal (budget None) (budget (Some 200000)) "too small costs one early account, too large costs a turn"
+
+        testCase "what one account covers fits the smallest window as the provider counts it" <| fun () ->
+            // 1.7 tokens of the provider's to one of the estimate's, on this product's logs.
+            Expect.isTrue (float AutoCompaction.policy.Reads * 1.7 < 200000.0) "the model that writes it has a window too"
+    ]
+
 let private waitTests =
-    let wait = CompactionPolicy.standard.RetryAfter
+    let wait = AutoCompaction.policy.RetryAfter
     testList "How long the product waits after a failure" [
         // The next occasion can be on another credential: the session's own writer failed,
         // and the turn that starts next has its own.
@@ -188,15 +275,6 @@ let private compacted (n: int64) (through: int64) (summary: string) =
     ConversationCompacted { MessageId = messageId n; Through = offset through; Summary = summary; TokensBefore = 24; TokensAfter = 12 }
 
 let private failed (n: int64) = ConversationCompactionFailed { MessageId = messageId n; Reason = "overloaded" }
-
-/// An event on the record, at a place and a time.
-let private recorded (n: int64) (at: DateTimeOffset) (event: SessionEvent) : EventEnvelope<SessionEvent> =
-    { EventId = EventId.fresh ()
-      SessionId = sessionId
-      Offset = offset n
-      Actor = ActorRef.Session
-      Timestamp = at
-      Event = event }
 
 /// Where a session stands after these events, recorded one minute apart from noon.
 let private after (events: SessionEvent list) : CompactionState =
@@ -373,7 +451,7 @@ let private compactWith (write: Summarize option) =
     async {
         let! log = logOf 3
         let! envelopes = read log
-        do! Compactor.compact (policy 20 8) log mint noon write envelopes
+        do! Compactor.compact (policy 20 8) log mint noon None write envelopes
         return log
     }
 
@@ -435,7 +513,7 @@ let private compactorTests =
                             asks.Value <- asks.Value + 1
                             return Ok "an account"
                         }
-                do! Compactor.compact (policy 24 8) log mint noon (Some write) envelopes
+                do! Compactor.compact (policy 24 8) log mint noon None (Some write) envelopes
                 Expect.equal asks.Value 0 "nothing is too long"
             }
 
@@ -489,7 +567,7 @@ let private answering (account: string) : Summarize = fun _ -> async { return Ok
 let private compactorOver (background: Summarize option) =
     async {
         let! log = logOf 3
-        return Compactor.create (policy 20 8) log mint (fun () -> noon) (fun () -> background), log
+        return Compactor.create (policy 20 8) log mint (fun () -> noon) (fun () -> None) (fun () -> background), log
     }
 
 /// A session's compactor over three exchanges that exceed its budget, whose writer fails
@@ -507,7 +585,7 @@ let private waitingCompactor () =
                     asks.Value <- asks.Value + 1
                     return Error "the provider refused"
                 }
-        return Compactor.create (tenMinutes 20 8) log mint (fun () -> time.Value) (fun () -> Some write), log, write, asks, time
+        return Compactor.create (tenMinutes 20 8) log mint (fun () -> time.Value) (fun () -> None) (fun () -> Some write), log, write, asks, time
     }
 
 /// Start a turn's own compaction and say whether it has answered.
@@ -832,7 +910,7 @@ let private askedLinesWith (during: EventLog<SessionEvent> -> Async<unit>) (afte
                     return Ok "an account"
                 }
         let! envelopes = read log
-        do! Compactor.compact (policy 20 8) log mint noon (Some write) envelopes
+        do! Compactor.compact (policy 20 8) log mint noon None (Some write) envelopes
         return asks |> Seq.collect (fun ask -> ask.Lines) |> List.ofSeq
     }
 
@@ -935,6 +1013,9 @@ let private promptTests =
 let tests =
     testList "Conversation compaction" [
         planTests
+        windowTests
+        readsTests
+        productTests
         waitTests
         stateTests
         shapedTests

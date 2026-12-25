@@ -60,6 +60,10 @@
     <Compile Include="ConnectedService.fs" />
     <Compile Include="OfflineAccessFacts.fs" />
     <Compile Include="ChatFacts.fs" />
+    <!-- Which model, as its provider names it. Before AgentFacts.fs, which records the
+         session's choice with the window that a turn on it had. What a model IS, for the
+         picker and for a turn, is Models.fs. -->
+    <Compile Include="ModelId.fs" />
     <Compile Include="AgentFacts.fs" />
     <Compile Include="TerminalsFacts.fs" />
     <Compile Include="Events.fs" />
@@ -151,7 +155,10 @@
          scheduler is handed. After Attribution.fs, whose names an address resolves against. -->
     <Compile Include="TurnPolicy.fs" />
     <Compile Include="AgentReading.fs" />
+    <!-- The compaction's mechanism, handed a policy rather than holding one; then the policy
+         this product runs, after it so the mechanism cannot reach past what it is handed. -->
     <Compile Include="Compaction.fs" />
+    <Compile Include="AutoCompaction.fs" />
     <!-- What the session owes in the way of names (Plan 25). After Conversation.fs, whose
          chapters it is about, and after Summaries.fs, whose ask it builds. -->
     <Compile Include="Naming.fs" />

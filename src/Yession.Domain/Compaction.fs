@@ -17,7 +17,9 @@ open Yession.Domain.Agent
 //
 // The MECHANISM is here: what stands, what a turn is sent, which compaction a policy asks for,
 // and what a model is asked. WHEN the conversation is too long and WHERE it may be cut is a
-// policy that this file is handed (`CompactionPolicy`) and does not hold.
+// policy that this file is handed (`CompactionPolicy`) and does not hold. The one that this
+// product runs is `AutoCompaction`, compiled after this file so nothing here can reach past
+// it.
 
 /// The older part of the conversation, as a turn is told it.
 type EarlierConversation =
@@ -60,10 +62,15 @@ module AgentConversation =
 [<RequireQualifiedAccess>]
 type CompactionPolicy =
     { /// The most that the conversation of a turn may cost (`TokenEstimate`). Over it, the
-      /// session compacts.
-      Budget : int
+      /// session compacts. Handed the window of the model that the turn will run on, in
+      /// tokens as the provider counts them, or `None` when no turn has reported one
+      /// (`Compaction.windowOf`).
+      Budget : int option -> int
       /// How much of the newest conversation a compaction tries to leave as it is.
       Keep : int
+      /// The most that one account is asked to cover (`TokenEstimate`): what the model that
+      /// writes it can read.
+      Reads : int
       /// Whether the conversation may be cut just BEFORE this item. Handed what came before
       /// the item, newest first, and never what came after. That is the shape of
       /// `ChapterPolicy.OpensByNature`, so a policy that cuts where chapters open is that
@@ -72,38 +79,6 @@ type CompactionPolicy =
       /// How long the session waits before it tries again, after this many compactions
       /// failed one after another (`CompactionState.Failing`).
       RetryAfter : int -> System.TimeSpan }
-
-module CompactionPolicy =
-
-    /// The wait of the policy this product runs.
-    ///
-    /// After one failure there is no wait. The next occasion tries again, and it can be on
-    /// a different credential: the session's own writer failed, and the turn that starts
-    /// next has its own.
-    ///
-    /// After two in a row, the cause is not one request. The wait is 5 minutes, and each
-    /// failure after that doubles it, to 4 hours at most. A turn that starts in the wait is
-    /// sent the conversation as it stands, which is what a failed compaction leaves it with,
-    /// and it does not wait for a model first. With no wait, a session whose provider refused
-    /// every account asked for one at each start and each end of a turn: ten failures on the
-    /// record in 25 minutes.
-    let private retryAfter (failures: int) : System.TimeSpan =
-        if failures < 2 then System.TimeSpan.Zero
-        else System.TimeSpan.FromMinutes (min 240.0 (5.0 * (2.0 ** float (failures - 2))))
-
-    /// The policy this product runs.
-    ///
-    /// The budget is for the conversation alone. The system prompt, the tools and the work
-    /// of the turn itself need the rest of the window, and every token here is paid again at
-    /// each turn. 40,000 tokens is about 160,000 characters of what people and the agent said.
-    ///
-    /// A cut falls before something that a PERSON said. What a turn is sent then starts with
-    /// a person's words and holds each exchange whole: the request, the work and the answer.
-    let standard : CompactionPolicy =
-        { Budget = 40000
-          Keep = 10000
-          CutsBefore = fun _ item -> ConversationItem.personal item
-          RetryAfter = retryAfter }
 
 /// Compactions that failed one after another, with no account written between them.
 type CompactionFailures =
@@ -120,7 +95,11 @@ type CompactionState =
       Running : MessageId option
       /// The failures since the last account was written. `None` when the last compaction
       /// that ended wrote one, and when none has ended.
-      Failing : CompactionFailures option }
+      Failing : CompactionFailures option
+      /// The window that the last turn on each choice of model reported, in tokens as the
+      /// provider counts them. By the choice of the session (`AgentWindowReported.Chosen`),
+      /// because that is what is known of the next turn before it runs.
+      Windows : Map<ModelId option, int> }
 
 /// One compaction that a policy asks for.
 type CompactionPlan =
@@ -134,7 +113,7 @@ type CompactionPlan =
 
 module Compaction =
 
-    let none : CompactionState = { Earlier = None; Running = None; Failing = None }
+    let none : CompactionState = { Earlier = None; Running = None; Failing = None; Windows = Map.empty }
 
     /// The envelope and not the event alone: when a compaction failed is the time of its
     /// record, and the wait after it runs from then.
@@ -142,7 +121,10 @@ module Compaction =
         match envelope.Event with
         | SessionEvent.ConversationCompactionStarted started -> { state with Running = Some started.MessageId }
         | SessionEvent.ConversationCompacted compacted ->
-            { Earlier = Some { Summary = compacted.Summary; Through = compacted.Through }; Running = None; Failing = None }
+            { state with
+                Earlier = Some { Summary = compacted.Summary; Through = compacted.Through }
+                Running = None
+                Failing = None }
         // A failure leaves the account before it in force.
         //
         // Only the failure of the compaction that is running ends it, and only that one is
@@ -152,9 +134,16 @@ module Compaction =
         | SessionEvent.ConversationCompactionFailed failed when state.Running = Some failed.MessageId ->
             let before = state.Failing |> Option.map (fun failing -> failing.Count) |> Option.defaultValue 0
             { state with Running = None; Failing = Some { Count = before + 1; LastAt = envelope.Timestamp } }
+        | SessionEvent.AgentWindowReported reported ->
+            { state with Windows = Map.add reported.Chosen reported.Tokens state.Windows }
         | _ -> state
 
     let ofEnvelopes (envelopes: EventEnvelope<SessionEvent> list) : CompactionState = List.fold apply none envelopes
+
+    /// The window of the model that a turn on this choice will run on, as the last turn on the
+    /// same choice reported it. `None` when no turn on it has: a session that has run none,
+    /// or one where a person has just picked another model.
+    let windowOf (chosen: ModelId option) (state: CompactionState) : int option = Map.tryFind chosen state.Windows
 
     let private after (through: EventOffset) (item: ConversationItem) : bool =
         EventOffset.value item.Offset > EventOffset.value through
@@ -183,6 +172,11 @@ module Compaction =
     /// every allowed place leaves more than that, the latest one is the cut, because a
     /// smaller cut is better than none. Where no place is allowed, there is no compaction:
     /// one long exchange is not cut in the middle.
+    ///
+    /// And no cut makes a model read more than `Reads`, while a place allows less. The cut is
+    /// then the LATEST place that is inside it, so the account covers what it can and the
+    /// next compaction goes on from there. Where every place is over it, the earliest one is
+    /// the cut: the smallest thing that can be asked.
     ///
     /// A place is allowed only when the log agrees with the list. Every item before it is
     /// settled, and holds an earlier place in the log than every item after it. The account
@@ -225,11 +219,26 @@ module Compaction =
                     if unsettled all.[index] then settled <- false
                 latestBefore <- max latestBefore (offsetOf index)
                 preceding <- all.[index] :: preceding
+            // What a model reads for the account of a cut: the account in force, and what
+            // the cut newly covers.
+            let standing =
+                match state.Earlier with
+                | Some earlier -> TokenEstimate.ofText earlier.Summary
+                | None -> 0
+            let firstFresh = seq { 0 .. count - 1 } |> Seq.tryFind fresh |> Option.defaultValue count
+            let read (index: int) = standing + costFrom.[firstFresh] - costFrom.[index]
             // `allowed` is newest first.
             let chosen =
-                match allowed |> List.filter (fun index -> costFrom.[index] <= policy.Keep) |> List.tryLast with
-                | Some keeps -> Some keeps
-                | None -> List.tryHead allowed
+                let wanted =
+                    match allowed |> List.filter (fun index -> costFrom.[index] <= policy.Keep) |> List.tryLast with
+                    | Some keeps -> Some keeps
+                    | None -> List.tryHead allowed
+                match wanted with
+                | Some index when read index > policy.Reads ->
+                    match allowed |> List.tryFind (fun index -> read index <= policy.Reads) with
+                    | Some inside -> Some inside
+                    | None -> List.tryLast allowed
+                | other -> other
             chosen
             |> Option.bind (fun cut ->
                 let covers = [ for index in 0 .. cut - 1 do if fresh index then all.[index] ]
@@ -253,20 +262,24 @@ module Compaction =
     /// the same items, and the one that ended last would stand, whichever was better.
     ///
     /// And none while the session waits after compactions that failed (`waits`).
+    ///
+    /// `chosen` is the model that the session picked for its next turn, or `None` for the
+    /// provider's own choice: the budget is for the window that turn will have.
     let plan
         (policy: CompactionPolicy)
         (people: Attribution.State)
         (now: System.DateTimeOffset)
+        (chosen: ModelId option)
         (state: CompactionState)
         (items: ConversationItem list)
         : CompactionPlan option =
         if waits policy now state then None
         else
             let before = AgentConversation.tokens people (sent state items)
-            if before <= policy.Budget then None else cut policy people state items before
+            if before <= policy.Budget (windowOf chosen state) then None else cut policy people state items before
 
-    /// The most characters that an account may run to. About 4,000 tokens: some pages, and a
-    /// tenth of the budget, so that a conversation of accounts of accounts stays small.
+    /// The most characters that an account may run to. About 4,000 tokens: some pages, and
+    /// small beside any budget, so that a conversation of accounts of accounts stays small.
     [<Literal>]
     let AccountChars = 16000
 
@@ -366,7 +379,7 @@ module Compaction =
         match answer |> Result.map shaped with
         | Ok (Some account) ->
             let standing =
-                sent { Earlier = Some { Summary = account; Through = planned.Through }; Running = None; Failing = None } items
+                sent { none with Earlier = Some { Summary = account; Through = planned.Through } } items
             SessionEvent.ConversationCompacted
                 { MessageId = messageId
                   Through = planned.Through

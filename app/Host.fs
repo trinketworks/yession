@@ -838,10 +838,11 @@ let startFull
         // session cannot spend whoever is connected. Whose session it is has a stable answer.
         let compactor =
             Compactor.create
-                Yession.Domain.Chat.CompactionPolicy.standard
+                Yession.Domain.Chat.AutoCompaction.policy
                 log
                 mintMessageId
                 clock.Now
+                (fun () -> (SyncedStateSync.ofDoc doc).Model)
                 (fun () -> summarize (CredentialFor.ofOption (Attribution.creator attribution)))
         let compactFor (payer: Principal) (envelopes: EventEnvelope<SessionEvent> list) : Async<unit> =
             compactor.Compact (summarize (CredentialFor.Person payer)) envelopes
