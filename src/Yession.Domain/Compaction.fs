@@ -262,7 +262,7 @@ module Compaction =
             [ "You write the account of a working session. The agent of the session will continue its work from your account. The agent will read your account in place of the text that you are given. It will not see that text again."
               ""
               sprintf
-                  "Several people and one agent take part in the session. Each line of the text starts with the name of its author. The name `%s` is the agent. A line of the session itself reports something that was done."
+                  "Several people and one agent take part in the session. Each line of the text starts with the name of its author. The name `%s` is the agent. A line of the session itself reports something that was done. A line that starts with `[` and the name of a terminal reports a command that was run, and how it ended. The text does not hold what a command printed."
                   Addressed.agentName
               ""
               "Write these sections, with these headings:"
@@ -285,10 +285,17 @@ module Compaction =
 
     /// What a model is asked for a plan: the account in force, when there is one, and then the
     /// lines that the new account newly covers.
+    ///
+    /// `commands` is what was run in the same stretch of the log, one line for each command
+    /// with its place (`Digest.ranBetween`). They stand among the lines of the conversation
+    /// where they happened. A turn is told the commands of the turn before it and no others,
+    /// so what an earlier turn ran and how it ended would be lost at the first compaction:
+    /// the account is where "the tests passed" has to come from.
     let ask
         (people: Attribution.State)
         (earlier: EarlierConversation option)
         (covers: ConversationItem list)
+        (commands: (EventOffset * string) list)
         (wanted: string option)
         : SummaryAsk =
         let before =
@@ -300,7 +307,12 @@ module Compaction =
             | None -> []
         { Kind = SummaryKind.Account
           Task = task
-          Lines = before @ AgentReading.lines people covers
+          Lines =
+            before
+            @ ((covers |> List.filter AgentReading.reads |> List.map (fun item -> item.Offset, AgentReading.line people item))
+               @ commands
+               |> List.sortBy (fun (place, _) -> EventOffset.value place)
+               |> List.map snd)
           Budget = AccountChars
           Wanted = wanted }
 

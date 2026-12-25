@@ -11,6 +11,7 @@ open Fable.Pyxpecto
 open Yession.Domain
 open Yession.Domain.Agent
 open Yession.Domain.Chat
+open Yession.Domain.Terminals
 open Yession.Session
 
 let private expect =
@@ -193,7 +194,7 @@ let private requestTests =
 
         testCase "the ask carries what the person wants kept" <| fun () ->
             Expect.equal
-                (Compaction.ask Attribution.empty None [ person 1L ] (Some "keep the SQL")).Wanted
+                (Compaction.ask Attribution.empty None [ person 1L ] [] (Some "keep the SQL")).Wanted
                 (Some "keep the SQL")
                 "apart from the task and from the lines"
     ]
@@ -258,17 +259,17 @@ let private askTests =
     let covers = [ person 1L; agent 2L ]
     testList "What a model is asked for an account" [
         testCase "the ask is for an account" <| fun () ->
-            Expect.equal (Compaction.ask Attribution.empty None covers None).Kind SummaryKind.Account "not a name"
+            Expect.equal (Compaction.ask Attribution.empty None covers [] None).Kind SummaryKind.Account "not a name"
 
         testCase "the lines of the ask are the lines a turn reads" <| fun () ->
             Expect.equal
-                (Compaction.ask Attribution.empty None covers None).Lines
+                (Compaction.ask Attribution.empty None covers [] None).Lines
                 (AgentReading.lines Attribution.empty covers)
                 "the account is of the text that it stands in place of"
 
         testCase "a later ask starts with the account in force" <| fun () ->
             let earlier = { Summary = "ada asked for the migration"; Through = offset 0L }
-            let lines = (Compaction.ask Attribution.empty (Some earlier) covers None).Lines
+            let lines = (Compaction.ask Attribution.empty (Some earlier) covers [] None).Lines
             Expect.stringContains (List.head lines) "ada asked for the migration" "the new account must carry it on"
 
         testCase "the note of a compaction is not read by a turn" <| fun () ->
@@ -764,6 +765,140 @@ let private longItemTests =
                 "what a turn is sent is cut, and what the log holds is not"
     ]
 
+/// A terminal the agent opened, and one command in it: started, and then ended with `code`.
+let private terminal = TerminalId.create "term-a" |> expect
+
+let private terminalOpened =
+    SessionEvent.TerminalOpened
+        { TerminalId = terminal; OpenedBy = ActorRef.Agent; Title = TerminalTitle.fromProse "work"; Sandbox = None; Renewable = false }
+
+let private commandStarted (block: string) (command: string) =
+    SessionEvent.TerminalBlockStarted
+        { TerminalId = terminal
+          BlockId = BlockId.create block |> expect
+          QueueId = None
+          Authority = Authority.agentFor (Principal.Peer ada)
+          Command = command
+          FromSeq = 0
+          Description = None
+          Background = false
+          ToolUseId = None }
+
+let private commandEnded (block: string) (code: int) =
+    SessionEvent.TerminalBlockCompleted
+        { TerminalId = terminal
+          BlockId = BlockId.create block |> expect
+          Result = (if code = 0 then CommandSucceeded code else CommandFailed code)
+          ToSeq = 4 }
+
+let private at (n: int64) (event: SessionEvent) : EventEnvelope<SessionEvent> =
+    { EventId = EventId.fresh ()
+      SessionId = sessionId
+      Offset = offset n
+      Actor = ActorRef.Session
+      Timestamp = DateTimeOffset.UtcNow
+      Event = event }
+
+let private appendAll (log: EventLog<SessionEvent>) (events: SessionEvent list) : Async<unit> =
+    async {
+        for event in events do
+            let! _ = log.Append ActorRef.Session event
+            ()
+    }
+
+let private ignoreLog (_: EventLog<SessionEvent>) : Async<unit> = async { return () }
+
+let private exchange (n: int) : SessionEvent list =
+    let asked = MessageId.create (sprintf "asked-%d" n) |> expect
+    let answer = MessageId.create (sprintf "answer-%d" n) |> expect
+    let turn = AgentTurnId.create (sprintf "turn-%d" n) |> expect
+    [ MessageSent { MessageId = asked; QueueId = None; Author = Principal.Peer ada; Body = String.replicate 10 "p" }
+      AgentTurnStarted { AgentTurnId = turn; Cause = TurnCause.TriggeredBy asked }
+      AgentMessageStarted { AgentTurnId = turn; MessageId = answer; Antecedent = None }
+      AgentMessageCompleted { AgentTurnId = turn; MessageId = answer; Body = String.replicate 8 "a" } ]
+
+/// Compact three exchanges over their budget, and answer the lines that the model was asked
+/// about. `during` writes to the log after the first exchange, inside the stretch that the
+/// account covers. `afterwards` writes after the last, outside it.
+let private askedLinesWith (during: EventLog<SessionEvent> -> Async<unit>) (afterwards: EventLog<SessionEvent> -> Async<unit>) =
+    async {
+        let log = InMemoryEventLog.create sessionId (fun () -> DateTimeOffset.UtcNow)
+        do! appendAll log (exchange 1)
+        do! during log
+        do! appendAll log (exchange 2 @ exchange 3)
+        do! afterwards log
+        let asks = ResizeArray<SummaryAsk> ()
+        let write : Summarize =
+            fun ask ->
+                async {
+                    asks.Add ask
+                    return Ok "an account"
+                }
+        let! envelopes = read log
+        do! Compactor.compact (policy 20 8) log mint None (Some write) envelopes
+        return asks |> Seq.collect (fun ask -> ask.Lines) |> List.ofSeq
+    }
+
+/// What an account is told of the commands that were run in the stretch it covers. A turn is
+/// told only the commands of the turn before it, so the account is where the rest survive.
+let private commandTests =
+    let name (_: ActorRef) = "agent"
+    let log =
+        [ at 0L terminalOpened
+          at 1L (commandStarted "b1" "npm test")
+          at 2L (commandEnded "b1" 1)
+          at 5L (commandStarted "b2" "npm run lint")
+          at 9L (commandEnded "b2" 0) ]
+    testList "The commands that an account is told" [
+        testCase "a command of the stretch is one line that says how it ended" <| fun () ->
+            Expect.equal
+                (Digest.ranBetween name None (offset 3L) log |> List.map snd)
+                [ "[work] agent ran: npm test (exit 1)" ]
+                "what was run, by whom, and the result"
+
+        testCase "a command is told with the place where it started" <| fun () ->
+            Expect.equal (Digest.ranBetween name None (offset 3L) log |> List.map fst) [ offset 1L ] "so that it stands where it happened"
+
+        testCase "a command that started before the stretch is not in it" <| fun () ->
+            Expect.equal
+                (Digest.ranBetween name (Some (offset 3L)) (offset 9L) log |> List.map fst)
+                [ offset 5L ]
+                "the account before this one covers it"
+
+        testCase "a command that ended after the stretch still says how it ended" <| fun () ->
+            Expect.equal
+                (Digest.ranBetween name (Some (offset 3L)) (offset 6L) log |> List.map snd)
+                [ "[work] agent ran: npm run lint (exit 0)" ]
+                "the log knows, and the account should"
+
+        testCase "a very long command is told by its start" <| fun () ->
+            let script = [ at 0L terminalOpened; at 1L (commandStarted "b1" (String.replicate 5000 "x")) ]
+            let told = Digest.ranBetween name None (offset 1L) script |> List.map snd |> String.concat ""
+            Expect.isTrue (told.Length < 400) "which command it was, not the whole script"
+
+        testCase "the ask holds each command among the lines, where it happened" <| fun () ->
+            let covers = [ person 1L; agent 4L ]
+            let lines = (Compaction.ask Attribution.empty None covers [ offset 2L, "[work] agent ran: npm test (exit 1)" ] None).Lines
+            Expect.equal
+                lines
+                [ AgentReading.line Attribution.empty (person 1L)
+                  "[work] agent ran: npm test (exit 1)"
+                  AgentReading.line Attribution.empty (agent 4L) ]
+                "after the request and before the answer"
+
+        testCaseAsync "a compaction tells the model the commands of the stretch it covers" <|
+            async {
+                let! lines = askedLinesWith (fun log -> appendAll log [ terminalOpened; commandStarted "b1" "npm test"; commandEnded "b1" 0 ]) ignoreLog
+                Expect.isTrue (lines |> List.contains "[work] agent ran: npm test (exit 0)") "the result that a later turn is never told"
+            }
+
+        testCaseAsync "a compaction does not tell the model a command from after that stretch" <|
+            async {
+                let! lines = askedLinesWith ignoreLog (fun log -> appendAll log [ terminalOpened; commandStarted "late" "npm publish" ])
+                Expect.isFalse (lines |> List.exists (fun line -> line.Contains "npm publish")) "a later account covers it"
+            }
+    ]
+
 let private promptTests =
     let asked = person 5L
     let turnOf (conversation: AgentConversation) =
@@ -813,5 +948,6 @@ let tests =
         askedTests
         recordTests
         longItemTests
+        commandTests
         promptTests
     ]
