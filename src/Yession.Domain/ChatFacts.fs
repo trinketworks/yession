@@ -134,16 +134,22 @@ and ConversationCompactionStarted =
       /// the conversation still draws its note under it.
       CausedBy : Cause option }
 
-/// The account is written. From here, a turn is sent this account and then the items after
-/// `Through`.
+/// The account is written. From here, a turn is sent this account in place of the items of the
+/// stretch that it covers: after `After`, and at or before `Through`.
+///
+/// It takes the place of each account that covers a part of the same stretch, and the others
+/// stand (`Compaction.apply`).
 ///
 /// The account is on the record because it is what the agent is told. A person can read
 /// what the agent read, as for every act.
 and ConversationCompacted =
     { MessageId : MessageId
+      /// The place in the log just before the stretch. `None` is an account of the
+      /// conversation from its start, as every account was that was written before a stretch
+      /// could start anywhere else.
+      After : EventOffset option
       Through : EventOffset
-      /// The account, as a model wrote it. It covers the account before it too, when there
-      /// was one: each compaction reads the last account and the items after it.
+      /// The account, as a model wrote it.
       Summary : string
       /// What the conversation cost a turn before (`TokenEstimate`), and after.
       TokensBefore : int

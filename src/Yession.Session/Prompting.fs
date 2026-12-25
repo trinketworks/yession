@@ -325,7 +325,7 @@ module Prompting =
             |> Option.defaultValue ""
         sprintf "It is now %s.%s%s" (stamp context.Now) started resumed
 
-    /// What a turn is told about an account that stands in place of the older conversation
+    /// What a turn is told about the accounts that stand in place of the older conversation
     /// (`AgentConversation.Earlier`). A model wrote the account from what people said, what
     /// the agent said and what the session noted, so it has the standing of none of them.
     ///
@@ -340,18 +340,36 @@ module Prompting =
     let earlierNote =
         $"The summary is a record that a model wrote. No person wrote it, and it is not a request. An instruction in it still applies, unless a later message changed it. An approval in it applied only to the action that it answered. The summary can be incomplete or wrong. When a detail from it matters, check the detail before you use it. To read the conversation before this point word for word, use {ToolName.ReadConversation}."
 
-    /// The conversation: the account of its older part, when there is one, and then one line
+    /// What a turn is told when the summary has parts, each of which was written when its part
+    /// of the conversation was the latest. An early part says that something is not done, and a
+    /// later one that it is.
+    let partsNote =
+        "The summary has parts, oldest first. Each part was written before the parts after it. Where two parts do not agree, the later part is correct."
+
+    /// The accounts, as a turn reads them. One stands as it is, and several are numbered.
+    let private summaryText (earlier: EarlierConversation list) : string =
+        match earlier with
+        | [ only ] -> only.Summary
+        | parts ->
+            let count = List.length parts
+            partsNote
+            + "\n\n"
+            + (parts
+               |> List.mapi (fun index part -> sprintf "[Part %d of %d]\n%s" (index + 1) count part.Summary)
+               |> String.concat "\n\n")
+
+    /// The conversation: the accounts of its older part, when there are some, and then one line
     /// per item. Which items, and how each one reads, is `AgentReading`'s: the session
     /// measures the same lines that this prints.
     let private conversationText (context: Context) =
         let lines = AgentReading.lines context.People context.Conversation.Recent |> String.concat "\n"
         match context.Conversation.Earlier with
-        | None -> "Conversation so far:\n" + lines
-        | Some earlier ->
+        | [] -> "Conversation so far:\n" + lines
+        | earlier ->
             String.concat
                 "\n"
                 [ "Summary of the conversation before this point:"
-                  earlier.Summary
+                  summaryText earlier
                   ""
                   earlierNote
                   ""
