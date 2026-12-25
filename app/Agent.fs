@@ -800,11 +800,11 @@ let run (dataDir: string) (backend: SandboxBackend) : RunAgent = runWith AgentPr
 /// that runs a turn.
 ///
 /// It was a request of this session's own to the provider's messages endpoint. A sign-in of
-/// a subscription is a sign-in for Claude Code, and the provider refused that request for
-/// every model but the smallest: a 429 with no words, in under a second, for a conversation
-/// of 30 tokens as for one of 68,000. A turn on the same sign-in and the same model ran. So
-/// no account was written in any session that ran on such a sign-in, and the one real
-/// request that the suite made ran on an API key, which the provider answers.
+/// a subscription is a sign-in for Claude Code, and the provider refused that request on
+/// this model: a 429 with no words, in under a second, for a conversation of 30 tokens as
+/// for one of 68,000. A turn on the same sign-in and the same model ran. So no account was
+/// written in any session that ran on such a sign-in, and the one real request that the
+/// suite made ran on an API key, which the provider answers.
 ///
 /// The runner is the one route that the provider answers for every credential a turn can
 /// run on. An account that goes that way is written wherever a turn runs.
