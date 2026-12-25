@@ -128,8 +128,8 @@ and ConversationCompactionStarted =
       /// The last event that the account will cover: every item of the conversation at or
       /// before it.
       Through : EventOffset
-      /// What caused it, when the record says. `None` when the session decided that the
-      /// conversation was too long, which is the only way that one starts now. A record from
+      /// What caused it, when the record says. `None` when the session decided to compact,
+      /// which is the only way that one starts now. A record from
       /// the time when a person could ask for one with a message names that message, and
       /// the conversation still draws its note under it.
       CausedBy : Cause option }

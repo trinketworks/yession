@@ -1620,7 +1620,7 @@ let private schedulerOverLongConversation (account: string) =
         { AutoCompaction.policy with Budget = (fun _ -> 20); Keep = 8 }
     let noteId = MessageId.create "msg-compaction" |> expect
     let compact (_: Principal) (envelopes: EventEnvelope<SessionEvent> list) =
-        Compactor.compact policy log (fun () -> noteId) DateTimeOffset.UtcNow None (Some (fun _ -> async { return Ok account })) envelopes
+        Compactor.compact policy log (fun () -> noteId) DateTimeOffset.UtcNow None CompactionOccasion.BeforeTurn (Some (fun _ -> async { return Ok account })) envelopes
     let scheduler =
         Scheduler.create (SessionId.create "long-session" |> expect) doc log (fun () -> Some runner)
             (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) (fun () -> turnId) (fun () -> agentMessageId) Principal.Peer

@@ -1106,16 +1106,23 @@ After the fixes land, one pass rewrites it to what still reproduces.
   structured tool-result schema. The agent can read back its own terminal commands
   (`read_terminal`, plus the digest on the context pack, Plan 13 stages 3a/3b), and what was
   said in the session (`read_conversation`). No tool reads the tool calls of an earlier turn.
-- **The conversation a turn is sent is compacted, with gaps.** When the conversation costs more
-  than the budget of `AutoCompaction.policy`, the session writes an account of its older part
-  before the turn starts, and the turn is sent the account and the items after it (`Compaction`,
-  `Compactor`). The log keeps every word. What is missing:
+- **The conversation a turn is sent is compacted, with gaps.** When a turn ends and the session
+  has opened a pull request with no other in flight, the session writes an account of the work up
+  to there (`AutoCompaction`). When the conversation still costs more than the budget of
+  `AutoCompaction.policy`, it writes one account of the older part before the turn starts. A turn
+  is sent the accounts and the items after them (`Compaction`, `Compactor`). The log keeps every
+  word. What is missing:
   - No cut falls inside an exchange. One exchange that is over the budget is sent whole. One
     item is sent with at most 8,000 characters of it (`AgentReading.line`), and the agent reads
     the rest from the record.
   - The measure is an estimate (four characters to a token), not the provider's count.
   - A compaction runs when a turn ends, on the creator's credential, and when a turn starts
     over the budget, on that person's credential (that turn waits for it).
+  - A session that keeps a pull request open beside the next one seals nothing. Only the budget
+    compacts its conversation.
+  - A failed seal counts for the wait after failures, and that wait holds the compaction of a
+    turn that is over the budget too. A creator's sign-in that has ended can hold it for a
+    person whose own sign-in works.
   - A person cannot ask for one, or say what an account must keep. The policy alone starts
     a compaction and chooses where the cut falls.
   - The agent reads what an account covers with `read_conversation`: the conversation's items,
@@ -1124,8 +1131,8 @@ After the fixes land, one pass rewrites it to what still reproduces.
   - An account is told the commands that were run in the stretch it covers, and how each ended
     (`Digest.ranBetween`), without what they printed. The other tool calls of a turn (a file
     read, a search) reach an account only through what the agent said about them.
-  - Each account is written from the account before it, so a detail can wear away over many
-    compactions. Nothing writes an account again from the log.
+  - The account that the budget forces is written from the accounts before it, so a detail can
+    wear away over many of those. Nothing writes an account again from the log.
   - An account is written by one query of the agent runner (`Agent.account`), so each one
     starts a CLI process. The query asks for no fallback model. A refusal is a failed
     compaction.

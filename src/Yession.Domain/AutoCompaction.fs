@@ -2,6 +2,7 @@ namespace Yession.Domain.Chat
 
 open Yession.Domain
 open Yession.Domain.Agent
+open Yession.Domain.Prs
 
 // When the session compacts its conversation: the compaction's POLICY, and only that.
 // `Compaction` is the mechanism it is handed to (what an account covers, what a turn is sent,
@@ -10,7 +11,8 @@ open Yession.Domain.Agent
 
 /// The compaction policy that this product runs.
 ///
-/// It has the shape of `AutoChapters`, and it shares nothing with it. Where a chapter opens is
+/// It has the shape of `AutoChapters`, and it shares nothing with it. Both read what became of
+/// a pull request today, each with its own rule for it. Where a chapter opens is
 /// a question about a person who reads the conversation. When to compact is a question about
 /// what a turn is sent. The two can change apart.
 module AutoCompaction =
@@ -61,6 +63,68 @@ module AutoCompaction =
         if failures < 2 then System.TimeSpan.Zero
         else System.TimeSpan.FromMinutes (min 240.0 (5.0 * (2.0 ** float (failures - 2))))
 
+    /// The least that a seal covers. On two long sessions of one machine, replayed by size, a
+    /// seal at every point wrote from 3 to 10 times as many accounts as this does, and it took
+    /// about 2,000 tokens off what the median turn was sent.
+    let [<Literal>] private SealsOver = 8000
+
+    /// What an act says of a pull request that matters here.
+    [<RequireQualifiedAccess>]
+    type private Step =
+        | Opened of PrRef
+        /// The session will hear what comes of it, and it is open.
+        | Followed of PrRef
+        /// It landed, or somebody closed it, or the session stopped watching it and will not
+        /// hear what comes of it.
+        | Left of PrRef
+
+    let rec private stepOf (act: Act) : Step option =
+        match act with
+        | Act.Noticed (_, inner) -> stepOf inner
+        | Act.PrCreated p -> Some (Step.Opened p.Pr)
+        | Act.PrWatched p when (PrWatched.initial p).State = PrOpen -> Some (Step.Followed (PrWatched.pr p))
+        | Act.PrUnwatched p -> Some (Step.Left p.Pr)
+        | Act.PrTransitioned p ->
+            match p.Transition with
+            | PrTransition.Merged
+            | PrTransition.Closed -> Some (Step.Left p.Pr)
+            | PrTransition.Reopened -> Some (Step.Followed p.Pr)
+            | _ -> None
+        | _ -> None
+
+    let private actOf (item: ConversationItem) : Act option =
+        match item.Content with
+        | ItemContent.Act act -> Some act
+        | ItemContent.Message _
+        | ItemContent.Stopped _ -> None
+
+    /// A seal point is a pull request that the session opened while it had no other in flight.
+    /// The work that led to it is done and is described, and what comes next is a wait: for
+    /// the checks, for a review, for the merge.
+    ///
+    /// With two in flight, the session works on both by turns. The work between two openings
+    /// is then a part of each, and an account of it would close neither. So there is no seal
+    /// point while more than one is in flight, and an opening beside another is not one.
+    ///
+    /// In flight is a pull request that this session opened, that is open, and that the
+    /// session watches. One that nobody watches has no end in the log, so to count it would
+    /// be to seal nothing for the rest of the session. And one that somebody else opened is
+    /// not work that this conversation holds.
+    let private sealPoints (items: ConversationItem list) : MessageId list =
+        let _, inFlight, points =
+            items
+            |> List.fold
+                (fun (own, inFlight, points) item ->
+                    match actOf item |> Option.bind stepOf with
+                    | Some (Step.Opened pr) ->
+                        Set.add pr own, inFlight, (if Set.isEmpty inFlight then item.MessageId :: points else points)
+                    | Some (Step.Followed pr) when Set.contains pr own -> own, Set.add pr inFlight, points
+                    | Some (Step.Left pr) -> own, Set.remove pr inFlight, points
+                    | Some (Step.Followed _)
+                    | None -> own, inFlight, points)
+                (Set.empty, Set.empty, [])
+        if Set.count inFlight > 1 then [] else List.rev points
+
     /// A cut falls before something that a PERSON said. What a turn is sent then starts with
     /// a person's words and holds each exchange whole: the request, the work and the answer.
     let policy : CompactionPolicy =
@@ -68,4 +132,6 @@ module AutoCompaction =
           CompactionPolicy.Keep = 10000
           CompactionPolicy.Reads = reads
           CompactionPolicy.CutsBefore = fun _ item -> ConversationItem.personal item
+          CompactionPolicy.SealPoints = sealPoints
+          CompactionPolicy.SealsOver = SealsOver
           CompactionPolicy.RetryAfter = retryAfter }
