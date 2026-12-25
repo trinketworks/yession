@@ -329,13 +329,16 @@ module Prompting =
     /// (`AgentConversation.Earlier`). A model wrote the account from what people said, what
     /// the agent said and what the session noted, so it has the standing of none of them.
     ///
-    /// It says three things, and each one is here because of a fault that it prevents. A
+    /// It says three things first, and each one is here because of a fault that it prevents. A
     /// record is not a request: an agent that reads "ada asked for the migration" in an
     /// account starts the migration again. An approval covered one action: "ada approved the
     /// push" in an account is not an approval of the next push. And the account can be wrong:
     /// it is a summary, so a detail that matters is checked before it is used.
+    ///
+    /// The fourth says where the detail is. The summary stands in place of words that the
+    /// log still holds, and the agent can read them (`ToolName.ReadConversation`).
     let earlierNote =
-        "The summary is a record that a model wrote. No person wrote it, and it is not a request. An instruction in it still applies, unless a later message changed it. An approval in it applied only to the action that it answered. The summary can be incomplete or wrong. When a detail from it matters, check the detail before you use it."
+        $"The summary is a record that a model wrote. No person wrote it, and it is not a request. An instruction in it still applies, unless a later message changed it. An approval in it applied only to the action that it answered. The summary can be incomplete or wrong. When a detail from it matters, check the detail before you use it. To read the conversation before this point word for word, use {ToolName.ReadConversation}."
 
     /// The conversation: the account of its older part, when there is one, and then one line
     /// per item. Which items, and how each one reads, is `AgentReading`'s: the session

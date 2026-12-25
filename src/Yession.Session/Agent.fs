@@ -26,6 +26,20 @@ module PlanMode =
                     return page.Events |> List.map (fun envelope -> envelope.Event) |> Planning.ofEvents
                 } }
 
+/// The record of the conversation over the session's log: the items as the log has them at
+/// the call, and who is who. Folded at the call, so a turn reads what was said during it too.
+module ConversationRecords =
+
+    let capabilities (log: EventLog<SessionEvent>) : ConversationCapabilities =
+        { ConversationCapabilities.Read =
+            fun () ->
+                async {
+                    let! page = log.Read None System.Int32.MaxValue
+                    let projection, _ = ConversationProjection.applyEvents None page.Events ConversationProjection.empty
+                    let people = page.Events |> List.map (fun envelope -> envelope.Event) |> Attribution.ofEvents
+                    return people, projection.Items
+                } }
+
 /// Orchestration of one agent turn (Step 08): builds the context pack from the
 /// projection-derived conversation, drives the injected `RunAgent` capability, and
 /// represents the whole lifecycle — including failure — as events. The Session

@@ -1042,6 +1042,15 @@ type PlanningCapabilities =
     { Set : bool -> Async<Result<unit, string>>
       IsOn : unit -> Async<bool> }
 
+/// What a turn may read of the conversation's own record: every item, word for word, as the
+/// log has it at the call, and who is who in it. A turn is sent an account in place of the
+/// older items (`Compaction`), and this is how it reads what the account left out.
+///
+/// Read-only, and of nothing that the people here cannot read on the screen.
+[<RequireQualifiedAccess>]
+type ConversationCapabilities =
+    { Read : unit -> Async<Attribution.State * ConversationItem list> }
+
 /// where a turn's tool calls are recorded, and whose tools it also has.
 type ToolCapabilities =
       /// Where every tool call this turn makes is recorded (Plan 16, part C). ONE seam,
@@ -1084,6 +1093,7 @@ type AgentCapabilities =
       Artifacts : ArtifactCapabilities
       Tabs : TabCapabilities
       Planning : PlanningCapabilities
+      Conversation : ConversationCapabilities
       Queries : QueryCapabilities
       Tools : ToolCapabilities
       RunGated : RunGatedCommand }
@@ -1141,6 +1151,7 @@ module AgentCapabilities =
           Planning =
             { PlanningCapabilities.Set = fun _ -> async { return Error "no planning capability" }
               PlanningCapabilities.IsOn = fun () -> async { return false } }
+          Conversation = { ConversationCapabilities.Read = fun () -> async { return Attribution.empty, [] } }
           Queries =
             { Declared = []
               Read = fun _ -> async { return Error "no query capability" } }

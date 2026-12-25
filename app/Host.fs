@@ -804,6 +804,7 @@ let startFull
               // Bound where the log is (`Commands.bindFor`), like the artifacts beside it.
               Tabs = AgentCapabilities.none.Tabs
               Planning = PlanMode.capabilities log
+              Conversation = ConversationRecords.capabilities log
               Tools =
                 { Record = toolUseLogFor turnId
                   // Snapshotted HERE, which is what makes a turn's tool list stable: a set

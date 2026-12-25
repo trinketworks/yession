@@ -67,6 +67,10 @@ module AgentTools =
         let EnterPlanMode = "enter_plan_mode"
         [<Literal>]
         let ExitPlanMode = "exit_plan_mode"
+        /// Named by the prompt, where a turn is told that an account stands in place of the
+        /// older conversation (`Prompting.earlierNote`).
+        [<Literal>]
+        let ReadConversation = "read_conversation"
         /// Contributed by `app/GitHubPrs.fs`, and named here because plan mode refuses them
         /// (`PlanGate`).
         [<Literal>]
@@ -1280,7 +1284,31 @@ module AgentTools =
                           match! capabilities.Planning.Set false with
                           | Ok () -> return Ok (ToolAnswer.text "Plan mode is off. You can change files and pull requests again. Do the work that the plan says.")
                           | Error reason -> return Ok (ToolAnswer.text (sprintf "could not end plan mode: %s" reason))
-                  }) ]
+                  })
+
+          // The record behind the account (`ConversationRecord`). A turn is sent a summary
+          // of the older conversation, and a summary loses detail: this is how the agent
+          // gets the exact words back. Read from the log at the call, so nothing here can
+          // differ from what people see.
+          tool
+              ToolName.ReadConversation
+              "Read the conversation of this session word for word, from its record. Use it when the summary of the earlier conversation does not have a detail that you need: the exact words of a person, a path, a command, an error. With no arguments, it answers the newest items. Each item has a number. To read earlier items, give the number in `before`. The record holds what people and you said, and what the session noted. It does not hold tool results or terminal output."
+              (toolArgs {
+                  let! search = ToolArgs.textOption "search" "words to find. Only the items that hold these words are answered. Case does not matter"
+                  and! before = ToolArgs.integerOption "before" "the number of an item, from an earlier answer. Only the items before it are answered"
+                  return search, before
+               })
+              (fun (search, before) ->
+                  ok (
+                      async {
+                          let! people, items = capabilities.Conversation.Read ()
+                          return
+                              Yession.Domain.Chat.ConversationRecord.read
+                                  people
+                                  items
+                                  { Search = search; Before = before |> Option.map int64 }
+                      }
+                  )) ]
 
     /// The session's QUERIES (Plan 15), generated from the registry rather than written out
     /// one by one: declaring a query is what puts it in front of the agent, and in front of
