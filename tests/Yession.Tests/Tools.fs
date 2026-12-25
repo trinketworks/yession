@@ -1636,6 +1636,12 @@ let private conversationTests =
                 let! answer = answerTo """{"before":8}"""
                 Expect.isFalse (answer.Contains "the tests passed") "the item named, and what follows it, stay out"
             }
+
+        testCaseAsync "it answers one item whole when it is given the number of one" <|
+            async {
+                let! answer = answerTo """{"item":3}"""
+                Expect.equal answer "Item #3, whole:\nagent: the staging database is db-7" "that item and no other"
+            }
     ]
 
 let tests = testList "Tools" [ registryTests; sessionTests; fileTests; artifactReadTests; editTests; planTests; conversationTests; searchTests; auditTests ]

@@ -1110,8 +1110,9 @@ After the fixes land, one pass rewrites it to what still reproduces.
   than the budget of `CompactionPolicy.standard`, the session writes an account of its older part
   before the turn starts, and the turn is sent the account and the items after it (`Compaction`,
   `Compactor`). The log keeps every word. What is missing:
-  - No cut falls inside an exchange. One exchange that is over the budget is sent whole, and so
-    is one very long message.
+  - No cut falls inside an exchange. One exchange that is over the budget is sent whole. One
+    item is sent with at most 8,000 characters of it (`AgentReading.line`), and the agent reads
+    the rest from the record.
   - The measure is an estimate (four characters to a token), not the provider's count.
   - A compaction runs when a turn ends, on the creator's credential, and when a turn starts
     over the budget, on that person's credential (that turn waits for it).
@@ -1119,8 +1120,8 @@ After the fixes land, one pass rewrites it to what still reproduces.
     what the account must keep. Nothing in the composer offers the command, and the cut is
     always just before that message: a person cannot choose where.
   - The agent reads what an account covers with `read_conversation`: the conversation's items,
-    by search or page by page. It cannot read the tool results or the terminal output of an
-    earlier turn that way, and one item longer than an answer is cut.
+    by search, page by page, or one item whole. It cannot read the tool results or the terminal
+    output of an earlier turn that way.
   - The work of an earlier turn (its tool calls and commands) reaches an account only through
     what the agent said about it.
   - Each account is written from the account before it, so a detail can wear away over many

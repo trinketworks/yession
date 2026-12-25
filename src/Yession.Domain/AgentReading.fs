@@ -77,16 +77,45 @@ module AgentReading =
         | Streaming, _
         | Failed, _ -> false
 
-    /// One item as its line. `said`, never `Body`: an act note's body is its headline, and a
-    /// transcript built from headlines would tell the agent a sandbox started without telling
-    /// it whose credential went in.
-    let line (people: Attribution.State) (item: ConversationItem) : string =
+    /// One item, WHOLE, as its line. `said`, never `Body`: an act note's body is its headline,
+    /// and a transcript built from headlines would tell the agent a sandbox started without
+    /// telling it whose credential went in.
+    let whole (people: Attribution.State) (item: ConversationItem) : string =
         let said = sprintf "%s: %s" (label people item.Author) (ConversationItem.said item)
         match item.Status with
         | Running -> said + " (still under way)"
         | Complete
         | Streaming
         | Failed -> said
+
+    /// The most characters of ONE item that a turn is sent: about 2,000 tokens. A pasted log
+    /// or a very long answer is sent again at every turn while it is in the conversation, and
+    /// no compaction cuts inside an exchange, so one such item could be most of the budget.
+    [<Literal>]
+    let ItemChars = 8000
+
+    /// One item as the line a turn is SENT: whole, unless it is longer than `ItemChars`. Then
+    /// its start and its end are sent, on each side of a mark that says how much is left out
+    /// and how to read it. The start says what the item is and the end says where it came
+    /// to, and the record still has all of it (`ConversationRecord`).
+    ///
+    /// The mark names the item by its place in the log, which is the item's own and so is the
+    /// same in every turn.
+    let line (people: Attribution.State) (item: ConversationItem) : string =
+        let said = whole people item
+        if said.Length <= ItemChars then said
+        else
+            let start = ItemChars * 3 / 4
+            let finish = ItemChars - start
+            String.concat
+                "\n"
+                [ said.Substring (0, start)
+                  sprintf
+                      "[%d characters of this item are left out here. To read the whole item, use %s with item = %d.]"
+                      (said.Length - ItemChars)
+                      Yession.Domain.Tools.SessionTool.ReadConversation
+                      (EventOffset.value item.Offset)
+                  said.Substring (said.Length - finish) ]
 
     /// The lines a turn is told, oldest first.
     let lines (people: Attribution.State) (items: ConversationItem list) : string list =
@@ -99,12 +128,15 @@ module AgentReading =
 /// What the agent asks of the RECORD of the conversation (`read_conversation`): its items word
 /// for word, as the log has them. A turn is sent an account in place of the older ones
 /// (`Compaction`), and an account loses detail. The record is where the detail still is.
+[<RequireQualifiedAccess>]
 type ConversationQuery =
-    { /// Words to find. Only the items that hold them are answered. Case does not matter.
-      Search : string option
-      /// Answer only the items before this place in the log, which an earlier answer gave.
-      /// `None` starts at the newest item.
-      Before : int64 option }
+    /// The newest items that fit in one answer. `search` is words to find: only the items
+    /// that hold them are answered, and case does not matter. `before` is a place in the
+    /// log, which an earlier answer gave: only the items before it are answered.
+    | Items of search: string option * before: int64 option
+    /// One item, whole, by its place in the log. An item longer than one answer comes in
+    /// parts, and `part` says which, from 1.
+    | Item of place: int64 * part: int
 
 module ConversationRecord =
 
@@ -113,40 +145,41 @@ module ConversationRecord =
     [<Literal>]
     let AnswerChars = 24000
 
-    /// One item as the record answers it: its place in the log, and then the line a turn
-    /// reads for it. The place is the item's own, so it is the same in every answer, and it
-    /// is what the next question names (`ConversationQuery.Before`).
+    let private placeOf (item: ConversationItem) : int64 = EventOffset.value item.Offset
+
+    /// One item as a list of items answers it: its place in the log, and then its line,
+    /// whole. The place is the item's own, so it is the same in every answer, and it is what
+    /// the next question names.
     ///
-    /// An item longer than a whole answer is cut, and says how much is missing.
+    /// An item longer than a whole answer is cut, and says how to read all of it.
     let private entry (people: Attribution.State) (item: ConversationItem) : string =
-        let said = sprintf "#%d %s" (EventOffset.value item.Offset) (AgentReading.line people item)
+        let said = sprintf "#%d %s" (placeOf item) (AgentReading.whole people item)
         if said.Length <= AnswerChars then said
         else
             sprintf
-                "%s\n[This item goes on for %d more characters. They are not shown.]"
+                "%s\n[This item goes on for %d more characters. To read all of it, ask with item = %d.]"
                 (said.Substring (0, AnswerChars))
                 (said.Length - AnswerChars)
+                (placeOf item)
 
-    /// The answer to a question, as the text the agent reads. `items` is the whole
-    /// conversation, oldest first.
-    ///
-    /// Only what a turn can be told is here (`AgentReading.reads`): the record is the
-    /// conversation in full, not a second view with more in it. The newest items that fit
-    /// are answered, oldest first, and the answer says where to go on when there are more.
-    let read (people: Attribution.State) (items: ConversationItem list) (query: ConversationQuery) : string =
+    let private items
+        (people: Attribution.State)
+        (readable: ConversationItem list)
+        (search: string option)
+        (before: int64 option)
+        : string =
         let inReach =
-            items
-            |> List.filter AgentReading.reads
+            readable
             |> List.filter (fun item ->
-                match query.Before with
-                | Some before -> EventOffset.value item.Offset < before
+                match before with
+                | Some place -> placeOf item < place
                 | None -> true)
         let wanted =
-            match query.Search with
+            match search with
             | Some words ->
                 inReach
                 |> List.filter (fun item ->
-                    (AgentReading.line people item).IndexOf (words, StringComparison.OrdinalIgnoreCase) >= 0)
+                    (AgentReading.whole people item).IndexOf (words, StringComparison.OrdinalIgnoreCase) >= 0)
             | None -> inReach
         // Newest first while it is decided what fits. The newest item is always answered.
         let rec fit (room: int) (taken: (ConversationItem * string) list) (rest: ConversationItem list) =
@@ -158,15 +191,15 @@ module ConversationRecord =
                 else taken, rest
         let answered, earlier = fit AnswerChars [] (List.rev wanted)
         let reach =
-            match query.Before with
-            | Some before -> sprintf " before #%d" before
+            match before with
+            | Some place -> sprintf " before #%d" place
             | None -> ""
-        match answered, query.Search with
+        match answered, search with
         | [], Some words -> sprintf "No item of the conversation%s holds \"%s\"." reach words
         | [], None -> sprintf "The conversation has no item%s." reach
         | (oldest, _) :: _, _ ->
             let heading =
-                match query.Search with
+                match search with
                 | Some words -> sprintf "The items of the conversation%s that hold \"%s\", word for word, oldest first." reach words
                 | None -> sprintf "The items of the conversation%s, word for word, oldest first." reach
             let goOn =
@@ -176,9 +209,37 @@ module ConversationRecord =
                     [ sprintf
                           "%d earlier items are not shown. To read them, ask again with before = %d."
                           (List.length earlier)
-                          (EventOffset.value oldest.Offset) ]
+                          (placeOf oldest) ]
             String.concat
                 "\n"
                 ([ heading; "The number before each item is its place in the record." ]
                  @ goOn
                  @ (answered |> List.map snd))
+
+    let private item (people: Attribution.State) (readable: ConversationItem list) (place: int64) (part: int) : string =
+        match readable |> List.tryFind (fun candidate -> placeOf candidate = place) with
+        | None -> sprintf "The conversation has no item #%d." place
+        | Some found ->
+            let said = AgentReading.whole people found
+            let parts = max 1 ((said.Length + AnswerChars - 1) / AnswerChars)
+            if part < 1 || part > parts then
+                sprintf "Item #%d has %d %s. There is no part %d." place parts (if parts = 1 then "part" else "parts") part
+            else
+                let from = (part - 1) * AnswerChars
+                let text = said.Substring (from, min AnswerChars (said.Length - from))
+                if parts = 1 then sprintf "Item #%d, whole:\n%s" place text
+                elif part < parts then
+                    sprintf "Item #%d, part %d of %d. To read the next part, ask again with part = %d.\n%s" place part parts (part + 1) text
+                else sprintf "Item #%d, part %d of %d, the last.\n%s" place part parts text
+
+    /// The answer to a question, as the text the agent reads. `conversation` is the whole
+    /// conversation, oldest first.
+    ///
+    /// Only what a turn can be told is here (`AgentReading.reads`): the record is the
+    /// conversation in full, not a second view with more in it. A list of items answers the
+    /// newest that fit, oldest first, and says where to go on when there are more.
+    let read (people: Attribution.State) (conversation: ConversationItem list) (query: ConversationQuery) : string =
+        let readable = conversation |> List.filter AgentReading.reads
+        match query with
+        | ConversationQuery.Items (search, before) -> items people readable search before
+        | ConversationQuery.Item (place, part) -> item people readable place part

@@ -70,7 +70,7 @@ module AgentTools =
         /// Named by the prompt, where a turn is told that an account stands in place of the
         /// older conversation (`Prompting.earlierNote`).
         [<Literal>]
-        let ReadConversation = "read_conversation"
+        let ReadConversation = SessionTool.ReadConversation
         /// Contributed by `app/GitHubPrs.fs`, and named here because plan mode refuses them
         /// (`PlanGate`).
         [<Literal>]
@@ -1292,21 +1292,23 @@ module AgentTools =
           // differ from what people see.
           tool
               ToolName.ReadConversation
-              "Read the conversation of this session word for word, from its record. Use it when the summary of the earlier conversation does not have a detail that you need: the exact words of a person, a path, a command, an error. With no arguments, it answers the newest items. Each item has a number. To read earlier items, give the number in `before`. The record holds what people and you said, and what the session noted. It does not hold tool results or terminal output."
+              "Read the conversation of this session word for word, from its record. Use it when the summary of the earlier conversation does not have a detail that you need: the exact words of a person, a path, a command, an error. Use it also to read an item that was sent to you with a part left out. With no arguments, it answers the newest items. Each item has a number. To read earlier items, give the number in `before`. To read one item whole, give its number in `item`. The record holds what people and you said, and what the session noted. It does not hold tool results or terminal output."
               (toolArgs {
                   let! search = ToolArgs.textOption "search" "words to find. Only the items that hold these words are answered. Case does not matter"
                   and! before = ToolArgs.integerOption "before" "the number of an item, from an earlier answer. Only the items before it are answered"
-                  return search, before
+                  and! item = ToolArgs.integerOption "item" "the number of one item. The whole item is answered, and `search` and `before` are not used"
+                  and! part = ToolArgs.integerOption "part" "which part of a long item, from 1. Use it with `item`, when an answer says that the item has more parts"
+                  return search, before, item, part
                })
-              (fun (search, before) ->
+              (fun (search, before, item, part) ->
                   ok (
                       async {
-                          let! people, items = capabilities.Conversation.Read ()
-                          return
-                              Yession.Domain.Chat.ConversationRecord.read
-                                  people
-                                  items
-                                  { Search = search; Before = before |> Option.map int64 }
+                          let! people, conversation = capabilities.Conversation.Read ()
+                          let query =
+                              match item with
+                              | Some place -> Yession.Domain.Chat.ConversationQuery.Item (int64 place, part |> Option.defaultValue 1)
+                              | None -> Yession.Domain.Chat.ConversationQuery.Items (search, before |> Option.map int64)
+                          return Yession.Domain.Chat.ConversationRecord.read people conversation query
                       }
                   )) ]
 
