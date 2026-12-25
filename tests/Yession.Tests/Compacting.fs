@@ -71,7 +71,7 @@ let private covered (planned: CompactionPlan option) : MessageId list option =
 let private ids (ns: int64 list) = ns |> List.map messageId
 
 let private accountThrough (n: int64) : CompactionState =
-    { Compaction.none with Earlier = Some { Summary = "an account"; Through = offset n } }
+    { Compaction.none with Earlier = [ { Summary = "an account"; After = None; Through = offset n } ] }
 
 let private planTests =
     testList "Which compaction a policy asks for" [
@@ -228,7 +228,7 @@ let private readsTests =
         // The account in force is read with the rest, so it takes its part of the room.
         testCase "the account in force counts in what a model reads" <| fun () ->
             let standing =
-                { Compaction.none with Earlier = Some { Summary = String.replicate 32 "s"; Through = offset 2L } }
+                { Compaction.none with Earlier = [ { Summary = String.replicate 32 "s"; After = None; Through = offset 2L } ] }
             Expect.equal
                 (planReading 17 standing)
                 (Some (ids [ 3L; 4L ]))
@@ -271,8 +271,18 @@ let private waitTests =
 let private started (n: int64) (through: int64) =
     ConversationCompactionStarted { MessageId = messageId n; Through = offset through; CausedBy = None }
 
+/// An account of the stretch after `from`, or of the conversation from its start.
+let private compactedFrom (n: int64) (from: int64 option) (through: int64) (summary: string) =
+    ConversationCompacted
+        { MessageId = messageId n
+          After = from |> Option.map offset
+          Through = offset through
+          Summary = summary
+          TokensBefore = 24
+          TokensAfter = 12 }
+
 let private compacted (n: int64) (through: int64) (summary: string) =
-    ConversationCompacted { MessageId = messageId n; Through = offset through; Summary = summary; TokensBefore = 24; TokensAfter = 12 }
+    compactedFrom n None through summary
 
 let private failed (n: int64) = ConversationCompactionFailed { MessageId = messageId n; Reason = "overloaded" }
 
@@ -284,11 +294,29 @@ let private stateTests =
     testList "Where a compaction stands" [
         testCase "the account in force is the one that the last compaction wrote" <| fun () ->
             let state = after [ compacted 10L 2L "first"; compacted 20L 4L "second" ]
-            Expect.equal (state.Earlier |> Option.map (fun e -> e.Summary)) (Some "second") "each account covers the one before it"
+            Expect.equal (state.Earlier |> List.map (fun e -> e.Summary)) [ "second" ] "an account from the start covers the one before it"
+
+        // The ledger: an account of a stretch in the middle stands beside the ones around it.
+        testCase "an account of a later stretch leaves the one before it in force" <| fun () ->
+            let state = after [ compacted 10L 2L "first"; compactedFrom 20L (Some 2L) 4L "second" ]
+            Expect.equal (state.Earlier |> List.map (fun e -> e.Summary)) [ "first"; "second" ] "oldest first, and neither is written again"
+
+        testCase "an account takes the place of every account inside its own stretch" <| fun () ->
+            let state =
+                after
+                    [ compacted 10L 2L "first"
+                      compactedFrom 20L (Some 2L) 4L "second"
+                      compactedFrom 30L (Some 4L) 6L "third"
+                      compactedFrom 40L (Some 2L) 6L "second and third" ]
+            Expect.equal (state.Earlier |> List.map (fun e -> e.Summary)) [ "first"; "second and third" ] "nothing is told twice"
+
+        testCase "an account from the start takes the place of all that came before" <| fun () ->
+            let state = after [ compacted 10L 2L "first"; compactedFrom 20L (Some 2L) 4L "second"; compacted 30L 6L "all of it" ]
+            Expect.equal (state.Earlier |> List.map (fun e -> e.Summary)) [ "all of it" ] "one account of the whole"
 
         testCase "a compaction that failed leaves the account before it in force" <| fun () ->
             let state = after [ compacted 10L 2L "first"; started 20L 4L; failed 20L ]
-            Expect.equal (state.Earlier |> Option.map (fun e -> e.Summary)) (Some "first") "nothing took its place"
+            Expect.equal (state.Earlier |> List.map (fun e -> e.Summary)) [ "first" ] "nothing took its place"
 
         testCase "a compaction that started and did not end is running" <| fun () ->
             Expect.equal (after [ started 10L 2L ]).Running (Some (messageId 10L)) "the note that it opened"
@@ -334,6 +362,13 @@ let private stateTests =
                 (ids [ 3L; 4L; 5L; 6L ])
                 "the first exchange is told as the account"
 
+        testCase "a turn is sent the items that no account covers" <| fun () ->
+            let state = after [ compacted 10L 2L "first"; compactedFrom 20L (Some 2L) 4L "second" ]
+            Expect.equal
+                ((Compaction.sent state three).Recent |> List.map (fun i -> i.MessageId))
+                (ids [ 5L; 6L ])
+                "two exchanges are told as accounts"
+
         testCase "with no account, a turn is sent every item" <| fun () ->
             Expect.equal (Compaction.sent Compaction.none three) (AgentConversation.ofItems three) "the whole conversation"
 
@@ -343,6 +378,13 @@ let private stateTests =
                 (AgentConversation.tokens Attribution.empty sent)
                 (TokenEstimate.ofText "an account" + 16)
                 "the account, and four items of four tokens"
+
+        testCase "each account in force costs a turn its own text" <| fun () ->
+            let sent = Compaction.sent (after [ compacted 10L 2L "an account"; compactedFrom 20L (Some 2L) 6L "another account" ]) three
+            Expect.equal
+                (AgentConversation.tokens Attribution.empty sent)
+                (TokenEstimate.ofText "an account" + TokenEstimate.ofText "another account")
+                "both are sent"
     ]
 
 let private shapedTests =
@@ -360,22 +402,35 @@ let private shapedTests =
             Expect.isNone (Compaction.shaped "<summary>  </summary>") "there is nothing to send a turn"
     ]
 
+/// A plan to write an account of these items, from these accounts.
+let private planOf (from: EarlierConversation list) (covers: ConversationItem list) : CompactionPlan =
+    { After = None; Through = offset 9L; From = from; Covers = covers; TokensBefore = 24 }
+
 let private askTests =
     let covers = [ person 1L; agent 2L ]
     testList "What a model is asked for an account" [
         testCase "the ask is for an account" <| fun () ->
-            Expect.equal (Compaction.ask Attribution.empty None covers []).Kind SummaryKind.Account "not a name"
+            Expect.equal (Compaction.ask Attribution.empty (planOf [] covers) []).Kind SummaryKind.Account "not a name"
 
         testCase "the lines of the ask are the lines a turn reads" <| fun () ->
             Expect.equal
-                (Compaction.ask Attribution.empty None covers []).Lines
+                (Compaction.ask Attribution.empty (planOf [] covers) []).Lines
                 (AgentReading.lines Attribution.empty covers)
                 "the account is of the text that it stands in place of"
 
-        testCase "a later ask starts with the account in force" <| fun () ->
-            let earlier = { Summary = "ada asked for the migration"; Through = offset 0L }
-            let lines = (Compaction.ask Attribution.empty (Some earlier) covers []).Lines
-            Expect.stringContains (List.head lines) "ada asked for the migration" "the new account must carry it on"
+        testCase "a later ask starts with the accounts in force, oldest first" <| fun () ->
+            let earlier =
+                [ { Summary = "ada asked for the migration"; After = None; Through = offset 2L }
+                  { Summary = "the migration ran"; After = Some (offset 2L); Through = offset 4L } ]
+            let lines = (Compaction.ask Attribution.empty (planOf earlier [ person 5L; agent 6L ]) []).Lines
+            Expect.equal
+                (lines |> List.take 2 |> List.map (fun line -> line.Contains "ada asked for the migration", line.Contains "the migration ran"))
+                [ true, false; false, true ]
+                "the new account must carry both on, and the later one is correct"
+
+        testCase "the commands of an ask start after the last account that it is written from" <| fun () ->
+            let earlier = [ { Summary = "an account"; After = None; Through = offset 2L } ]
+            Expect.equal (Compaction.readsAfter (planOf earlier covers)) (Some (offset 2L)) "the account says how the ones before it ended"
 
         testCase "the note of a compaction is not read by a turn" <| fun () ->
             let note =
@@ -384,7 +439,7 @@ let private askTests =
                     Content =
                         ItemContent.Act (
                             Act.ConversationCompacted
-                                { MessageId = messageId 9L; Through = offset 2L; Summary = "an account"; TokensBefore = 24; TokensAfter = 12 }
+                                { MessageId = messageId 9L; After = None; Through = offset 2L; Summary = "an account"; TokensBefore = 24; TokensAfter = 12 }
                         ) }
             Expect.isFalse (AgentReading.reads note) "the turn is told the account itself"
     ]
@@ -461,7 +516,7 @@ let private compactorTests =
             async {
                 let! log = compactWith (Some (fun _ -> async { return Ok "<summary>ada asked twice</summary>" }))
                 let! state = stateOf log
-                Expect.equal (state.Earlier |> Option.map (fun e -> e.Summary)) (Some "ada asked twice") "what later turns are sent"
+                Expect.equal (state.Earlier |> List.map (fun e -> e.Summary)) [ "ada asked twice" ] "what later turns are sent"
             }
 
         testCaseAsync "the model is asked about the lines that the account will cover" <|
@@ -499,7 +554,7 @@ let private compactorTests =
             async {
                 let! log = compactWith (Some (fun _ -> async { return Error "overloaded" }))
                 let! state = stateOf log
-                Expect.isNone state.Earlier "turns are sent what they were sent before"
+                Expect.isEmpty state.Earlier "turns are sent what they were sent before"
             }
 
         testCaseAsync "a conversation inside its budget asks no model" <|
@@ -615,7 +670,7 @@ let private sessionTests =
                 let! compactor, log = compactorOver (Some (answering "written while idle"))
                 compactor.TurnChanged false
                 let! state = stateOf log
-                Expect.equal (state.Earlier |> Option.map (fun e -> e.Summary)) (Some "written while idle") "ready before the next person speaks"
+                Expect.equal (state.Earlier |> List.map (fun e -> e.Summary)) [ "written while idle" ] "ready before the next person speaks"
             }
 
         testCaseAsync "a turn that takes the slot starts no compaction" <|
@@ -688,7 +743,7 @@ let private sessionTests =
                 let! _ = beforeTurn compactor log (answering "the turn's own")
                 openGate ()
                 let! state = stateOf log
-                Expect.equal (state.Earlier |> Option.map (fun e -> e.Summary)) (Some "the turn's own") "its credential can work where the other did not"
+                Expect.equal (state.Earlier |> List.map (fun e -> e.Summary)) [ "the turn's own" ] "its credential can work where the other did not"
             }
 
         testCaseAsync "a session that waits after a failure asks no model when a turn ends" <|
@@ -953,7 +1008,7 @@ let private commandTests =
 
         testCase "the ask holds each command among the lines, where it happened" <| fun () ->
             let covers = [ person 1L; agent 4L ]
-            let lines = (Compaction.ask Attribution.empty None covers [ offset 2L, "[work] agent ran: npm test (exit 1)" ]).Lines
+            let lines = (Compaction.ask Attribution.empty (planOf [] covers) [ offset 2L, "[work] agent ran: npm test (exit 1)" ]).Lines
             Expect.equal
                 lines
                 [ AgentReading.line Attribution.empty (person 1L)
@@ -990,7 +1045,10 @@ let private promptTests =
               People = Attribution.empty
               OwnConnections = []
               Planning = false }).Turn
-    let withAccount = turnOf { Earlier = Some { Summary = "ada asked for the migration"; Through = offset 4L }; Recent = [ asked ] }
+    let first : EarlierConversation = { Summary = "ada asked for the migration"; After = None; Through = offset 2L }
+    let second : EarlierConversation = { Summary = "the migration ran"; After = Some (offset 2L); Through = offset 4L }
+    let withAccount = turnOf { Earlier = [ first ]; Recent = [ asked ] }
+    let withTwo = turnOf { Earlier = [ first; second ]; Recent = [ asked ] }
     testList "What a turn is told of a compacted conversation" [
         testCase "a turn is told the account" <| fun () ->
             Expect.stringContains withAccount "ada asked for the migration" "in place of the lines that it covers"
@@ -1005,6 +1063,17 @@ let private promptTests =
 
         testCase "a turn is told how to read what the account stands in place of" <| fun () ->
             Expect.stringContains withAccount AgentTools.ToolName.ReadConversation "the words are still in the record"
+
+        testCase "a turn is told every account, in the order that it happened" <| fun () ->
+            let first, second = withTwo.IndexOf first.Summary, withTwo.IndexOf second.Summary
+            Expect.isTrue (first >= 0 && first < second) "the older one first"
+
+        // One says that a thing is not done, and the next one that it is.
+        testCase "a turn with several accounts is told which one is correct where they do not agree" <| fun () ->
+            Expect.stringContains withTwo Prompting.partsNote "the later one"
+
+        testCase "a turn with one account is told nothing about parts" <| fun () ->
+            Expect.isFalse (withAccount.Contains Prompting.partsNote) "there is one part"
 
         testCase "a turn with no account is told nothing about one" <| fun () ->
             Expect.isFalse ((turnOf (AgentConversation.ofItems [ asked ])).Contains Prompting.earlierNote) "there is no summary to explain"

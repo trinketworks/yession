@@ -2236,6 +2236,7 @@ let private uiChecklistTests =
                     ItemContent.Act (
                         Act.ConversationCompacted
                             { MessageId = noteId
+                              After = None
                               Through = EventOffset.create 1L |> expect
                               Summary = account
                               TokensBefore = 41000

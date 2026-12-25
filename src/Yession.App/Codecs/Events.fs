@@ -121,6 +121,7 @@ module Events =
             fun (p: ConversationCompacted) ->
                 Encode.object
                     [ "messageId", Codec.messageId.Encode p.MessageId
+                      "after", Encode.option Codec.eventOffset.Encode p.After
                       "through", Codec.eventOffset.Encode p.Through
                       "summary", Encode.string p.Summary
                       "tokensBefore", Encode.int p.TokensBefore
@@ -128,6 +129,10 @@ module Events =
           Decode =
             Decode.object (fun get ->
                 { ConversationCompacted.MessageId = get.Required.Field "messageId" Codec.messageId.Decode
+                  // Optional in: an account written before a stretch could start in the
+                  // middle covers the conversation from its start, and none says that.
+                  ConversationCompacted.After =
+                    get.Optional.Field "after" (Decode.option Codec.eventOffset.Decode) |> Option.flatten
                   ConversationCompacted.Through = get.Required.Field "through" Codec.eventOffset.Decode
                   ConversationCompacted.Summary = get.Required.Field "summary" Decode.string
                   ConversationCompacted.TokensBefore = get.Required.Field "tokensBefore" Decode.int

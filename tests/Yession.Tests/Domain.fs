@@ -547,6 +547,7 @@ let private frameSerializationTests =
                       { MessageId = messageId; Through = EventOffset.create 12L |> expect; CausedBy = Some (Cause.Item messageId) }
                   ConversationCompacted
                       { MessageId = messageId
+                        After = Some (EventOffset.create 4L |> expect)
                         Through = EventOffset.create 12L |> expect
                         Summary = "1. Requests: ada asked for the migration."
                         TokensBefore = 41000
@@ -779,6 +780,22 @@ let private frameSerializationTests =
                       MessageId = MessageId.create "msg-legacy" |> expect
                       Antecedent = None })
                 "a line without antecedent decodes with Antecedent = None"
+
+        testCase "an account written before a stretch had a start covers the conversation from its start" <| fun () ->
+            // Every account was one of the whole conversation before it, so a log that says
+            // nothing of where an account starts means that and not "unknown".
+            let legacy =
+                """{"type":"conversationCompacted","payload":{"messageId":"msg-legacy","through":"12","summary":"an account","tokensBefore":24,"tokensAfter":12}}"""
+            Expect.equal
+                (Codec.fromString Events.sessionEvent legacy |> expect)
+                (ConversationCompacted
+                    { MessageId = MessageId.create "msg-legacy" |> expect
+                      After = None
+                      Through = EventOffset.create 12L |> expect
+                      Summary = "an account"
+                      TokensBefore = 24
+                      TokensAfter = 12 })
+                "a line with no start decodes with After = None"
 
         testCase "a turn started before wakes existed decodes to a message cause" <| fun () ->
             // Pre-Plan-20 turns carried only `triggeredByMessageId` — every one was

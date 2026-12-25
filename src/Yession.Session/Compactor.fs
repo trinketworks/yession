@@ -65,16 +65,16 @@ module Compactor =
                     let commands =
                         Yession.Domain.Terminals.Digest.ranBetween
                             (AgentReading.label people)
-                            (state.Earlier |> Option.map (fun earlier -> earlier.Through))
+                            (Compaction.readsAfter planned)
                             planned.Through
                             envelopes
-                    let! written = write (Compaction.ask people state.Earlier planned.Covers commands) |> Async.Catch
+                    let! written = write (Compaction.ask people planned commands) |> Async.Catch
                     let answer =
                         match written with
                         | Choice1Of2 answer -> answer
                         | Choice2Of2 error -> Error error.Message
                     let! _ =
-                        log.Append ActorRef.Session (Compaction.settle people messageId planned projection.Items answer)
+                        log.Append ActorRef.Session (Compaction.settle people messageId planned state projection.Items answer)
                     ()
         }
 
