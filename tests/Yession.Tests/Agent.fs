@@ -2023,6 +2023,18 @@ module private Stream =
     /// The one-model case, which is most turns.
     let answeredBy (model: string) : ResultMessage -> unit = ranOn [ model, 0, 0 ]
 
+    /// One model, and the context window the CLI held it to.
+    let ranWithin (window: int) (model: string) (result: ResultMessage) : unit =
+        result.modelUsage <-
+            jsOptions<ModelUsageMap> (fun byModel ->
+                byModel.[model] <-
+                    jsOptions<ModelUsage> (fun u ->
+                        u.inputTokens <- 0
+                        u.outputTokens <- 0
+                        u.cacheReadInputTokens <- 0
+                        u.cacheCreationInputTokens <- 0
+                        u.contextWindow <- window))
+
     /// Every message in order, then the ending — which is where a block the provider never
     /// closed is flushed, whichever ending it was.
     let private upTo
@@ -2704,6 +2716,28 @@ let private spendTests =
                 (spent.Models |> List.map (fun m -> m.Model, m.InputTokens, m.OutputTokens))
                 [ "claude-opus-5", 10, 1; "claude-haiku-4-5", 20, 2 ]
                 "both models, in the order the provider reported them, each with its own spend"
+
+        testCase "the window a model ran at is the one the runner reports" <| fun () ->
+            // The CLI's own table says how much a model holds, and a CLI older than a model
+            // says 200,000 of one that takes a million. Only the runner knows which it used.
+            let spent = Stream.spend [ Stream.ending "success" [ Stream.ranWithin 200000 "claude-fable-5-2" ] ]
+            Expect.equal
+                (spent.Models |> List.map (fun m -> m.Model, m.ContextWindow))
+                [ "claude-fable-5-2", Some 200000 ]
+                "the window beside the model it was for"
+
+        testCase "a runner that reports no window leaves the window unknown" <| fun () ->
+            let spent = Stream.spend [ Stream.ending "success" [ Stream.answeredBy "claude-opus-5" ] ]
+            Expect.equal
+                (spent.Models |> List.map (fun m -> m.ContextWindow))
+                [ None ]
+                "unknown, rather than a window of zero"
+
+        testCase "a window of zero is no window" <| fun () ->
+            // A model's window is never zero tokens, so a zero is a runner that had nothing
+            // to say, and a record of it would read as a model that holds nothing.
+            let spent = Stream.spend [ Stream.ending "success" [ Stream.ranWithin 0 "claude-opus-5" ] ]
+            Expect.equal (spent.Models |> List.map (fun m -> m.ContextWindow)) [ None ] "unknown"
 
         testCase "an ending naming no model leaves the model unknown" <| fun () ->
             let spent = Stream.spend [ Stream.ending "success" [] ]

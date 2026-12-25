@@ -379,6 +379,10 @@ let disabled : Emitter =
 /// actually gave: four parallel arrays under our own prefix, aligned with `...models` by
 /// index, so a collector can read what each model spent without a key per model id.
 ///
+/// The context window the runner held a model to goes out beside its spend, under our own
+/// prefix in both shapes: it is a reading of the runner's and no convention names it. It is
+/// what shows a model running at a smaller window than it takes.
+///
 /// A turn that reported no model at all gets neither. That is the honest reading of a
 /// provider that said nothing, and it is what the previous shape could not express — it kept
 /// whichever model an EARLIER ending had named, so a turn's last word about itself could be
@@ -388,7 +392,11 @@ let private modelAttributes (models: ModelSpend list) : (string * OpenTelemetry.
         OpenTelemetry.AttributeValue.Ints (models |> List.map spent |> Array.ofList)
     match models with
     | [] -> []
-    | [ only ] -> [ "gen_ai.response.model", OpenTelemetry.AttributeValue.String only.Model ]
+    | [ only ] ->
+        [ "gen_ai.response.model", OpenTelemetry.AttributeValue.String only.Model ]
+        @ (only.ContextWindow
+           |> Option.map (fun window -> "yession.agent.turn.context_window", OpenTelemetry.AttributeValue.Int window)
+           |> Option.toList)
     | several ->
         [ "yession.agent.turn.models",
           OpenTelemetry.AttributeValue.Strings (several |> List.map (fun m -> m.Model) |> Array.ofList)
@@ -396,6 +404,12 @@ let private modelAttributes (models: ModelSpend list) : (string * OpenTelemetry.
           "yession.agent.turn.models.output_tokens", counts (fun m -> m.OutputTokens)
           "yession.agent.turn.models.cache_read_input_tokens", counts (fun m -> m.CacheReadTokens)
           "yession.agent.turn.models.cache_creation_input_tokens", counts (fun m -> m.CacheCreationTokens) ]
+        // Aligned by index like the counts, so a model with no window must still hold a place.
+        // Zero holds it: no window is zero tokens, so it cannot be read as one. The array is
+        // left out when no model reported a window, as the single attribute is.
+        @ (if several |> List.exists (fun m -> m.ContextWindow.IsSome) then
+            [ "yession.agent.turn.models.context_window", counts (fun m -> m.ContextWindow |> Option.defaultValue 0) ]
+           else [])
 
 /// Build and emit one log record on `logger` for a completed turn. Attribute names follow
 /// the OTel GenAI conventions; the `cache_*` pair is an Anthropic extension. Identifiers

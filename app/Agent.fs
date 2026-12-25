@@ -259,6 +259,16 @@ module Turn =
     let private spent (read: ModelUsage -> int) (usage: ModelUsage) : int =
         if isNull usage then 0 else read usage
 
+    /// The window the runner held a model to. `None` for an entry that is null and for one
+    /// that names no window: the SDK types the field as required, but it is the CLI that
+    /// writes it, and an older one that wrote none must not read as a window of zero.
+    let private windowOf (usage: ModelUsage) : int option =
+        if isNull usage then None
+        else
+            match usage.contextWindow with
+            | window when window > 0 -> Some window
+            | _ -> None
+
     /// Which models ran, and what each spent. `modelUsage` is a MAP keyed by model id — keyed
     /// that way because a turn is usually one model and a fallback makes it two, so the
     /// provider will not promise one. EVERY key is reported, in the order it holds them; an
@@ -278,7 +288,8 @@ module Turn =
                   InputTokens = spent (fun u -> u.inputTokens) usage
                   OutputTokens = spent (fun u -> u.outputTokens) usage
                   CacheReadTokens = spent (fun u -> u.cacheReadInputTokens) usage
-                  CacheCreationTokens = spent (fun u -> u.cacheCreationInputTokens) usage })
+                  CacheCreationTokens = spent (fun u -> u.cacheCreationInputTokens) usage
+                  ContextWindow = windowOf usage })
             |> List.ofSeq
 
     /// The spend, read off an ending — both halves off the SAME ending, which is the whole of
@@ -569,7 +580,10 @@ let private spentTogether (first: AgentUsage) (second: AgentUsage) : AgentUsage 
               InputTokens = spends |> List.sumBy (fun spend -> spend.InputTokens)
               OutputTokens = spends |> List.sumBy (fun spend -> spend.OutputTokens)
               CacheReadTokens = spends |> List.sumBy (fun spend -> spend.CacheReadTokens)
-              CacheCreationTokens = spends |> List.sumBy (fun spend -> spend.CacheCreationTokens) })
+              CacheCreationTokens = spends |> List.sumBy (fun spend -> spend.CacheCreationTokens)
+              // A window is not a count, so it is not summed. The later attempt's reading
+              // stands, when it gave one.
+              ContextWindow = spends |> List.choose (fun spend -> spend.ContextWindow) |> List.tryLast })
     { InputTokens = first.InputTokens + second.InputTokens
       OutputTokens = first.OutputTokens + second.OutputTokens
       CacheReadTokens = first.CacheReadTokens + second.CacheReadTokens

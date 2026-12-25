@@ -196,7 +196,8 @@ let tests =
                             InputTokens = 123
                             OutputTokens = 45
                             CacheReadTokens = 6
-                            CacheCreationTokens = 7 } ] }
+                            CacheCreationTokens = 7
+                            ContextWindow = None } ] }
                 let emitter = Telemetry.createOtlp sessionId stub.Url (System.TimeSpan.FromSeconds 10.0)
 
                 // A turn-complete signal taken off the emit sink itself: it fires exactly when

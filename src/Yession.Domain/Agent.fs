@@ -165,7 +165,14 @@ type ModelSpend =
       InputTokens         : int
       OutputTokens        : int
       CacheReadTokens     : int
-      CacheCreationTokens : int }
+      CacheCreationTokens : int
+      /// How much one request to this model could hold on this turn, in tokens, as the RUNNER
+      /// had it: the size it compacts its own context against. It is the runner's reading and
+      /// not the provider's, and the two can differ. A runner that does not know a model's id
+      /// gives it the smallest window there is, so a model that takes a million tokens ran at
+      /// 200,000 and was compacted at about 170,000, and nothing said so. `None` when the
+      /// runner reported no window.
+      ContextWindow       : int option }
 
 /// Token/cache usage the runner reports for one turn (Plan 04, Step 28). Telemetry only —
 /// never a durable session fact and never written to the event log. `None` when the runner
