@@ -36,7 +36,9 @@ type private Emitted =
       CacheCreationTokens : int
       /// Absent when no model ran, which is a case this suite asserts: a turn the runner
       /// reported no model for carries no model KEY, not an empty one.
-      Model : string option }
+      Model : string option
+      /// Absent when the runner reported no window, for the same reason.
+      ContextWindow : int option }
 
 /// The attributes half of a record; the body is read on its own, since the SDK hands the two
 /// back as separate values.
@@ -49,7 +51,8 @@ let private emitted (body: string) : Decoder<Emitted> =
           OutputTokens = get.Required.Field "gen_ai.usage.output_tokens" Decode.int
           CacheReadTokens = get.Required.Field "anthropic.usage.cache_read_input_tokens" Decode.int
           CacheCreationTokens = get.Required.Field "anthropic.usage.cache_creation_input_tokens" Decode.int
-          Model = get.Optional.Field "gen_ai.response.model" Decode.string })
+          Model = get.Optional.Field "gen_ai.response.model" Decode.string
+          ContextWindow = get.Optional.Field "yession.agent.turn.context_window" Decode.int })
 
 /// The per-model breakdown a turn that ran several carries. OTel attributes are flat, so N
 /// models cross as five arrays of N, aligned by index — this reads them back as the one thing
@@ -106,7 +109,20 @@ let private ranAll (model: string) (input: int) (output: int) (cacheRead: int) (
       InputTokens = input
       OutputTokens = output
       CacheReadTokens = cacheRead
-      CacheCreationTokens = cacheCreation }
+      CacheCreationTokens = cacheCreation
+      ContextWindow = None }
+
+/// A model that ran at a window the runner reported.
+let private ranWithin (window: int) (model: string) : ModelSpend =
+    { ranAll model 1 1 0 0 with ContextWindow = Some window }
+
+/// The windows of a turn that ran several models, as the collector reads them: one array,
+/// aligned with the models by index. `None` when the record carries no such array.
+let private windows (record: ReadableLogRecord) : int list option =
+    let decoder = Decode.optional "yession.agent.turn.models.context_window" (Decode.list Decode.int)
+    match Decode.fromString decoder (Attributes.toJson record.attributes) with
+    | Error reason -> failwithf "the emitter emitted windows this suite cannot read: %s" reason
+    | Ok windows -> windows
 
 /// A logger backed by an in-memory exporter, plus the exporter for assertions.
 let private inMemoryLogger () : Logger * InMemoryLogRecordExporter =
@@ -170,6 +186,38 @@ let private emitterTests =
             Telemetry.emitTo logger sessionId turnId
                 { InputTokens = 1; OutputTokens = 1; CacheReadTokens = 0; CacheCreationTokens = 0; Models = [] }
             Expect.isNone (read (mem.getFinishedLogRecords ()).[0]).Model "no model key when no model ran"
+
+        testCase "a turn says which context window its model ran at" <| fun () ->
+            // The runner compacts its own context against this number, and a runner that does
+            // not know a model gives it the smallest one. The record is where that shows.
+            let logger, mem = inMemoryLogger ()
+            let sessionId = SessionId.create "sess-window" |> expect
+            let turnId = AgentTurnId.create "turn-window" |> expect
+            Telemetry.emitTo logger sessionId turnId
+                { InputTokens = 1; OutputTokens = 1; CacheReadTokens = 0; CacheCreationTokens = 0
+                  Models = [ ranWithin 200000 "claude-fable-5-2" ] }
+            Expect.equal (read (mem.getFinishedLogRecords ()).[0]).ContextWindow (Some 200000) "the window the runner reported"
+
+        testCase "a turn whose runner reported no window names none" <| fun () ->
+            let logger, mem = inMemoryLogger ()
+            let sessionId = SessionId.create "sess-nowindow" |> expect
+            let turnId = AgentTurnId.create "turn-nowindow" |> expect
+            Telemetry.emitTo logger sessionId turnId
+                { InputTokens = 1; OutputTokens = 1; CacheReadTokens = 0; CacheCreationTokens = 0
+                  Models = [ ranAll "claude-opus-5" 1 1 0 0 ] }
+            Expect.isNone (read (mem.getFinishedLogRecords ()).[0]).ContextWindow "no window key, not a window of zero"
+
+        testCase "a turn that ran two models says which window each ran at" <| fun () ->
+            let logger, mem = inMemoryLogger ()
+            let sessionId = SessionId.create "sess-windows" |> expect
+            let turnId = AgentTurnId.create "turn-windows" |> expect
+            Telemetry.emitTo logger sessionId turnId
+                { InputTokens = 2; OutputTokens = 2; CacheReadTokens = 0; CacheCreationTokens = 0
+                  Models = [ ranWithin 1000000 "claude-opus-5-5"; ranWithin 200000 "claude-fable-5-2" ] }
+            Expect.equal
+                (windows (mem.getFinishedLogRecords ()).[0])
+                (Some [ 1000000; 200000 ])
+                "each model's window, in the order of the models"
 
         testCase "a turn that ran two models names neither as gen_ai.response.model" <| fun () ->
             // The convention's attribute names THE model that produced the response. A turn

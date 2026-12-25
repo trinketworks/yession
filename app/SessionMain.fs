@@ -698,7 +698,8 @@ let private usageProbeAgent : RunAgent =
                                 InputTokens = 111
                                 OutputTokens = 22
                                 CacheReadTokens = 3
-                                CacheCreationTokens = 4 } ] })
+                                CacheCreationTokens = 4
+                                ContextWindow = None } ] })
         }
 
 // Ambient credentials (the documented last resort, and how CI's LiveAgent tier feeds

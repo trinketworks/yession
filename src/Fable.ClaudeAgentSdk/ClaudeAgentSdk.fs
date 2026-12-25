@@ -540,6 +540,9 @@ type [<AllowNullLiteral>] ModelUsage =
     abstract outputTokens : int with get, set
     abstract cacheReadInputTokens : int with get, set
     abstract cacheCreationInputTokens : int with get, set
+    /// The context window the CLI holds this model to, in tokens. The CLI's own table says it,
+    /// not the provider: a CLI older than a model answers with its smallest window.
+    abstract contextWindow : int with get, set
 
 /// The per-model breakdown: a MAP keyed by model id, not a model and a total. It is keyed
 /// that way because a turn is usually one model and a fallback makes it two, so the provider
