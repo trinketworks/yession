@@ -148,7 +148,8 @@ and ConversationCompacted =
       TokensAfter : int }
 
 /// The account could not be written, and why. Turns are sent the conversation as they were
-/// before. The next turn tries again.
+/// before. The session tries again, after a wait when failures follow one another
+/// (`CompactionPolicy.RetryAfter`).
 and ConversationCompactionFailed =
     { MessageId : MessageId
       Reason : string }

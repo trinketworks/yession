@@ -841,6 +841,7 @@ let startFull
                 Yession.Domain.Chat.CompactionPolicy.standard
                 log
                 mintMessageId
+                clock.Now
                 (fun () -> summarize (CredentialFor.ofOption (Attribution.creator attribution)))
         let compactFor (occasion: Yession.Domain.Chat.CompactionOccasion) (envelopes: EventEnvelope<SessionEvent> list) : Async<unit> =
             let payer = Yession.Domain.Chat.CompactionOccasion.payer occasion
