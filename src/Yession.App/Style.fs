@@ -5002,9 +5002,10 @@ module Style =
     /// layered one however specific, and an important layered one beats it back.
     ///
     ///   * SHARP corners. The sheet rounds the player by 4px, its tooltip by 4 and the played
-    ///     part of its scrub bar by 3. A rounded rectangle is a hybrid of the two primitives
-    ///     and does not exist here (docs/visual-design.md, Form). Its marker dots stay round:
-    ///     a point is round, and those are points.
+    ///     part of its scrub bar by 3 — twice over, the fill and the box that clips it. A
+    ///     rounded rectangle is a hybrid of the two primitives and does not exist here
+    ///     (docs/visual-design.md, Form). Its marker dots stay round: a point is round, and
+    ///     those are points.
     ///   * NO shadow. The play mark carried a `drop-shadow`, which is the one thing "Honest
     ///     materials" forbids outright — nothing but the brand mark may look lit. The mark
     ///     itself needs nothing done to it: the glyph is a filled polygon with a triangle
@@ -5021,7 +5022,8 @@ module Style =
         "h-full min-h-24 [&_.ap-player]:min-w-full [&_.ap-term]:mx-auto "
         + "[&_.ap-tooltip]:w-max [&_.ap-tooltip]:max-w-48 [&_.ap-tooltip]:whitespace-normal! "
         + "[&_.ap-tooltip]:wrap-anywhere [&_.ap-tooltip]:line-clamp-2 "
-        + "[&_.ap-player]:rounded-none! [&_.ap-tooltip]:rounded-none! [&_.ap-gutter-full]:rounded-none! "
+        + "[&_.ap-player]:rounded-none! [&_.ap-tooltip]:rounded-none! "
+        + "[&_.ap-gutter-clip]:rounded-none! [&_.ap-gutter-full]:rounded-none! "
         + "[&_.ap-play-button_svg]:filter-none! "
         + "[&_.ap-player]:[--term-color-background:var(--color-bg)]! "
         + "[&_.ap-player]:[--term-color-foreground:var(--color-ink)]!"
