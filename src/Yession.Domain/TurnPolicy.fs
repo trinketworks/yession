@@ -88,39 +88,6 @@ module Addressed =
         | first :: _ when first.Length > partial.Length -> Some (first.Substring partial.Length)
         | _ -> None
 
-/// A message to the SESSION, and not to anybody in it: a person asks the session for a
-/// compaction of the conversation now (`Compaction`).
-///
-/// Read off the words, like an address, and for the same reason: a person types it where they
-/// type everything else, with nothing to find first. The message is sent and recorded like
-/// any other, so everybody sees who asked and for what. It starts no turn and the agent is
-/// not told it, because it was not said to the agent and the agent can do nothing with it.
-type CompactionRequest =
-    { /// What the person wants the account to keep, in their words, when they said.
-      Wanted : string option }
-
-module CompactionRequest =
-
-    /// The word that a message starts with to ask.
-    [<Literal>]
-    let Command = "/compact"
-
-    /// What a message asks, when it asks for a compaction: the command alone, or the command
-    /// and then what the account must keep. A word that only starts with the command
-    /// (`/compaction`) is not the command.
-    let ofBody (body: string) : CompactionRequest option =
-        let said = body.Trim ()
-        if said = Command then Some { Wanted = None }
-        elif said.StartsWith Command && Char.IsWhiteSpace said.[Command.Length] then
-            Some { Wanted = Some (said.Substring(Command.Length).Trim ()) }
-        else None
-
-    /// The newest request in a batch of messages, with the message that made it.
-    let newest (batch: MessageSent list) : (MessageSent * CompactionRequest) option =
-        batch
-        |> List.rev
-        |> List.tryPick (fun message -> ofBody message.Body |> Option.map (fun asked -> message, asked))
-
 /// Whether a batch of messages starts a turn, and which message it answers (Plan: multiplayer
 /// conversations). The SCHEDULER is the mechanism — it appends every message, asks this, and
 /// runs a turn on the answer's author's credential or runs none — and this is the policy, a
@@ -139,13 +106,9 @@ module TurnPolicy =
     /// talking — reaches the agent, whose prompt says to act on an imperative, ask when it
     /// cannot tell, and say nothing to a conversation that was not for it. The heuristics
     /// live there, in words, rather than here in code.
-    ///
-    /// A request to the session (`CompactionRequest`) is for nobody in it, so it starts no
-    /// turn. The scheduler acts on it.
     let addressed : TurnPolicy =
         fun people batch ->
             batch
-            |> List.filter (fun message -> Option.isNone (CompactionRequest.ofBody message.Body))
             |> List.filter (fun message ->
                 let to' = Addressed.ofBody people message.Body
                 to'.Agent || List.isEmpty to'.People)

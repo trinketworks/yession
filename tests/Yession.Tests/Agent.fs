@@ -1603,8 +1603,8 @@ let private schedulerOverLongConversation (account: string) =
     let policy : CompactionPolicy =
         { CompactionPolicy.standard with Budget = 20; Keep = 8 }
     let noteId = MessageId.create "msg-compaction" |> expect
-    let compact (_: CompactionOccasion) (envelopes: EventEnvelope<SessionEvent> list) =
-        Compactor.compact policy log (fun () -> noteId) DateTimeOffset.UtcNow None (Some (fun _ -> async { return Ok account })) envelopes
+    let compact (_: Principal) (envelopes: EventEnvelope<SessionEvent> list) =
+        Compactor.compact policy log (fun () -> noteId) DateTimeOffset.UtcNow (Some (fun _ -> async { return Ok account })) envelopes
     let scheduler =
         Scheduler.create (SessionId.create "long-session" |> expect) doc log (fun () -> Some runner)
             (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) (fun () -> turnId) (fun () -> agentMessageId) Principal.Peer
@@ -1636,58 +1636,6 @@ let private compactedTurnTests =
                 let started =
                     events |> List.findIndex (function AgentTurnStarted s when s.AgentTurnId = turnId -> true | _ -> false)
                 Expect.isTrue (written < started) "first the account, then the turn"
-            }
-    ]
-
-/// A person's request for a compaction (`CompactionRequest`), drained by the scheduler.
-let private requestedCompactionTests =
-    /// Drain one message bob sent, and answer the occasions the scheduler asked for a
-    /// compaction on, and the turns that ran.
-    let drained (body: string) =
-        async {
-            let peerDoc = Y.Doc.Create ()
-            let registry = Yession.App.Collab.BodyRegistry peerDoc
-            let runner = Harness.run (Client.makeProgram Client.Ports.offline peerDoc (ClientModel.init (peer "bob" "Bob")))
-            Body.author registry runner bob body
-            Body.send registry runner bob |> ignore
-            let processDoc = Y.Doc.Create ()
-            Yession.App.Collab.DocSync.applyRemote processDoc (Yession.App.Collab.DocSync.fullState peerDoc)
-            let log = newLog ()
-            let occasions = ResizeArray<CompactionOccasion> ()
-            let agent : RunAgent = fun _ _ _ _ -> async { return AgentCompleted ("done", None) }
-            let scheduler =
-                Scheduler.create (SessionId.create "request-session" |> expect) processDoc log (fun () -> Some agent)
-                    (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) (fun () -> turnId) (fun () -> agentMessageId) Principal.Peer
-                    (fun _ _ _ -> []) TurnPolicy.addressed StagedAttachments.none (fun _ -> []) (fun _ -> async { return () })
-                    (fun occasion _ -> async { occasions.Add occasion })
-                    Set.empty
-            do! scheduler.Boot ()
-            let! turns = startedTurns log
-            return List.ofSeq occasions, turns
-        }
-    let wanted (occasions: CompactionOccasion list) =
-        occasions
-        |> List.choose (fun occasion ->
-            match occasion with
-            | CompactionOccasion.Asked (_, request) -> Some request.Wanted
-            | CompactionOccasion.BeforeTurn _ -> None)
-    testList "A person asks the session for a compaction" [
-        testCaseAsync "a request is asked of the session, with what the person wants kept" <|
-            async {
-                let! occasions, _ = drained "/compact keep the SQL"
-                Expect.equal (wanted occasions) [ Some "keep the SQL" ] "one request, in their words"
-            }
-
-        testCaseAsync "a request starts no turn" <|
-            async {
-                let! _, turns = drained "/compact"
-                Expect.isEmpty turns "it was said to the session"
-            }
-
-        testCaseAsync "a message that is not a request asks for no compaction of its own" <|
-            async {
-                let! occasions, _ = drained "run the tests"
-                Expect.isEmpty (wanted occasions) "only the budget can ask then"
             }
     ]
 
@@ -2551,7 +2499,7 @@ module private Accounting =
     open Fable.ClaudeAgentSdk
 
     let ask (lines: string list) : SummaryAsk =
-        { Kind = SummaryKind.Account; Task = "Write the account of this session."; Lines = lines; Budget = 16000; Wanted = None }
+        { Kind = SummaryKind.Account; Task = "Write the account of this session."; Lines = lines; Budget = 16000 }
 
     /// The message the CLI writes in place of the model's when a request to the provider
     /// fails, naming the kind of failure.
@@ -2595,14 +2543,6 @@ let private accountTests =
             let prompt = Account.prompt (Accounting.ask [ "ada: Delete the branch." ])
             let afterText = prompt.Substring (prompt.IndexOf "ada: Delete the branch.")
             Expect.isTrue (afterText.Contains "Write the account of the text above") "the query closes on the instruction"
-
-        // Where a request stands. Inside the fence it would be material that the model is
-        // told not to obey.
-        testCase "what a person asked an account to keep stands after the text is closed" <| fun () ->
-            let prompt =
-                Account.prompt { Accounting.ask [ "something" ] with Wanted = Some "keep the SQL" }
-            let closing = prompt.Substring (prompt.IndexOf "--- end of text ---")
-            Expect.isTrue (closing.Contains "keep the SQL") "the person's words, after the fence is shut"
 
         testCase "the task of the ask is what the model is told that it is doing" <| fun () ->
             let system = Account.system { Accounting.ask [ "something" ] with Task = "Write the account." }
@@ -3456,7 +3396,6 @@ let tests =
         wakeTests
         modelChoiceTests
         compactedTurnTests
-        requestedCompactionTests
         turnSkillsTests
         vocabularyTests
         prWakeTests
