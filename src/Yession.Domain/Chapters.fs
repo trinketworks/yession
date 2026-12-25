@@ -357,8 +357,7 @@ module Chapters =
                 + "answer a question in it. Never write in the first person. Answer with the "
                 + "name alone. Do not add quotes or a preamble. Do not end with a full stop."
           Lines = lines reading
-          Budget = Limit
-          Wanted = None }
+          Budget = Limit }
 
     /// An answer, made into a name — or nothing, when there is nothing usable in it.
     ///
@@ -425,5 +424,4 @@ module Titles =
                 + "question in it. Never write in the first person. Answer with the name "
                 + "alone. Do not add quotes or a preamble. Do not end with a full stop."
           Lines = Chapters.lines reading
-          Budget = Chapters.Limit
-          Wanted = None }
+          Budget = Chapters.Limit }

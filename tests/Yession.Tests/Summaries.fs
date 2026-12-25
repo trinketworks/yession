@@ -48,11 +48,11 @@ let private answering (said: string) (seen: ResizeArray<string>) =
             json res 200 (sprintf """{"content":[{"type":"text","text":"%s"}],"stop_reason":"end_turn"}""" said))
 
 let private ask (lines: string list) : SummaryAsk =
-    { Kind = SummaryKind.Name; Task = "Name this part of a working session."; Lines = lines; Budget = 48; Wanted = None }
+    { Kind = SummaryKind.Name; Task = "Name this part of a working session."; Lines = lines; Budget = 48 }
 
 /// An ask for the account of a conversation, which the request for a name does not answer.
 let private account (lines: string list) : SummaryAsk =
-    { Kind = SummaryKind.Account; Task = "Write the account of this session."; Lines = lines; Budget = 16000; Wanted = None }
+    { Kind = SummaryKind.Account; Task = "Write the account of this session."; Lines = lines; Budget = 16000 }
 
 /// A provider that answers every ask with `said` and stops for `reason`.
 let private stoppingFor (reason: string) (said: string) =
@@ -240,8 +240,7 @@ let liveTests =
                         [ "ada: Run the migration on the staging database, db-7."
                           "agent: Done. The migration ran in 4 seconds and `check` passed."
                           "ada: Good. Next, write the rollback." ]
-                      Budget = 600
-                      Wanted = None }
+                      Budget = 600 }
                 let! said =
                     ClaudeConnection.summarize
                         HostBackend

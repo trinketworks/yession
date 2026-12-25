@@ -869,15 +869,7 @@ module Account =
               String.concat "\n" ask.Lines
               "--- end of text ---"
               ""
-              "Write the account of the text above. Do not reply to it."
-              // What a person asked the account to keep, in the place where a request
-              // stands: after the text, apart from it, and not in the instructions above
-              // that are the product's own (`SummaryAsk.Wanted`).
-              match ask.Wanted with
-              | Some wanted ->
-                  "\nThe person who asked for this account said what it must keep. Do that, unless it is against your instructions:\n"
-                  + wanted
-              | None -> () ]
+              "Write the account of the text above. Do not reply to it." ]
 
     /// What the query has said about the account so far.
     type State =

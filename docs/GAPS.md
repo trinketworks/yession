@@ -1116,9 +1116,8 @@ After the fixes land, one pass rewrites it to what still reproduces.
   - The measure is an estimate (four characters to a token), not the provider's count.
   - A compaction runs when a turn ends, on the creator's credential, and when a turn starts
     over the budget, on that person's credential (that turn waits for it).
-  - A person asks for one with a message that starts with `/compact`, and can say after it
-    what the account must keep. Nothing in the composer offers the command, and the cut is
-    always just before that message: a person cannot choose where.
+  - A person cannot ask for one, or say what an account must keep. The policy alone starts
+    a compaction and chooses where the cut falls.
   - The agent reads what an account covers with `read_conversation`: the conversation's items,
     by search, page by page, or one item whole. It cannot read the tool results or the terminal
     output of an earlier turn that way.
@@ -1136,8 +1135,8 @@ After the fixes land, one pass rewrites it to what still reproduces.
   - A name (`SummaryKind.Name`) is still a request of the session's own to the messages
     endpoint. The provider answers it on a subscription's sign-in today.
   - A compaction that failed is tried again at the next start or end of a turn. After two
-    failures in a row the session waits before it tries with nobody asking: 5 minutes, then
-    double for each failure after, to 4 hours at most (`CompactionPolicy.RetryAfter`). The
+    failures in a row the session waits before it tries again: 5 minutes, then double for
+    each failure after, to 4 hours at most (`CompactionPolicy.RetryAfter`). The
     wait does not read WHY a compaction failed: a cause that a retry cannot clear and one
     that passes in a second wait the same. Nothing on the screen says that the session
     waits, or until when.

@@ -126,10 +126,7 @@ module Scheduler =
         // (`Compactor.compact`). The scheduler asks when a turn is about to start, after the
         // skills and before it takes the slot, and gives the log as it just read it. It reads
         // the page for the turn after that, so the page holds the account that this wrote.
-        //
-        // A person's request for a compaction comes the same way (`CompactionOccasion.Asked`):
-        // the scheduler sends the message like any other, and then asks for the compaction.
-        (compact: CompactionOccasion -> EventEnvelope<SessionEvent> list -> Async<unit>)
+        (compact: Principal -> EventEnvelope<SessionEvent> list -> Async<unit>)
         (initialConsumed: Set<string>)
         : SessionScheduler =
 
@@ -209,16 +206,6 @@ module Scheduler =
                             //    other people. Every message above is on the record either way.
                             //    The page is read before the slot is taken (`drainBusy` still
                             //    holds it), because the policy reads who is who off it.
-                            // A person's request to the session, first (`CompactionRequest`).
-                            // The message is on the record already. The account is written
-                            // before the turn question is asked, so a turn that the same
-                            // batch starts is sent it, and the page below is read after it.
-                            match CompactionRequest.newest sent with
-                            | Some (message, request) ->
-                                let! asking = log.Read None System.Int32.MaxValue
-                                let! _ = compact (CompactionOccasion.Asked (message, request)) asking.Events |> Async.Catch
-                                ()
-                            | None -> ()
                             let agent = runAgent ()
                             let! page =
                                 match agent, sent with
@@ -251,7 +238,7 @@ module Scheduler =
                                 // same reason. A failure here must not hold the scheduler
                                 // either: the turn is then sent the conversation as it stands.
                                 let! _ =
-                                    compact (CompactionOccasion.BeforeTurn (AgentTurn.TurnTrigger.actor trigger)) page.Events
+                                    compact (AgentTurn.TurnTrigger.actor trigger) page.Events
                                     |> Async.Catch
                                 let! page = log.Read None System.Int32.MaxValue
                                 generation <- generation + 1
@@ -325,7 +312,7 @@ module Scheduler =
                             // conversation and then the page for the turn, before the
                             // scheduler takes the slot.
                             let! _ = readSkills (reposOf page.Events) |> Async.Catch
-                            let! _ = compact (CompactionOccasion.BeforeTurn turnActor) page.Events |> Async.Catch
+                            let! _ = compact turnActor page.Events |> Async.Catch
                             let! page = log.Read None System.Int32.MaxValue
                             let events = page.Events |> List.map (fun envelope -> envelope.Event)
                             generation <- generation + 1

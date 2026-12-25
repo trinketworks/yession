@@ -69,8 +69,8 @@ type CompactionPolicy =
       /// `ChapterPolicy.OpensByNature`, so a policy that cuts where chapters open is that
       /// function, with nothing to adapt.
       CutsBefore : ConversationItem list -> ConversationItem -> bool
-      /// How long the session waits before it tries again with nobody asking, after this
-      /// many compactions failed one after another (`CompactionState.Failing`).
+      /// How long the session waits before it tries again, after this many compactions
+      /// failed one after another (`CompactionState.Failing`).
       RetryAfter : int -> System.TimeSpan }
 
 module CompactionPolicy =
@@ -104,25 +104,6 @@ module CompactionPolicy =
           Keep = 10000
           CutsBefore = fun _ item -> ConversationItem.personal item
           RetryAfter = retryAfter }
-
-/// Why a compaction is asked of the session.
-[<RequireQualifiedAccess>]
-type CompactionOccasion =
-    /// A turn of this person is about to read the conversation. The session compacts only
-    /// if the conversation is over its budget.
-    | BeforeTurn of Principal
-    /// A person asked for one with this message. The session compacts whatever the
-    /// conversation costs.
-    | Asked of MessageSent * CompactionRequest
-
-module CompactionOccasion =
-
-    /// Whose credential the account is written on: the person whose turn it is for, or the
-    /// person who asked.
-    let payer (occasion: CompactionOccasion) : Principal =
-        match occasion with
-        | CompactionOccasion.BeforeTurn actor -> actor
-        | CompactionOccasion.Asked (message, _) -> message.Author
 
 /// Compactions that failed one after another, with no account written between them.
 type CompactionFailures =
@@ -165,9 +146,9 @@ module Compaction =
         // A failure leaves the account before it in force.
         //
         // Only the failure of the compaction that is running ends it, and only that one is
-        // counted. A request of a person that the session refused is on the record as a
-        // failure with no start (`Compactor.compact`): no model was asked, so it says nothing
-        // about whether one would answer, and it ends nothing.
+        // counted. A log from the time when a person could ask for a compaction can hold a
+        // failure with no start: the session refused that request and asked no model, so it
+        // says nothing about whether one would answer, and it ends nothing.
         | SessionEvent.ConversationCompactionFailed failed when state.Running = Some failed.MessageId ->
             let before = state.Failing |> Option.map (fun failing -> failing.Count) |> Option.defaultValue 0
             { state with Running = None; Failing = Some { Count = before + 1; LastAt = envelope.Timestamp } }
@@ -193,11 +174,12 @@ module Compaction =
         | Complete
         | Failed -> false
 
-    /// The cut that leaves no more than `keep` after it, if any place is allowed. `items` is
-    /// the whole conversation, oldest first, and `before` is what it costs a turn now.
+    /// The cut that leaves no more than the policy keeps after it, if any place is allowed.
+    /// `items` is the whole conversation, oldest first, and `before` is what it costs a turn
+    /// now.
     ///
     /// The cut is a place that the policy allows, and of those the EARLIEST that leaves no
-    /// more than `keep` after it: as much of the newest conversation as is wanted kept. Where
+    /// more than `Keep` after it: as much of the newest conversation as is wanted kept. Where
     /// every allowed place leaves more than that, the latest one is the cut, because a
     /// smaller cut is better than none. Where no place is allowed, there is no compaction:
     /// one long exchange is not cut in the middle.
@@ -207,7 +189,6 @@ module Compaction =
     /// names its end as a place in the log (`Through`), and a turn reads the items after that
     /// place, so a cut that the two orders disagree about would lose an item or tell it twice.
     let private cut
-        (keep: int)
         (policy: CompactionPolicy)
         (people: Attribution.State)
         (state: CompactionState)
@@ -246,7 +227,7 @@ module Compaction =
                 preceding <- all.[index] :: preceding
             // `allowed` is newest first.
             let chosen =
-                match allowed |> List.filter (fun index -> costFrom.[index] <= keep) |> List.tryLast with
+                match allowed |> List.filter (fun index -> costFrom.[index] <= policy.Keep) |> List.tryLast with
                 | Some keeps -> Some keeps
                 | None -> List.tryHead allowed
             chosen
@@ -257,8 +238,8 @@ module Compaction =
                 |> Result.toOption
                 |> Option.map (fun through -> { Through = through; Covers = covers; TokensBefore = before }))
 
-    /// Whether the session waits now, with nobody asking, because compactions failed: the
-    /// policy's wait for that many failures has not passed since the last of them.
+    /// Whether the session waits now because compactions failed: the policy's wait for that
+    /// many failures has not passed since the last of them.
     let waits (policy: CompactionPolicy) (now: System.DateTimeOffset) (state: CompactionState) : bool =
         match state.Failing with
         | Some failing -> now < failing.LastAt + policy.RetryAfter failing.Count
@@ -282,20 +263,7 @@ module Compaction =
         if waits policy now state then None
         else
             let before = AgentConversation.tokens people (sent state items)
-            if before <= policy.Budget then None else cut policy.Keep policy people state items before
-
-    /// The compaction that a PERSON asked for: whatever the conversation costs, and with
-    /// nothing kept that the policy lets an account cover. The person said "now", so neither
-    /// the budget nor the wait after a failure is asked, and the cut is the latest place that
-    /// the policy allows. Under the product's policy that is just before the message that
-    /// asked.
-    let asked
-        (policy: CompactionPolicy)
-        (people: Attribution.State)
-        (state: CompactionState)
-        (items: ConversationItem list)
-        : CompactionPlan option =
-        cut 0 policy people state items (AgentConversation.tokens people (sent state items))
+            if before <= policy.Budget then None else cut policy people state items before
 
     /// The most characters that an account may run to. About 4,000 tokens: some pages, and a
     /// tenth of the budget, so that a conversation of accounts of accounts stays small.
@@ -348,7 +316,6 @@ module Compaction =
         (earlier: EarlierConversation option)
         (covers: ConversationItem list)
         (commands: (EventOffset * string) list)
-        (wanted: string option)
         : SummaryAsk =
         let before =
             match earlier with
@@ -365,8 +332,7 @@ module Compaction =
                @ commands
                |> List.sortBy (fun (place, _) -> EventOffset.value place)
                |> List.map snd)
-          Budget = AccountChars
-          Wanted = wanted }
+          Budget = AccountChars }
 
     /// An answer, made into an account, or nothing when there is nothing usable in it.
     ///

@@ -128,8 +128,10 @@ and ConversationCompactionStarted =
       /// The last event that the account will cover: every item of the conversation at or
       /// before it.
       Through : EventOffset
-      /// The message that asked for it, when a person did (`CompactionRequest`). `None`
-      /// when the session decided that the conversation was too long.
+      /// What caused it, when the record says. `None` when the session decided that the
+      /// conversation was too long, which is the only way that one starts now. A record from
+      /// the time when a person could ask for one with a message names that message, and
+      /// the conversation still draws its note under it.
       CausedBy : Cause option }
 
 /// The account is written. From here, a turn is sent this account and then the items after

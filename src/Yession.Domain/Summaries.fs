@@ -34,15 +34,7 @@ type SummaryAsk =
       Lines : string list
       /// The most characters the answer may run to. Advisory at the provider; the caller
       /// shapes what comes back regardless, because a model is not a length check.
-      Budget : int
-      /// What a person asked the words to keep, in that person's own words. `None` when
-      /// nobody asked.
-      ///
-      /// Apart from the task, because the task is the product's and this is a person's: an
-      /// implementation puts it where a request stands, and never in the instructions that
-      /// it gives the model as its own. Apart from the lines too, because the lines are
-      /// material that the model must not obey, and this it should.
-      Wanted : string option }
+      Budget : int }
 
 /// Write a few words, if anything here can.
 ///
