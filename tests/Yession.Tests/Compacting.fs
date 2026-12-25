@@ -11,6 +11,7 @@ open Fable.Pyxpecto
 open Yession.Domain
 open Yession.Domain.Agent
 open Yession.Domain.Chat
+open Yession.Domain.Prs
 open Yession.Domain.Terminals
 open Yession.Session
 
@@ -42,20 +43,28 @@ let private agent (n: int64) = item n ActorRef.Agent (String.replicate 8 "a")
 let private three = [ person 1L; agent 2L; person 3L; agent 4L; person 5L; agent 6L ]
 
 /// A policy on the scale of those items, which cuts where the product's does. It waits for
-/// nothing after a failure, unless a case gives it a wait, and an account may cover anything.
+/// nothing after a failure, unless a case gives it a wait, an account may cover anything, and
+/// no stretch of the work ends.
 let private policy (budget: int) (keep: int) : CompactionPolicy =
     { Budget = fun _ -> budget
       Keep = keep
       Reads = Int32.MaxValue
       CutsBefore = fun _ item -> ConversationItem.personal item
+      SealPoints = fun _ -> []
+      SealsOver = 0
       RetryAfter = fun _ -> TimeSpan.Zero }
 
 /// The time of every case: when its log is written, and when its policy is asked, unless a
 /// case moves one of them.
 let private noon = DateTimeOffset (2026, 1, 1, 12, 0, 0, TimeSpan.Zero)
 
+/// What the policy asks for when a turn is about to start.
 let private plan (policy: CompactionPolicy) (state: CompactionState) (items: ConversationItem list) =
-    Compaction.plan policy Attribution.empty noon None state items
+    Compaction.plan policy Attribution.empty noon None CompactionOccasion.BeforeTurn state items
+
+/// And when one has ended.
+let private planAfter (policy: CompactionPolicy) (state: CompactionState) (items: ConversationItem list) =
+    Compaction.plan policy Attribution.empty noon None CompactionOccasion.AfterTurn state items
 
 /// A policy that waits ten minutes after a failure, however many there were.
 let private tenMinutes (budget: int) (keep: int) : CompactionPolicy =
@@ -164,6 +173,158 @@ let private planTests =
             Expect.equal seen.Value [ 3 ] "three failed one after another"
     ]
 
+/// A policy with room for everything, where the work ends at these items.
+let private sealingAt (points: int64 list) : CompactionPolicy =
+    { policy 1000 8 with SealPoints = fun _ -> ids points }
+
+let private sealTests =
+    testList "The seal of a stretch of the work" [
+        testCase "when a turn ends, the work up to a seal point is covered, however short it is" <| fun () ->
+            Expect.equal
+                (planAfter (sealingAt [ 4L ]) Compaction.none three |> covered)
+                (Some (ids [ 1L; 2L; 3L; 4L ]))
+                "the budget is far away, and the point is what asks"
+
+        testCase "a turn that is about to start does not wait for a seal" <| fun () ->
+            Expect.isNone (plan (sealingAt [ 4L ]) Compaction.none three) "it can be sent the lines"
+
+        testCase "a seal covers only the work after the last account" <| fun () ->
+            Expect.equal
+                (planAfter (sealingAt [ 4L ]) (accountThrough 2L) three |> covered)
+                (Some (ids [ 3L; 4L ]))
+                "the account in force has the rest"
+
+        testCase "a seal leaves the accounts before it as they are" <| fun () ->
+            Expect.equal
+                (planAfter (sealingAt [ 4L ]) (accountThrough 2L) three |> Option.map (fun p -> p.From, p.After))
+                (Some ([], Some (offset 2L)))
+                "it is written from none of them, and it starts where they end"
+
+        testCase "the latest seal point is the end of the seal" <| fun () ->
+            Expect.equal
+                (planAfter (sealingAt [ 2L; 4L ]) Compaction.none three |> covered)
+                (Some (ids [ 1L; 2L; 3L; 4L ]))
+                "one account of both stretches"
+
+        testCase "a stretch that is too short to seal waits" <| fun () ->
+            Expect.isNone (planAfter { sealingAt [ 4L ] with SealsOver = 17 } Compaction.none three) "16 tokens against 17"
+
+        testCase "a seal that would cover more than a model can read ends at an earlier point" <| fun () ->
+            Expect.equal
+                (planAfter { sealingAt [ 2L; 4L ] with Reads = 10 } Compaction.none three |> covered)
+                (Some (ids [ 1L; 2L ]))
+                "the next seal goes on from there"
+
+        testCase "a seal point that an account covers is sealed already" <| fun () ->
+            Expect.isNone (planAfter (sealingAt [ 2L ]) (accountThrough 2L) three) "nothing has ended since"
+
+        testCase "a seal never passes an item that is still under way" <| fun () ->
+            let conversation = [ person 1L; { agent 2L with Status = ConversationItemStatus.Streaming }; person 3L; agent 4L ]
+            Expect.isNone (planAfter (sealingAt [ 4L ]) Compaction.none conversation) "its words are not final"
+
+        testCase "when a turn ends over the budget with nothing to seal, the conversation is cut" <| fun () ->
+            Expect.equal
+                (planAfter (policy 20 16) Compaction.none three |> covered)
+                (Some (ids [ 1L; 2L ]))
+                "the same cut that a turn would wait for"
+    ]
+
+let private pr (number: int) : PrRef = { Repo = RepoRef.create "octo/hello" |> expect; Number = number }
+
+let private act (n: int64) (act: Act) : ConversationItem = { item n ActorRef.Agent "" with Content = ItemContent.Act act }
+
+let private opened (n: int64) (number: int) =
+    act n (
+        Act.PrCreated
+            { MessageId = messageId n
+              Pr = pr number
+              Title = "Add a feature"
+              Head = "feature"
+              Base = "main"
+              Draft = false
+              Actor = ActorRef.Agent }
+    )
+
+let private watched (n: int64) (number: int) =
+    PrWatched.create
+        (messageId n)
+        (Authority.agentFor (Principal.Peer ada))
+        (pr number)
+        { State = PrOpen
+          Title = "Add a feature"
+          HeadSha = "abc123"
+          Checks = ChecksNone
+          Route = None
+          Mergeable = None
+          Review = None
+          Behind = false
+          Draft = false
+          Times = PrTimes.none }
+    |> expect
+    |> Act.PrWatched
+    |> act n
+
+let private unwatched (n: int64) (number: int) =
+    act n (Act.PrUnwatched { MessageId = messageId n; Pr = pr number; Actor = ActorRef.Agent })
+
+let private became (transition: PrTransition) (state: PrState) (n: int64) (number: int) =
+    act n (
+        Act.PrTransitioned
+            { MessageId = messageId n
+              Pr = pr number
+              Transition = transition
+              State = state
+              Checks = ChecksNone
+              Watcher = Principal.Peer ada
+              OccurredAt = None
+              Title = None }
+    )
+
+let private merged = became PrTransition.Merged PrMerged
+let private closed = became PrTransition.Closed PrClosed
+
+/// Where the product seals the work: what became of the pull requests of a session, and the
+/// openings that end a stretch.
+let private sealPointTests =
+    let points = AutoCompaction.policy.SealPoints
+    testList "Where the product seals the work" [
+        testCase "a pull request that is opened with no other in flight is a seal point" <| fun () ->
+            Expect.equal (points [ person 1L; opened 2L 1; watched 3L 1; agent 4L ]) (ids [ 2L ]) "what comes next is a wait"
+
+        testCase "with two pull requests in flight, nothing is sealed" <| fun () ->
+            Expect.isEmpty (points [ opened 1L 1; watched 2L 1; opened 3L 2; watched 4L 2 ]) "the session works on both by turns"
+
+        testCase "a pull request that was opened beside another is not a seal point when the other lands" <| fun () ->
+            Expect.equal
+                (points [ opened 1L 1; watched 2L 1; opened 3L 2; watched 4L 2; merged 5L 1 ])
+                (ids [ 1L ])
+                "the work between the two openings is a part of each"
+
+        testCase "a pull request that is opened after the one before it landed is a seal point" <| fun () ->
+            Expect.equal
+                (points [ opened 1L 1; watched 2L 1; merged 3L 1; opened 4L 2; watched 5L 2 ])
+                (ids [ 1L; 4L ])
+                "one after the other"
+
+        testCase "a pull request that somebody closed is in flight no longer" <| fun () ->
+            Expect.equal
+                (points [ opened 1L 1; watched 2L 1; closed 3L 1; opened 4L 2; watched 5L 2 ])
+                (ids [ 1L; 4L ])
+                "abandoned work holds nothing"
+
+        testCase "a pull request that the session stopped watching is in flight no longer" <| fun () ->
+            Expect.equal
+                (points [ opened 1L 1; watched 2L 1; unwatched 3L 1; opened 4L 2; watched 5L 2 ])
+                (ids [ 1L; 4L ])
+                "nothing will say what comes of it"
+
+        testCase "a pull request that nobody watches does not hold the seals after it" <| fun () ->
+            Expect.equal (points [ opened 1L 1; opened 2L 2; watched 3L 2 ]) (ids [ 1L; 2L ]) "it has no end in the log"
+
+        testCase "a pull request that somebody else opened is not work of this session" <| fun () ->
+            Expect.equal (points [ watched 1L 7; opened 2L 1; watched 3L 1 ]) (ids [ 2L ]) "the session only watches it"
+    ]
+
 /// An event on the record, at a place and a time.
 let private recorded (n: int64) (at: DateTimeOffset) (event: SessionEvent) : EventEnvelope<SessionEvent> =
     { EventId = EventId.fresh ()
@@ -189,7 +350,7 @@ let private windowTests =
                     | Some _
                     | None -> 1000 }
     let planOn (chosen: ModelId option) (state: CompactionState) =
-        Compaction.plan bySize Attribution.empty noon chosen state three
+        Compaction.plan bySize Attribution.empty noon chosen CompactionOccasion.BeforeTurn state three
     testList "The window that a budget is for" [
         testCase "the budget is for the window that the last turn on this model reported" <| fun () ->
             Expect.isSome (planOn (Some opus) (reporting (Some opus) 100)) "the next turn has that window"
@@ -506,7 +667,7 @@ let private compactWith (write: Summarize option) =
     async {
         let! log = logOf 3
         let! envelopes = read log
-        do! Compactor.compact (policy 20 8) log mint noon None write envelopes
+        do! Compactor.compact (policy 20 8) log mint noon None CompactionOccasion.BeforeTurn write envelopes
         return log
     }
 
@@ -568,7 +729,7 @@ let private compactorTests =
                             asks.Value <- asks.Value + 1
                             return Ok "an account"
                         }
-                do! Compactor.compact (policy 24 8) log mint noon None (Some write) envelopes
+                do! Compactor.compact (policy 24 8) log mint noon None CompactionOccasion.BeforeTurn (Some write) envelopes
                 Expect.equal asks.Value 0 "nothing is too long"
             }
 
@@ -642,6 +803,10 @@ let private waitingCompactor () =
                 }
         return Compactor.create (tenMinutes 20 8) log mint (fun () -> time.Value) (fun () -> None) (fun () -> Some write), log, write, asks, time
     }
+
+/// A policy with room for everything, where the work ends at the second answer of `logOf`.
+let private sealingTwo : CompactionPolicy =
+    { policy 1000 8 with SealPoints = fun _ -> [ MessageId.create "answer-2" |> expect ] }
 
 /// Start a turn's own compaction and say whether it has answered.
 let private beforeTurn (compactor: Compactor.Compactor) (log: EventLog<SessionEvent>) (write: Summarize) =
@@ -744,6 +909,42 @@ let private sessionTests =
                 openGate ()
                 let! state = stateOf log
                 Expect.equal (state.Earlier |> List.map (fun e -> e.Summary)) [ "the turn's own" ] "its credential can work where the other did not"
+            }
+
+        testCaseAsync "a turn that starts while a stretch is being sealed does not wait for it" <|
+            async {
+                let write, _ = gated (Ok "an account")
+                let! log = logOf 3
+                let compactor =
+                    Compactor.create sealingTwo log mint (fun () -> noon) (fun () -> None) (fun () -> Some write)
+                compactor.TurnChanged false
+                let! answered = beforeTurn compactor log (answering "the turn's own")
+                Expect.isTrue (compactor.Running () && answered ()) "the conversation is inside its budget, so it can be sent the lines"
+            }
+
+        testCaseAsync "the account of a sealed stretch says where the stretch starts" <|
+            async {
+                let! log = logOf 3
+                let! before = read log
+                let start = before |> List.item 3 |> fun envelope -> envelope.Offset
+                let! _ =
+                    log.Append
+                        ActorRef.Session
+                        (ConversationCompacted
+                            { MessageId = messageId 90L
+                              After = None
+                              Through = start
+                              Summary = "the first exchange"
+                              TokensBefore = 24
+                              TokensAfter = 16 })
+                let compactor =
+                    Compactor.create sealingTwo log mint (fun () -> noon) (fun () -> None) (fun () -> Some (answering "the second exchange"))
+                compactor.TurnChanged false
+                let! state = stateOf log
+                Expect.equal
+                    (state.Earlier |> List.map (fun e -> e.Summary, e.After))
+                    [ "the first exchange", None; "the second exchange", Some start ]
+                    "both stand, and neither covers the other"
             }
 
         testCaseAsync "a session that waits after a failure asks no model when a turn ends" <|
@@ -965,7 +1166,7 @@ let private askedLinesWith (during: EventLog<SessionEvent> -> Async<unit>) (afte
                     return Ok "an account"
                 }
         let! envelopes = read log
-        do! Compactor.compact (policy 20 8) log mint noon None (Some write) envelopes
+        do! Compactor.compact (policy 20 8) log mint noon None CompactionOccasion.BeforeTurn (Some write) envelopes
         return asks |> Seq.collect (fun ask -> ask.Lines) |> List.ofSeq
     }
 
@@ -1085,6 +1286,8 @@ let tests =
         windowTests
         readsTests
         productTests
+        sealTests
+        sealPointTests
         waitTests
         stateTests
         shapedTests

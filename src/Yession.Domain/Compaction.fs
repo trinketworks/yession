@@ -58,8 +58,14 @@ module AgentConversation =
         (conversation.Earlier |> List.sumBy (fun earlier -> TokenEstimate.ofText earlier.Summary))
         + AgentReading.tokens people conversation.Recent
 
-/// When the conversation is too long, and where it may be cut: the one question that the
-/// mechanism below leaves to somebody else.
+/// When the session compacts, and where: the one question that the mechanism below leaves to
+/// somebody else.
+///
+/// There are two reasons to compact, and a policy answers for both. The conversation is too
+/// long for a turn (`Budget`), and then an account is written because it must be. Or a stretch
+/// of the work has come to its end (`SealPoints`), and then an account of that stretch is
+/// written because it can be: the work is fresh, nobody waits, and the account stands as it is
+/// from then on.
 ///
 /// A POLICY, handed in and not called, for the reason `ChapterPolicy` is one: the rules of the
 /// mechanism are tested against a policy that a test wrote, and a different way to cut is a
@@ -81,6 +87,13 @@ type CompactionPolicy =
       /// `ChapterPolicy.OpensByNature`, so a policy that cuts where chapters open is that
       /// function, with nothing to adapt.
       CutsBefore : ConversationItem list -> ConversationItem -> bool
+      /// The items that end a stretch of the work, as the conversation stands now, oldest
+      /// first. Handed the whole conversation, oldest first. None is an answer too: a
+      /// session with several pieces of work open at one time has no stretch to close.
+      SealPoints : ConversationItem list -> MessageId list
+      /// The least that the account of a stretch covers (`TokenEstimate`). A shorter stretch
+      /// waits, and the next seal covers it with the work after it.
+      SealsOver : int
       /// How long the session waits before it tries again, after this many compactions
       /// failed one after another (`CompactionState.Failing`).
       RetryAfter : int -> System.TimeSpan }
@@ -105,6 +118,15 @@ type CompactionState =
       /// provider counts them. By the choice of the session (`AgentWindowReported.Chosen`),
       /// because that is what is known of the next turn before it runs.
       Windows : Map<ModelId option, int> }
+
+/// When a policy is asked for a compaction. What can be asked for is not the same at each.
+[<RequireQualifiedAccess>]
+type CompactionOccasion =
+    /// A turn is about to start, and it waits for the account. Only a conversation that is
+    /// too long is a reason to hold it.
+    | BeforeTurn
+    /// A turn has ended, and nothing waits. A stretch of the work can be sealed.
+    | AfterTurn
 
 /// One compaction that a policy asks for.
 type CompactionPlan =
@@ -194,6 +216,41 @@ module Compaction =
         | Complete
         | Failed -> false
 
+    /// The places where the log agrees with the list, for each place: the index of the item that
+    /// it is just before, and one more for the place after the last item.
+    ///
+    /// Every item before such a place is settled, and holds an earlier place in the log than
+    /// every item after it. An account names its end as a place in the log (`Through`), and a
+    /// turn reads the items after that place, so an end that the two orders disagree about
+    /// would lose an item or tell it twice.
+    let private sound (all: ConversationItem[]) : bool[] =
+        let offsetOf (item: ConversationItem) = EventOffset.value item.Offset
+        // The earliest place in the log that any item from each place on holds.
+        let earliestFrom = Array.scanBack (fun item earliest -> min (offsetOf item) earliest) all System.Int64.MaxValue
+        // And the latest that any item before it holds, with whether all of those are settled.
+        let before =
+            all
+            |> Array.scan
+                (fun (latest, settled) item -> max latest (offsetOf item), settled && not (unsettled item))
+                (System.Int64.MinValue, true)
+        Array.map2 (fun (latest, settled) earliest -> settled && latest < earliest) before earliestFrom
+
+    /// The plan of an account that ends at a place, written from these accounts and the items
+    /// before the place that no account covers.
+    let private ending
+        (place: int)
+        (from: EarlierConversation list)
+        (after: EventOffset option)
+        (state: CompactionState)
+        (all: ConversationItem[])
+        (before: int)
+        : CompactionPlan option =
+        match all |> Array.truncate place |> Array.filter (uncovered state) |> List.ofArray with
+        | [] -> None
+        | covers ->
+            let through = covers |> List.maxBy (fun item -> EventOffset.value item.Offset)
+            Some { After = after; Through = through.Offset; From = from; Covers = covers; TokensBefore = before }
+
     /// The cut that leaves no more than the policy keeps after it, if any place is allowed.
     /// `items` is the whole conversation, oldest first, and `before` is what it costs a turn
     /// now. The account is of the conversation from its start, written from every account in
@@ -210,10 +267,8 @@ module Compaction =
     /// next compaction goes on from there. Where every place is over it, the earliest one is
     /// the cut: the smallest thing that can be asked.
     ///
-    /// A place is allowed only when the log agrees with the list. Every item before it is
-    /// settled, and holds an earlier place in the log than every item after it. The account
-    /// names its end as a place in the log (`Through`), and a turn reads the items after that
-    /// place, so a cut that the two orders disagree about would lose an item or tell it twice.
+    /// A place is allowed only when it covers something new and the log agrees with the list
+    /// there (`sound`).
     let private cut
         (policy: CompactionPolicy)
         (people: Attribution.State)
@@ -221,58 +276,67 @@ module Compaction =
         (items: ConversationItem list)
         (before: int)
         : CompactionPlan option =
-        if Option.isSome state.Running then None
-        else
-            let all = Array.ofList items
-            let count = all.Length
-            let offsetOf (index: int) = EventOffset.value all.[index].Offset
-            let fresh (index: int) = uncovered state all.[index]
-            // What the items from each place on cost, and the earliest place in the log that
-            // any of them holds.
-            let costFrom = Array.zeroCreate<int> (count + 1)
-            let earliestFrom = Array.create (count + 1) System.Int64.MaxValue
-            for index in count - 1 .. -1 .. 0 do
-                costFrom.[index] <- costFrom.[index + 1] + AgentReading.tokens people [ all.[index] ]
-                earliestFrom.[index] <- min earliestFrom.[index + 1] (offsetOf index)
-            // Walk the places oldest first, with what is true of everything before each one.
-            let mutable allowed : int list = []
-            let mutable covered = false
-            let mutable settled = true
-            let mutable latestBefore = System.Int64.MinValue
-            let mutable preceding : ConversationItem list = []
-            for index in 0 .. count - 1 do
-                if covered && settled && latestBefore < earliestFrom.[index] && policy.CutsBefore preceding all.[index] then
-                    allowed <- index :: allowed
-                if fresh index then
-                    covered <- true
-                    if unsettled all.[index] then settled <- false
-                latestBefore <- max latestBefore (offsetOf index)
-                preceding <- all.[index] :: preceding
-            // What a model reads for the account of a cut: the accounts in force, and what
-            // the cut newly covers.
-            let standing = AgentConversation.tokens people { Earlier = state.Earlier; Recent = [] }
-            let firstFresh = seq { 0 .. count - 1 } |> Seq.tryFind fresh |> Option.defaultValue count
-            let read (index: int) = standing + costFrom.[firstFresh] - costFrom.[index]
-            // `allowed` is newest first.
-            let chosen =
-                let wanted =
-                    match allowed |> List.filter (fun index -> costFrom.[index] <= policy.Keep) |> List.tryLast with
-                    | Some keeps -> Some keeps
-                    | None -> List.tryHead allowed
-                match wanted with
-                | Some index when read index > policy.Reads ->
-                    match allowed |> List.tryFind (fun index -> read index <= policy.Reads) with
-                    | Some inside -> Some inside
-                    | None -> List.tryLast allowed
-                | other -> other
-            chosen
-            |> Option.bind (fun cut ->
-                let covers = [ for index in 0 .. cut - 1 do if fresh index then all.[index] ]
-                let through = covers |> List.map (fun item -> EventOffset.value item.Offset) |> List.max
-                EventOffset.create through
-                |> Result.toOption
-                |> Option.map (fun through ->
-                    { After = None; Through = through; From = state.Earlier; Covers = covers; TokensBefore = before }))
+        let all = Array.ofList items
+        let count = all.Length
+        // What the items from each place on cost.
+        let costFrom = Array.scanBack (fun item cost -> cost + AgentReading.tokens people [ item ]) all 0
+        let firstFresh = all |> Array.tryFindIndex (uncovered state) |> Option.defaultValue count
+        let sound = sound all
+        // Newest first.
+        let allowed =
+            all
+            |> Array.mapFold (fun preceding item -> policy.CutsBefore preceding item, item :: preceding) []
+            |> fst
+            |> Array.mapi (fun index cuts -> index, cuts && index > firstFresh && sound.[index])
+            |> Array.filter snd
+            |> Array.map fst
+            |> Array.rev
+            |> List.ofArray
+        // What a model reads for the account of a cut: the accounts in force, and what the cut
+        // newly covers.
+        let standing = AgentConversation.tokens people { Earlier = state.Earlier; Recent = [] }
+        let read (index: int) = standing + costFrom.[firstFresh] - costFrom.[index]
+        let wanted =
+            match allowed |> List.filter (fun index -> costFrom.[index] <= policy.Keep) |> List.tryLast with
+            | Some keeps -> Some keeps
+            | None -> List.tryHead allowed
+        let chosen =
+            match wanted with
+            | Some index when read index > policy.Reads ->
+                match allowed |> List.tryFind (fun index -> read index <= policy.Reads) with
+                | Some inside -> Some inside
+                | None -> List.tryLast allowed
+            | other -> other
+        chosen |> Option.bind (fun place -> ending place state.Earlier None state all before)
+
+    /// The seal that the policy asks for: an account of the work since the last account, to
+    /// the latest seal point, written from that work alone. The accounts before it stand as
+    /// they are.
+    ///
+    /// The latest point, because one account of two stretches is as good and costs one
+    /// request. Not a point that would make a model read more than `Reads`: then an earlier
+    /// one, and the next seal goes on from there. And none while the stretch is shorter than
+    /// `SealsOver`: every account costs a request and has a cost in each turn after it.
+    let private seal
+        (policy: CompactionPolicy)
+        (people: Attribution.State)
+        (state: CompactionState)
+        (items: ConversationItem list)
+        (before: int)
+        : CompactionPlan option =
+        let all = Array.ofList items
+        let points = policy.SealPoints items |> Set.ofList
+        let sound = sound all
+        let after = state.Earlier |> List.tryLast |> Option.map (fun earlier -> earlier.Through)
+        let covers (planned: CompactionPlan) = AgentReading.tokens people planned.Covers
+        // A place stands before an item, so the stretch that an item ends is up to the next.
+        [ for index in 0 .. all.Length - 1 do
+            if Set.contains all.[index].MessageId points && uncovered state all.[index] && sound.[index + 1] then
+                index + 1 ]
+        |> List.choose (fun place -> ending place [] after state all before)
+        |> List.filter (fun planned -> covers planned <= policy.Reads)
+        |> List.tryLast
+        |> Option.filter (fun planned -> covers planned >= policy.SealsOver)
 
     /// Whether the session waits now because compactions failed: the policy's wait for that
     /// many failures has not passed since the last of them.
@@ -281,29 +345,45 @@ module Compaction =
         | Some failing -> now < failing.LastAt + policy.RetryAfter failing.Count
         | None -> false
 
-    /// The compaction that the policy asks for now, if it asks for one: none while the
-    /// conversation is inside the budget, and over it the cut that keeps what the policy
-    /// keeps (`cut`).
+    /// Whether the conversation costs a turn more than the policy allows. `chosen` is the
+    /// model that the session picked for that turn, or `None` for the provider's own choice:
+    /// the budget is for the window that the turn will have.
+    let over
+        (policy: CompactionPolicy)
+        (people: Attribution.State)
+        (chosen: ModelId option)
+        (state: CompactionState)
+        (items: ConversationItem list)
+        : bool =
+        AgentConversation.tokens people (sent state items) > policy.Budget (windowOf chosen state)
+
+    /// The compaction that the policy asks for now, if it asks for one.
     ///
-    /// None while a compaction is running, too. Two accounts written at one time would cover
-    /// the same items, and the one that ended last would stand, whichever was better.
+    /// When a turn has ended, first a stretch of the work that can be sealed (`seal`). And at
+    /// each occasion, a conversation that is over the budget: the cut that keeps what the
+    /// policy keeps (`cut`). The seal is first because it can be enough, and what it writes is
+    /// not written again.
+    ///
+    /// None while a compaction is running. Two accounts written at one time would cover the
+    /// same items, and the one that ended last would stand, whichever was better.
     ///
     /// And none while the session waits after compactions that failed (`waits`).
-    ///
-    /// `chosen` is the model that the session picked for its next turn, or `None` for the
-    /// provider's own choice: the budget is for the window that turn will have.
     let plan
         (policy: CompactionPolicy)
         (people: Attribution.State)
         (now: System.DateTimeOffset)
         (chosen: ModelId option)
+        (occasion: CompactionOccasion)
         (state: CompactionState)
         (items: ConversationItem list)
         : CompactionPlan option =
-        if waits policy now state then None
+        if Option.isSome state.Running || waits policy now state then None
         else
             let before = AgentConversation.tokens people (sent state items)
-            if before <= policy.Budget (windowOf chosen state) then None else cut policy people state items before
+            let forced () = if over policy people chosen state items then cut policy people state items before else None
+            match occasion with
+            | CompactionOccasion.BeforeTurn -> forced ()
+            | CompactionOccasion.AfterTurn -> seal policy people state items before |> Option.orElseWith forced
 
     /// The most characters that an account may run to. About 4,000 tokens: some pages, and
     /// small beside any budget, so that a conversation of accounts of accounts stays small.
