@@ -1143,6 +1143,13 @@ After the fixes land, one pass rewrites it to what still reproduces.
     waits, or until when.
   - The reason for a failure is recorded as the provider or the CLI said it.
   - What an account cost to write is not recorded. A turn's spend is (`AgentUsage`).
+  - The budget does not follow the model's context window. Inside one turn the agent runner
+    compacts its own context, at a window that its CLI chooses for the model, and a CLI that
+    does not know a model's id takes the smallest window for it: it compacted at about 170,000
+    tokens on a model that takes a million. The Nix package runs the `claude` of its agent SDK
+    (`nix/packages.nix`), so the CLI learns a model when the SDK moves. Nothing records which
+    window a turn ran with, so a model that the CLI does not know shows only as compactions
+    that come early.
   - Bodies are Markdown, but the transcript is a naive `author: body` join with no multi-line
     handling.
 - **Turn discipline is complete** (Phase 3). The queue drain enforces single-flight, interrupt is

@@ -8,6 +8,10 @@ Use this page to install Yession from its flake, or to run the deployment of
 addon, which it builds from source, and defaults `YESSION_BIN_CLAUDE`, `YESSION_BIN_GIT` and
 `YESSION_BIN_DOCKER` to store paths.
 
+`YESSION_BIN_CLAUDE` is the `claude` that the agent SDK ships, patched to run on a Nix host. The
+package does not take it from nixpkgs, so the version of `claude` changes only when the version
+of the SDK changes. Set the variable to run a different `claude`.
+
 Pin the input and leave its nixpkgs alone, because the package builds the addon against that
 pin:
 
