@@ -95,3 +95,90 @@ module AgentReading =
     /// What those lines cost the turn (`TokenEstimate`), each with the line break that ends it.
     let tokens (people: Attribution.State) (items: ConversationItem list) : int =
         lines people items |> List.sumBy (fun said -> said.Length + 1) |> TokenEstimate.ofLength
+
+/// What the agent asks of the RECORD of the conversation (`read_conversation`): its items word
+/// for word, as the log has them. A turn is sent an account in place of the older ones
+/// (`Compaction`), and an account loses detail. The record is where the detail still is.
+type ConversationQuery =
+    { /// Words to find. Only the items that hold them are answered. Case does not matter.
+      Search : string option
+      /// Answer only the items before this place in the log, which an earlier answer gave.
+      /// `None` starts at the newest item.
+      Before : int64 option }
+
+module ConversationRecord =
+
+    /// The most characters that one answer holds: about 6,000 tokens. An answer is read by a
+    /// turn that is at work, so it must not be the conversation again.
+    [<Literal>]
+    let AnswerChars = 24000
+
+    /// One item as the record answers it: its place in the log, and then the line a turn
+    /// reads for it. The place is the item's own, so it is the same in every answer, and it
+    /// is what the next question names (`ConversationQuery.Before`).
+    ///
+    /// An item longer than a whole answer is cut, and says how much is missing.
+    let private entry (people: Attribution.State) (item: ConversationItem) : string =
+        let said = sprintf "#%d %s" (EventOffset.value item.Offset) (AgentReading.line people item)
+        if said.Length <= AnswerChars then said
+        else
+            sprintf
+                "%s\n[This item goes on for %d more characters. They are not shown.]"
+                (said.Substring (0, AnswerChars))
+                (said.Length - AnswerChars)
+
+    /// The answer to a question, as the text the agent reads. `items` is the whole
+    /// conversation, oldest first.
+    ///
+    /// Only what a turn can be told is here (`AgentReading.reads`): the record is the
+    /// conversation in full, not a second view with more in it. The newest items that fit
+    /// are answered, oldest first, and the answer says where to go on when there are more.
+    let read (people: Attribution.State) (items: ConversationItem list) (query: ConversationQuery) : string =
+        let inReach =
+            items
+            |> List.filter AgentReading.reads
+            |> List.filter (fun item ->
+                match query.Before with
+                | Some before -> EventOffset.value item.Offset < before
+                | None -> true)
+        let wanted =
+            match query.Search with
+            | Some words ->
+                inReach
+                |> List.filter (fun item ->
+                    (AgentReading.line people item).IndexOf (words, StringComparison.OrdinalIgnoreCase) >= 0)
+            | None -> inReach
+        // Newest first while it is decided what fits. The newest item is always answered.
+        let rec fit (room: int) (taken: (ConversationItem * string) list) (rest: ConversationItem list) =
+            match rest with
+            | [] -> taken, []
+            | item :: older ->
+                let said = entry people item
+                if List.isEmpty taken || said.Length + 1 <= room then fit (room - said.Length - 1) ((item, said) :: taken) older
+                else taken, rest
+        let answered, earlier = fit AnswerChars [] (List.rev wanted)
+        let reach =
+            match query.Before with
+            | Some before -> sprintf " before #%d" before
+            | None -> ""
+        match answered, query.Search with
+        | [], Some words -> sprintf "No item of the conversation%s holds \"%s\"." reach words
+        | [], None -> sprintf "The conversation has no item%s." reach
+        | (oldest, _) :: _, _ ->
+            let heading =
+                match query.Search with
+                | Some words -> sprintf "The items of the conversation%s that hold \"%s\", word for word, oldest first." reach words
+                | None -> sprintf "The items of the conversation%s, word for word, oldest first." reach
+            let goOn =
+                match earlier with
+                | [] -> []
+                | _ ->
+                    [ sprintf
+                          "%d earlier items are not shown. To read them, ask again with before = %d."
+                          (List.length earlier)
+                          (EventOffset.value oldest.Offset) ]
+            String.concat
+                "\n"
+                ([ heading; "The number before each item is its place in the record." ]
+                 @ goOn
+                 @ (answered |> List.map snd))

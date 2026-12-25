@@ -642,6 +642,67 @@ let private askedTests =
             }
     ]
 
+/// The record that the agent reads when an account does not have a detail
+/// (`ConversationRecord`). A conversation is written down and a question asked of it.
+let private recordTests =
+    let said (n: int64) (author: ActorRef) (body: string) = item n author body
+    let conversation =
+        [ said 3L (PeerRef ada) "Run the migration on staging."
+          said 8L ActorRef.Agent "Done. The migration ran in 4 seconds."
+          said 12L (PeerRef ada) "Now write the rollback." ]
+    let read (query: ConversationQuery) = ConversationRecord.read Attribution.empty conversation query
+    let everything = { Search = None; Before = None }
+    /// Six items of ten thousand characters, so that one answer cannot hold them all.
+    let long = [ for n in 1L .. 6L -> said n (PeerRef ada) (String.replicate 10000 "x") ]
+    testList "The record of the conversation" [
+        testCase "an item is answered word for word" <| fun () ->
+            Expect.stringContains (read everything) "ada: Run the migration on staging." "the line that a turn would read"
+
+        testCase "items are answered oldest first" <| fun () ->
+            let answer = read everything
+            Expect.isTrue (answer.IndexOf "Run the migration" < answer.IndexOf "Now write the rollback") "the order that it was said in"
+
+        testCase "each item is told with its place in the record" <| fun () ->
+            Expect.stringContains (read everything) "#8 agent: Done." "the number that the next question can name"
+
+        testCase "a search answers only the items that hold the words" <| fun () ->
+            Expect.isFalse ((read { everything with Search = Some "rollback" }).Contains "#3 ") "the first message does not hold them"
+
+        testCase "a search does not mind the case of the words" <| fun () ->
+            Expect.stringContains (read { everything with Search = Some "MIGRATION RAN" }) "#8 agent" "a person is not spelling an identifier"
+
+        testCase "a search that finds nothing says so" <| fun () ->
+            Expect.equal
+                (read { everything with Search = Some "kubernetes" })
+                "No item of the conversation holds \"kubernetes\"."
+                "the agent must not read silence as an answer"
+
+        testCase "a question about the items before a place answers none at or after it" <| fun () ->
+            Expect.isFalse ((read { everything with Before = Some 8L }).Contains "#8 ") "only what came before"
+
+        testCase "an answer that cannot hold every item says where to go on" <| fun () ->
+            Expect.stringContains
+                (ConversationRecord.read Attribution.empty long everything)
+                "ask again with before = 5"
+                "two items of ten thousand characters fit, and the older of them is the fifth"
+
+        testCase "an answer that cannot hold every item holds the newest" <| fun () ->
+            Expect.stringContains (ConversationRecord.read Attribution.empty long everything) "#6 ada" "the end of the conversation first"
+
+        testCase "the record holds nothing that a turn is never told" <| fun () ->
+            let stopped = { said 9L ActorRef.Agent "" with Content = ItemContent.Stopped (TurnStop.Interrupted ada) }
+            Expect.isFalse
+                ((ConversationRecord.read Attribution.empty (conversation @ [ stopped ]) everything).Contains "#9 ")
+                "it is the conversation in full, not a second view of it"
+
+        testCase "one item that is longer than a whole answer is cut, and says so" <| fun () ->
+            let huge = [ said 1L (PeerRef ada) (String.replicate 30000 "x") ]
+            Expect.stringContains
+                (ConversationRecord.read Attribution.empty huge everything)
+                "more characters. They are not shown."
+                "the agent knows that the answer is not the whole item"
+    ]
+
 let private promptTests =
     let asked = person 5L
     let turnOf (conversation: AgentConversation) =
@@ -671,6 +732,9 @@ let private promptTests =
                 (withAccount.IndexOf "ada asked for the migration" < withAccount.IndexOf (AgentReading.line Attribution.empty asked))
                 "the order that it happened in"
 
+        testCase "a turn is told how to read what the account stands in place of" <| fun () ->
+            Expect.stringContains withAccount AgentTools.ToolName.ReadConversation "the words are still in the record"
+
         testCase "a turn with no account is told nothing about one" <| fun () ->
             Expect.isFalse ((turnOf (AgentConversation.ofItems [ asked ])).Contains Prompting.earlierNote) "there is no summary to explain"
     ]
@@ -686,5 +750,6 @@ let tests =
         compactorTests
         sessionTests
         askedTests
+        recordTests
         promptTests
     ]

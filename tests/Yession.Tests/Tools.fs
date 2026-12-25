@@ -1594,4 +1594,48 @@ let private artifactReadTests =
         }
     ]
 
-let tests = testList "Tools" [ registryTests; sessionTests; fileTests; artifactReadTests; editTests; planTests; searchTests; auditTests ]
+/// `read_conversation`: the agent's way to the words that an account stands in place of. What
+/// an answer holds is `ConversationRecord`'s (pinned in `Compacting.fs`). Here, that the tool
+/// asks the record of this turn's capability, with the arguments it was called with.
+let private conversationTests =
+    let said (n: int64) (body: string) : Yession.Domain.Chat.ConversationItem =
+        { MessageId = MessageId.create (sprintf "m-%d" n) |> expect
+          Author = ActorRef.Agent
+          Content = Yession.Domain.Chat.ItemContent.Message body
+          Status = Yession.Domain.Chat.ConversationItemStatus.Complete
+          Offset = EventOffset.create n |> expect
+          Woke = None
+          CausedBy = None }
+    let registry =
+        AgentTools.registry
+            { AgentCapabilities.none with
+                Conversation =
+                  { ConversationCapabilities.Read =
+                      fun () -> async { return Attribution.empty, [ said 3L "the staging database is db-7"; said 8L "the tests passed" ] } } }
+    let answerTo (arguments: string) =
+        async {
+            match! registry.Invoke (call "yession" "read_conversation" arguments) with
+            | Ok answer -> return answer.Text
+            | Error reason -> return failwithf "read_conversation refused: %s" reason
+        }
+    testList "read_conversation" [
+        testCaseAsync "with no arguments it answers the conversation of this session" <|
+            async {
+                let! answer = answerTo "{}"
+                Expect.stringContains answer "the staging database is db-7" "word for word, from the record"
+            }
+
+        testCaseAsync "it searches for the words it was given" <|
+            async {
+                let! answer = answerTo """{"search":"passed"}"""
+                Expect.isFalse (answer.Contains "db-7") "only the item that holds them"
+            }
+
+        testCaseAsync "it answers only what came before the item it was given" <|
+            async {
+                let! answer = answerTo """{"before":8}"""
+                Expect.isFalse (answer.Contains "the tests passed") "the item named, and what follows it, stay out"
+            }
+    ]
+
+let tests = testList "Tools" [ registryTests; sessionTests; fileTests; artifactReadTests; editTests; planTests; conversationTests; searchTests; auditTests ]

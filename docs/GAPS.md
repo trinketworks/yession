@@ -1104,8 +1104,8 @@ After the fixes land, one pass rewrites it to what still reproduces.
   after starting it. Missing: a first-class long job that the session watches and reports on.
 - **The live agent's tool results are text renderings** of the typed capability results, with no
   structured tool-result schema. The agent can read back its own terminal commands
-  (`read_terminal`, plus the digest on the context pack, Plan 13 stages 3a/3b). No tool reads
-  session history beyond the prompt transcript.
+  (`read_terminal`, plus the digest on the context pack, Plan 13 stages 3a/3b), and what was
+  said in the session (`read_conversation`). No tool reads the tool calls of an earlier turn.
 - **The conversation a turn is sent is compacted, with gaps.** When the conversation costs more
   than the budget of `CompactionPolicy.standard`, the session writes an account of its older part
   before the turn starts, and the turn is sent the account and the items after it (`Compaction`,
@@ -1118,7 +1118,9 @@ After the fixes land, one pass rewrites it to what still reproduces.
   - A person asks for one with a message that starts with `/compact`, and can say after it
     what the account must keep. Nothing in the composer offers the command, and the cut is
     always just before that message: a person cannot choose where.
-  - The agent cannot read what an account covers. No tool reads the session history.
+  - The agent reads what an account covers with `read_conversation`: the conversation's items,
+    by search or page by page. It cannot read the tool results or the terminal output of an
+    earlier turn that way, and one item longer than an answer is cut.
   - The work of an earlier turn (its tool calls and commands) reaches an account only through
     what the agent said about it.
   - Each account is written from the account before it, so a detail can wear away over many
