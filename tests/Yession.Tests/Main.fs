@@ -52,6 +52,9 @@ let all =
         // Writing a few words is an HTTP conversation and nothing else: what is sent, how the
         // credential presents itself, and which useless answers are told apart.
         Tag.needs "Writing a few words" [ Tag.Ports ] (fun () -> Summaries.portsTests)
+        // And one real request, because only the provider can say that it accepts the ask for
+        // an account as this build sends it.
+        Tag.needs "Writing an account, live" [ Tag.LiveAgent; Tag.Ports ] (fun () -> Summaries.liveTests)
         Tag.needs "GitHubRepos" [] (fun () -> GitHubRepos.tests)
         Tag.needs "Launch surface" [] (fun () -> LaunchSurface.tests)
         // Finding a repo is an HTTP conversation on both sides — the provider's listing and
