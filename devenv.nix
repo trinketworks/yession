@@ -9,38 +9,6 @@ let
   # outside devenv's module system so flake.nix can build them without pulling devenv (that is
   # what keeps `nix build .#yession` pure). Imported here for `outputs` and the dev node_modules.
   yession = import ./nix/packages.nix { inherit pkgs lib; };
-
-  # apm-cli, HELD at 0.35.0: the version `apm.lock.yaml` was written by. nixpkgs has moved to
-  # 0.38.0, and that is not a version this repository can follow by running `agents --install`.
-  # 0.38 refuses the lock 0.35 wrote, and installed afresh it deploys the agent files somewhere
-  # else: an `applyTo: "**"` instruction is no longer written into `.claude/rules/` (Claude's
-  # instructions converge on AGENTS.md), and a package arrives as a native plugin under
-  # `.agents/plugins/`, declared in `.claude/settings.json`. Following it changes where an agent
-  # in this checkout reads its instructions, which is a change to make on purpose and not as the
-  # side effect of a nixpkgs bump.
-  #
-  # Until then this is nixpkgs' own expression for the package, with the source and the two
-  # phases that went with it put back as they were at 0.35.0 (its dependencies have not moved).
-  # To follow nixpkgs again: delete this, name `pkgs.apm-cli` below, and run `agents --install`.
-  apm-cli = pkgs.apm-cli.overridePythonAttrs (old: rec {
-    version = "0.35.0";
-    src = pkgs.fetchFromGitHub {
-      owner = "microsoft";
-      repo = "apm";
-      tag = "v${version}";
-      hash = "sha256-bMitX/+lDi1ba+TuorfYdN5eSJb0U/vrDuEGLelDwxw=";
-    };
-    # The wheel does not include scripts/, so RuntimeManager's repository-relative fallback
-    # does not work once installed.
-    postPatch = ''
-      substituteInPlace src/apm_cli/runtime/manager.py \
-        --replace-fail 'repo_root = current_file.parent.parent.parent.parent  # Go up to repo root' 'repo_root = Path("${placeholder "out"}/share/apm-cli")'
-    '';
-    postInstall = ''
-      install -Dm755 -t "$out/share/apm-cli/scripts/runtime" scripts/runtime/*
-      install -Dm755 -t "$out/share/apm-cli/scripts" scripts/github-token-helper.sh
-    '';
-  });
 in
 {
   languages.javascript.enable = true;
@@ -96,9 +64,8 @@ in
   # NR5KB8B5). macOS has its own, which the store's would shadow for no gain.
   #
   # apm-cli generates the agent files (skills, rules, AGENTS.md) from .apm/ and apm.yml, and
-  # checks them for drift (the `agents` verb). `apm.lock.yaml` records the version that wrote
-  # it, and a move of that version is followed by `agents --install`. It is held where the lock
-  # is, above, and not left to nixpkgs: see `apm-cli`.
+  # checks them for drift (the `agents` verb). It is nixpkgs' own build, so `apm.lock.yaml` records that version, and a
+  # nixpkgs bump that moves it is followed by `agents --install`.
   #
   # jq parses the payload of the PreToolUse hook (.claude/direct-tool-hook.sh). The harness runs
   # that hook outside this shell, so it reads jq from this shell's profile, which devenv links
@@ -119,7 +86,7 @@ in
   # a dependency of its own, and does not put `sshd` on PATH. Nothing starts the daemon:
   # `serve` runs `sshd -i` for one connection at a time.
   packages =
-    [ pkgs.git pkgs.gh pkgs.actionlint apm-cli pkgs.uv pkgs.python312 pkgs.caddy pkgs.zsh pkgs.jq
+    [ pkgs.git pkgs.gh pkgs.actionlint pkgs.apm-cli pkgs.uv pkgs.python312 pkgs.caddy pkgs.zsh pkgs.jq
       pkgs.bashInteractive ]
     ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux
          [ pkgs.dbus pkgs.gnome-keyring pkgs.bubblewrap pkgs.socat pkgs.ripgrep pkgs.eudev pkgs.procps
