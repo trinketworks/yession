@@ -80,7 +80,7 @@ let private covered (planned: CompactionPlan option) : MessageId list option =
 let private ids (ns: int64 list) = ns |> List.map messageId
 
 let private accountThrough (n: int64) : CompactionState =
-    { Compaction.none with Earlier = [ { Summary = "an account"; After = None; Through = offset n } ] }
+    { Compaction.none with Earlier = [ { Summary = "an account"; After = None; Through = offset n; Kind = SealKind.Final } ] }
 
 let private planTests =
     testList "Which compaction a policy asks for" [
@@ -173,9 +173,29 @@ let private planTests =
             Expect.equal seen.Value [ 3 ] "three failed one after another"
     ]
 
-/// A policy with room for everything, where the work ends at these items.
+/// These items, as seal points of one kind.
+let private pointsAt (kind: SealKind) (ns: int64 list) : SealPoint list =
+    ns |> List.map (fun n -> { At = messageId n; Kind = kind })
+
+/// A policy with room for everything, where the work ends at these items and can still change.
 let private sealingAt (points: int64 list) : CompactionPolicy =
-    { policy 1000 8 with SealPoints = fun _ -> ids points }
+    { policy 1000 8 with SealPoints = fun _ -> pointsAt SealKind.Provisional points }
+
+/// And one where it ends for good.
+let private settlingAt (points: int64 list) : CompactionPolicy =
+    { policy 1000 8 with SealPoints = fun _ -> pointsAt SealKind.Final points }
+
+/// Where a session stands with these accounts, each one from the end of the one before it.
+let private ledger (accounts: (SealKind * int64) list) : CompactionState =
+    let earlier, _ =
+        accounts
+        |> List.mapFold
+            (fun after (kind, through) ->
+                let account : EarlierConversation =
+                    { Summary = "an account"; After = after; Through = offset through; Kind = kind }
+                account, Some account.Through)
+            None
+    { Compaction.none with Earlier = earlier }
 
 let private sealTests =
     testList "The seal of a stretch of the work" [
@@ -221,6 +241,44 @@ let private sealTests =
         testCase "a seal never passes an item that is still under way" <| fun () ->
             let conversation = [ person 1L; { agent 2L with Status = ConversationItemStatus.Streaming }; person 3L; agent 4L ]
             Expect.isNone (planAfter (sealingAt [ 4L ]) Compaction.none conversation) "its words are not final"
+
+        testCase "a seal says whether the work can still change" <| fun () ->
+            Expect.equal
+                ([ sealingAt [ 4L ]; settlingAt [ 4L ] ]
+                 |> List.map (fun policy -> planAfter policy Compaction.none three |> Option.map (fun p -> p.Kind)))
+                [ Some SealKind.Provisional; Some SealKind.Final ]
+                "as the point does"
+
+        // A small revision or most of the account: an account written from another cannot tell.
+        testCase "a final seal is written again from the words that the provisional ones cover" <| fun () ->
+            Expect.equal
+                (planAfter (settlingAt [ 6L ]) (ledger [ SealKind.Provisional, 2L; SealKind.Provisional, 4L ]) three |> covered)
+                (Some (ids [ 1L; 2L; 3L; 4L; 5L; 6L ]))
+                "how the work came out, and not what an account said of it"
+
+        testCase "a final seal goes back to the last account that stands" <| fun () ->
+            Expect.equal
+                (planAfter (settlingAt [ 6L ]) (ledger [ SealKind.Final, 2L; SealKind.Provisional, 4L ]) three
+                 |> Option.map (fun p -> p.After, p.Covers |> List.map (fun i -> i.MessageId)))
+                (Some (Some (offset 2L), ids [ 3L; 4L; 5L; 6L ]))
+                "settled work is not written again"
+
+        testCase "a final seal that would read too much leaves the oldest provisional account" <| fun () ->
+            Expect.equal
+                (planAfter
+                    { settlingAt [ 6L ] with Reads = 16 }
+                    (ledger [ SealKind.Provisional, 2L; SealKind.Provisional, 4L ])
+                    three
+                 |> covered)
+                (Some (ids [ 3L; 4L; 5L; 6L ]))
+                "16 tokens can be read, and 24 cannot"
+
+        testCase "settled work is sealed before the work that began after it" <| fun () ->
+            let both = { settlingAt [ 4L ] with SealPoints = fun _ -> pointsAt SealKind.Final [ 4L ] @ pointsAt SealKind.Provisional [ 6L ] }
+            Expect.equal
+                (planAfter both Compaction.none three |> Option.map (fun p -> p.Kind, p.Through))
+                (Some (SealKind.Final, offset 4L))
+                "the next seal takes the rest"
 
         testCase "when a turn ends over the budget with nothing to seal, the conversation is cut" <| fun () ->
             Expect.equal
@@ -284,45 +342,54 @@ let private merged = became PrTransition.Merged PrMerged
 let private closed = became PrTransition.Closed PrClosed
 
 /// Where the product seals the work: what became of the pull requests of a session, and the
-/// openings that end a stretch.
+/// openings and endings that end a stretch.
 let private sealPointTests =
     let points = AutoCompaction.policy.SealPoints
+    let provisional, final = pointsAt SealKind.Provisional, pointsAt SealKind.Final
+    /// The first pull request, opened and watched, and what comes after it.
+    let after (items: ConversationItem list) = points ([ opened 1L 1; watched 2L 1 ] @ items)
     testList "Where the product seals the work" [
-        testCase "a pull request that is opened with no other in flight is a seal point" <| fun () ->
-            Expect.equal (points [ person 1L; opened 2L 1; watched 3L 1; agent 4L ]) (ids [ 2L ]) "what comes next is a wait"
+        testCase "a pull request that is opened with no other in flight is a provisional seal" <| fun () ->
+            Expect.equal (points [ person 1L; opened 2L 1; watched 3L 1; agent 4L ]) (provisional [ 2L ]) "what comes next is a wait"
+
+        testCase "a pull request that is merged with no other in flight is a final seal" <| fun () ->
+            Expect.equal (after [ merged 3L 1 ]) (provisional [ 1L ] @ final [ 3L ]) "nothing will change it now"
+
+        testCase "a pull request that is closed with no other in flight is a final seal" <| fun () ->
+            Expect.equal (after [ closed 3L 1 ]) (provisional [ 1L ] @ final [ 3L ]) "work that was given up is settled too"
 
         testCase "with two pull requests in flight, nothing is sealed" <| fun () ->
-            Expect.isEmpty (points [ opened 1L 1; watched 2L 1; opened 3L 2; watched 4L 2 ]) "the session works on both by turns"
+            Expect.isEmpty (after [ opened 3L 2; watched 4L 2 ]) "the session works on both by turns"
 
-        testCase "a pull request that was opened beside another is not a seal point when the other lands" <| fun () ->
-            Expect.equal
-                (points [ opened 1L 1; watched 2L 1; opened 3L 2; watched 4L 2; merged 5L 1 ])
-                (ids [ 1L ])
-                "the work between the two openings is a part of each"
+        testCase "the first of two pull requests to land seals nothing" <| fun () ->
+            Expect.equal (after [ opened 3L 2; watched 4L 2; merged 5L 1 ]) (provisional [ 1L ]) "a part of that work is the other's"
 
-        testCase "a pull request that is opened after the one before it landed is a seal point" <| fun () ->
+        testCase "the last of two pull requests to settle is a final seal of both" <| fun () ->
             Expect.equal
-                (points [ opened 1L 1; watched 2L 1; merged 3L 1; opened 4L 2; watched 5L 2 ])
-                (ids [ 1L; 4L ])
+                (after [ opened 3L 2; watched 4L 2; merged 5L 1; closed 6L 2 ])
+                (provisional [ 1L ] @ final [ 6L ])
+                "what was made side by side is told together"
+
+        testCase "a pull request that is opened after the one before it landed is a provisional seal" <| fun () ->
+            Expect.equal
+                (after [ merged 3L 1; opened 4L 2; watched 5L 2 ])
+                (provisional [ 1L ] @ final [ 3L ] @ provisional [ 4L ])
                 "one after the other"
 
-        testCase "a pull request that somebody closed is in flight no longer" <| fun () ->
+        testCase "a pull request that the session stopped watching does not hold the one after it" <| fun () ->
             Expect.equal
-                (points [ opened 1L 1; watched 2L 1; closed 3L 1; opened 4L 2; watched 5L 2 ])
-                (ids [ 1L; 4L ])
-                "abandoned work holds nothing"
-
-        testCase "a pull request that the session stopped watching is in flight no longer" <| fun () ->
-            Expect.equal
-                (points [ opened 1L 1; watched 2L 1; unwatched 3L 1; opened 4L 2; watched 5L 2 ])
-                (ids [ 1L; 4L ])
-                "nothing will say what comes of it"
+                (after [ unwatched 3L 1; opened 4L 2; watched 5L 2 ])
+                (provisional [ 1L; 4L ])
+                "nothing will say what comes of it, so it is not settled either"
 
         testCase "a pull request that nobody watches does not hold the seals after it" <| fun () ->
-            Expect.equal (points [ opened 1L 1; opened 2L 2; watched 3L 2 ]) (ids [ 1L; 2L ]) "it has no end in the log"
+            Expect.equal (points [ opened 1L 1; opened 2L 2; watched 3L 2 ]) (provisional [ 1L; 2L ]) "it has no end in the log"
 
         testCase "a pull request that somebody else opened is not work of this session" <| fun () ->
-            Expect.equal (points [ watched 1L 7; opened 2L 1; watched 3L 1 ]) (ids [ 2L ]) "the session only watches it"
+            Expect.equal
+                (points [ watched 1L 7; opened 2L 1; watched 3L 1; merged 4L 7 ])
+                (provisional [ 2L ])
+                "the session only watches it"
     ]
 
 /// An event on the record, at a place and a time.
@@ -389,7 +456,7 @@ let private readsTests =
         // The account in force is read with the rest, so it takes its part of the room.
         testCase "the account in force counts in what a model reads" <| fun () ->
             let standing =
-                { Compaction.none with Earlier = [ { Summary = String.replicate 32 "s"; After = None; Through = offset 2L } ] }
+                { Compaction.none with Earlier = [ { Summary = String.replicate 32 "s"; After = None; Through = offset 2L; Kind = SealKind.Final } ] }
             Expect.equal
                 (planReading 17 standing)
                 (Some (ids [ 3L; 4L ]))
@@ -433,14 +500,17 @@ let private started (n: int64) (through: int64) =
     ConversationCompactionStarted { MessageId = messageId n; Through = offset through; CausedBy = None }
 
 /// An account of the stretch after `from`, or of the conversation from its start.
-let private compactedFrom (n: int64) (from: int64 option) (through: int64) (summary: string) =
+let private compactedAs (kind: SealKind) (n: int64) (from: int64 option) (through: int64) (summary: string) =
     ConversationCompacted
         { MessageId = messageId n
           After = from |> Option.map offset
           Through = offset through
+          Kind = kind
           Summary = summary
           TokensBefore = 24
           TokensAfter = 12 }
+
+let private compactedFrom = compactedAs SealKind.Final
 
 let private compacted (n: int64) (through: int64) (summary: string) =
     compactedFrom n None through summary
@@ -470,6 +540,14 @@ let private stateTests =
                       compactedFrom 30L (Some 4L) 6L "third"
                       compactedFrom 40L (Some 2L) 6L "second and third" ]
             Expect.equal (state.Earlier |> List.map (fun e -> e.Summary)) [ "first"; "second and third" ] "nothing is told twice"
+
+        testCase "a final account takes the place of the provisional ones that it was written again from" <| fun () ->
+            let state =
+                after
+                    [ compacted 10L 2L "first"
+                      compactedAs SealKind.Provisional 20L (Some 2L) 4L "opened"
+                      compactedFrom 30L (Some 2L) 6L "merged" ]
+            Expect.equal (state.Earlier |> List.map (fun e -> e.Summary)) [ "first"; "merged" ] "the work as it came out"
 
         testCase "an account from the start takes the place of all that came before" <| fun () ->
             let state = after [ compacted 10L 2L "first"; compactedFrom 20L (Some 2L) 4L "second"; compacted 30L 6L "all of it" ]
@@ -565,7 +643,7 @@ let private shapedTests =
 
 /// A plan to write an account of these items, from these accounts.
 let private planOf (from: EarlierConversation list) (covers: ConversationItem list) : CompactionPlan =
-    { After = None; Through = offset 9L; From = from; Covers = covers; TokensBefore = 24 }
+    { After = None; Through = offset 9L; Kind = SealKind.Final; From = from; Covers = covers; TokensBefore = 24 }
 
 let private askTests =
     let covers = [ person 1L; agent 2L ]
@@ -581,8 +659,8 @@ let private askTests =
 
         testCase "a later ask starts with the accounts in force, oldest first" <| fun () ->
             let earlier =
-                [ { Summary = "ada asked for the migration"; After = None; Through = offset 2L }
-                  { Summary = "the migration ran"; After = Some (offset 2L); Through = offset 4L } ]
+                [ { Summary = "ada asked for the migration"; After = None; Through = offset 2L; Kind = SealKind.Final }
+                  { Summary = "the migration ran"; After = Some (offset 2L); Through = offset 4L; Kind = SealKind.Final } ]
             let lines = (Compaction.ask Attribution.empty (planOf earlier [ person 5L; agent 6L ]) []).Lines
             Expect.equal
                 (lines |> List.take 2 |> List.map (fun line -> line.Contains "ada asked for the migration", line.Contains "the migration ran"))
@@ -590,7 +668,7 @@ let private askTests =
                 "the new account must carry both on, and the later one is correct"
 
         testCase "the commands of an ask start after the last account that it is written from" <| fun () ->
-            let earlier = [ { Summary = "an account"; After = None; Through = offset 2L } ]
+            let earlier = [ { Summary = "an account"; After = None; Through = offset 2L; Kind = SealKind.Final } ]
             Expect.equal (Compaction.readsAfter (planOf earlier covers)) (Some (offset 2L)) "the account says how the ones before it ended"
 
         testCase "the note of a compaction is not read by a turn" <| fun () ->
@@ -600,7 +678,7 @@ let private askTests =
                     Content =
                         ItemContent.Act (
                             Act.ConversationCompacted
-                                { MessageId = messageId 9L; After = None; Through = offset 2L; Summary = "an account"; TokensBefore = 24; TokensAfter = 12 }
+                                { MessageId = messageId 9L; After = None; Through = offset 2L; Kind = SealKind.Final; Summary = "an account"; TokensBefore = 24; TokensAfter = 12 }
                         ) }
             Expect.isFalse (AgentReading.reads note) "the turn is told the account itself"
     ]
@@ -806,7 +884,8 @@ let private waitingCompactor () =
 
 /// A policy with room for everything, where the work ends at the second answer of `logOf`.
 let private sealingTwo : CompactionPolicy =
-    { policy 1000 8 with SealPoints = fun _ -> [ MessageId.create "answer-2" |> expect ] }
+    { policy 1000 8 with
+        SealPoints = fun _ -> [ { At = MessageId.create "answer-2" |> expect; Kind = SealKind.Provisional } ] }
 
 /// Start a turn's own compaction and say whether it has answered.
 let private beforeTurn (compactor: Compactor.Compactor) (log: EventLog<SessionEvent>) (write: Summarize) =
@@ -934,6 +1013,7 @@ let private sessionTests =
                             { MessageId = messageId 90L
                               After = None
                               Through = start
+                              Kind = SealKind.Final
                               Summary = "the first exchange"
                               TokensBefore = 24
                               TokensAfter = 16 })
@@ -1246,8 +1326,8 @@ let private promptTests =
               People = Attribution.empty
               OwnConnections = []
               Planning = false }).Turn
-    let first : EarlierConversation = { Summary = "ada asked for the migration"; After = None; Through = offset 2L }
-    let second : EarlierConversation = { Summary = "the migration ran"; After = Some (offset 2L); Through = offset 4L }
+    let first : EarlierConversation = { Summary = "ada asked for the migration"; After = None; Through = offset 2L; Kind = SealKind.Final }
+    let second : EarlierConversation = { Summary = "the migration ran"; After = Some (offset 2L); Through = offset 4L; Kind = SealKind.Final }
     let withAccount = turnOf { Earlier = [ first ]; Recent = [ asked ] }
     let withTwo = turnOf { Earlier = [ first; second ]; Recent = [ asked ] }
     testList "What a turn is told of a compacted conversation" [

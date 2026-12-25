@@ -2,6 +2,31 @@ namespace Yession.Domain.Chat
 
 open Yession.Domain
 
+/// Whether the account of a stretch of the conversation stands, or is written again when the
+/// work that it tells of has settled.
+[<RequireQualifiedAccess>]
+type SealKind =
+    /// The work can still change: a check fails, a review asks for more, or somebody gives it
+    /// up. The account is written again, from the words in the log, when it settles.
+    | Provisional
+    /// The work is settled, or the account was written because the conversation was too long.
+    /// Nothing writes it again until the conversation is too long.
+    | Final
+
+module SealKind =
+
+    /// The word for each on the wire.
+    let name (kind: SealKind) : string =
+        match kind with
+        | SealKind.Provisional -> "provisional"
+        | SealKind.Final -> "final"
+
+    let parse (raw: string) : Result<SealKind, string> =
+        match raw with
+        | "provisional" -> Ok SealKind.Provisional
+        | "final" -> Ok SealKind.Final
+        | other -> Error (sprintf "'%s' is not a kind of account" other)
+
 /// The facts a conversation records — a message drained from the queue and sent, and a command the gate refused.
 ///
 /// These sit BELOW `SessionEvent`, because the union names them, while the
@@ -149,6 +174,8 @@ and ConversationCompacted =
       /// could start anywhere else.
       After : EventOffset option
       Through : EventOffset
+      /// Whether it stands. An account from before there were two kinds does.
+      Kind : SealKind
       /// The account, as a model wrote it.
       Summary : string
       /// What the conversation cost a turn before (`TokenEstimate`), and after.

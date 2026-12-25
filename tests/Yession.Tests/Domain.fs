@@ -549,6 +549,7 @@ let private frameSerializationTests =
                       { MessageId = messageId
                         After = Some (EventOffset.create 4L |> expect)
                         Through = EventOffset.create 12L |> expect
+                        Kind = SealKind.Provisional
                         Summary = "1. Requests: ada asked for the migration."
                         TokensBefore = 41000
                         TokensAfter = 12000 }
@@ -781,9 +782,9 @@ let private frameSerializationTests =
                       Antecedent = None })
                 "a line without antecedent decodes with Antecedent = None"
 
-        testCase "an account written before a stretch had a start covers the conversation from its start" <| fun () ->
-            // Every account was one of the whole conversation before it, so a log that says
-            // nothing of where an account starts means that and not "unknown".
+        testCase "an account written before a stretch had a start covers the conversation from its start, and stands" <| fun () ->
+            // Every account was one of the whole conversation before it, and nothing wrote one
+            // again, so a log that says neither means both and not "unknown".
             let legacy =
                 """{"type":"conversationCompacted","payload":{"messageId":"msg-legacy","through":"12","summary":"an account","tokensBefore":24,"tokensAfter":12}}"""
             Expect.equal
@@ -792,10 +793,16 @@ let private frameSerializationTests =
                     { MessageId = MessageId.create "msg-legacy" |> expect
                       After = None
                       Through = EventOffset.create 12L |> expect
+                      Kind = SealKind.Final
                       Summary = "an account"
                       TokensBefore = 24
                       TokensAfter = 12 })
-                "a line with no start decodes with After = None"
+                "a line with no start and no kind decodes as what every account was"
+
+        testCase "an account of a kind that this build does not know is refused" <| fun () ->
+            let unknown =
+                """{"type":"conversationCompacted","payload":{"messageId":"m","through":"12","kind":"draft","summary":"s","tokensBefore":24,"tokensAfter":12}}"""
+            Expect.isError (Codec.fromString Events.sessionEvent unknown) "read as final, it would never be written again"
 
         testCase "a turn started before wakes existed decodes to a message cause" <| fun () ->
             // Pre-Plan-20 turns carried only `triggeredByMessageId` — every one was

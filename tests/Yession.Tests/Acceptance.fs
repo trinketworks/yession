@@ -2238,6 +2238,7 @@ let private uiChecklistTests =
                             { MessageId = noteId
                               After = None
                               Through = EventOffset.create 1L |> expect
+                              Kind = SealKind.Final
                               Summary = account
                               TokensBefore = 41000
                               TokensAfter = 12000 })

@@ -17,7 +17,9 @@ module Yession.Tests.Summaries
 open Fable.Core
 open Fable.NodeExtras
 open Fable.Pyxpecto
+open Yession.Domain
 open Yession.Domain.Agent
+open Yession.Domain.Chat
 open Yession.Domain.Sandboxes
 open Yession.App
 open Yession.Host
@@ -58,6 +60,11 @@ let private account (lines: string list) : SummaryAsk =
 let private stoppingFor (reason: string) (said: string) =
     fun (_: IncomingMessage) (res: ServerResponse) ->
         json res 200 (sprintf """{"content":[{"type":"text","text":"%s"}],"stop_reason":"%s"}""" said reason)
+
+let private expect =
+    function
+    | Ok value -> value
+    | Error reason -> failwith reason
 
 let private expectOk (result: Result<string, string>) =
     match result with
@@ -216,8 +223,9 @@ let portsTests =
 /// Whether the provider answers the ask for an account (the model that the query names, the
 /// effort, a query with no tool) is the provider's to say, and an ask that it refuses fails
 /// every compaction of every session. Nothing cheaper than one real query sees that, so this
-/// makes one, of a conversation of three lines, the way a session makes it: through
-/// `ClaudeConnection.summarize`, which gives an account to the agent runner.
+/// makes one, of a conversation of three lines, the way a session makes it: the ask is the
+/// product's own (`Compaction.ask`), and it goes through `ClaudeConnection.summarize`, which
+/// gives an account to the agent runner.
 ///
 /// It asserts that an account came back, and nothing about its words: what a model wrote is
 /// not a contract.
@@ -233,14 +241,29 @@ let liveTests =
                     match Interop.envOr "CLAUDE_CODE_OAUTH_TOKEN" "" with
                     | "" -> "ANTHROPIC_API_KEY", Interop.envOr "ANTHROPIC_API_KEY" ""
                     | token -> "CLAUDE_CODE_OAUTH_TOKEN", token
-                let ask : SummaryAsk =
-                    { Kind = SummaryKind.Account
-                      Task = "Write the account of this working session in three short sentences, between <summary> and </summary>."
-                      Lines =
-                        [ "ada: Run the migration on the staging database, db-7."
-                          "agent: Done. The migration ran in 4 seconds and `check` passed."
-                          "ada: Good. Next, write the rollback." ]
-                      Budget = 600 }
+                let said (n: int64) (author: ActorRef) (words: string) : ConversationItem =
+                    { MessageId = MessageId.create (sprintf "m-%d" n) |> expect
+                      Author = author
+                      Content = ItemContent.Message words
+                      Status = Complete
+                      Offset = EventOffset.create n |> expect
+                      Woke = None
+                      CausedBy = None }
+                let ada = PeerRef (PeerId.create "ada" |> expect)
+                let covers =
+                    [ said 1L ada "Run the migration on the staging database, db-7."
+                      said 2L ActorRef.Agent "Done. The migration ran in 4 seconds and `check` passed."
+                      said 3L ada "Good. Next, write the rollback." ]
+                let ask =
+                    Compaction.ask
+                        Yession.Domain.Attribution.empty
+                        { After = None
+                          Through = EventOffset.create 3L |> expect
+                          Kind = SealKind.Final
+                          From = []
+                          Covers = covers
+                          TokensBefore = 0 }
+                        []
                 let! said =
                     ClaudeConnection.summarize
                         HostBackend

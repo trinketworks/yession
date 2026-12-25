@@ -1886,6 +1886,7 @@ let private conversationCompacted : ItemContent * ConversationItemStatus =
             { MessageId = MessageId.create "msg-conversation-compacted" |> expect
               After = None
               Through = EventOffset.create 12L |> expect
+              Kind = SealKind.Final
               Summary =
                 String.concat
                     "\n"
