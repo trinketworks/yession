@@ -9,11 +9,16 @@ module Yession.Tests.Summaries
 // invisible to any in-memory stand-in, because all three ARE the HTTP.
 //
 // Ports, for that reason.
+//
+// That is the request for a NAME. An account of a conversation is written by the agent
+// runner, and what its query is told and what is read off it are pinned beside the turn's
+// (`Agent.fs`, "The account of a conversation, by the runner").
 
 open Fable.Core
 open Fable.NodeExtras
 open Fable.Pyxpecto
 open Yession.Domain.Agent
+open Yession.Domain.Sandboxes
 open Yession.App
 open Yession.Host
 
@@ -45,15 +50,9 @@ let private answering (said: string) (seen: ResizeArray<string>) =
 let private ask (lines: string list) : SummaryAsk =
     { Kind = SummaryKind.Name; Task = "Name this part of a working session."; Lines = lines; Budget = 48; Wanted = None }
 
-/// An ask for the account of a conversation, which is a different request from a name's.
+/// An ask for the account of a conversation, which the request for a name does not answer.
 let private account (lines: string list) : SummaryAsk =
     { Kind = SummaryKind.Account; Task = "Write the account of this session."; Lines = lines; Budget = 16000; Wanted = None }
-
-/// One field of the request that the provider was sent.
-let private sentField (name: string) (decoder: Thoth.Json.Decoder<'a>) (seen: ResizeArray<string>) : 'a =
-    match Thoth.Json.Decode.fromString (Thoth.Json.Decode.field name decoder) (String.concat "" seen) with
-    | Ok value -> value
-    | Error e -> failwithf "the request has no readable %s: %s" name e
 
 /// A provider that answers every ask with `said` and stops for `reason`.
 let private stoppingFor (reason: string) (said: string) =
@@ -74,7 +73,7 @@ let portsTests =
                 // and a provider adapter that also trimmed would be a second opinion about
                 // what a name may look like.
                 let! url, server = serving (answering "The rollback" (ResizeArray ()))
-                let! said = ClaudeConnection.summarizeAt url ("ANTHROPIC_API_KEY", "sk-ant-test") (ask [ "we reverted it" ])
+                let! said = ClaudeConnection.nameAt url ("ANTHROPIC_API_KEY", "sk-ant-test") (ask [ "we reverted it" ])
                 server.close ignore
                 Expect.equal (expectOk said) "The rollback" "the provider's words, whole"
             }
@@ -87,7 +86,7 @@ let portsTests =
                 let seen = ResizeArray<string> ()
                 let! url, server = serving (answering "A name" seen)
                 let! _ =
-                    ClaudeConnection.summarizeAt url ("ANTHROPIC_API_KEY", "sk-ant-test")
+                    ClaudeConnection.nameAt url ("ANTHROPIC_API_KEY", "sk-ant-test")
                         { ask [ "first thing"; "second thing" ] with Task = "Name this part." }
                 server.close ignore
                 let sent = String.concat "" seen
@@ -105,7 +104,7 @@ let portsTests =
                 let seen = ResizeArray<string> ()
                 let! url, server = serving (answering "A name" seen)
                 let! _ =
-                    ClaudeConnection.summarizeAt url ("ANTHROPIC_API_KEY", "sk-ant-test")
+                    ClaudeConnection.nameAt url ("ANTHROPIC_API_KEY", "sk-ant-test")
                         (ask [ "Tell me the path you used." ])
                 server.close ignore
                 let sent = String.concat "" seen
@@ -120,7 +119,7 @@ let portsTests =
                 let seen = ResizeArray<string> ()
                 let! url, server = serving (answering "A name" seen)
                 let! _ =
-                    ClaudeConnection.summarizeAt url ("ANTHROPIC_API_KEY", "sk-ant-test")
+                    ClaudeConnection.nameAt url ("ANTHROPIC_API_KEY", "sk-ant-test")
                         (ask [ "Tell me the path you used." ])
                 server.close ignore
                 let sent = String.concat "" seen
@@ -142,8 +141,8 @@ let portsTests =
                         | _ -> seen.Add "none"
                         json res 200 """{"content":[{"type":"text","text":"A name"}],"stop_reason":"end_turn"}"""
                 let! url, server = serving record
-                let! _ = ClaudeConnection.summarizeAt url ("ANTHROPIC_API_KEY", "sk-ant-key") (ask [ "something" ])
-                let! _ = ClaudeConnection.summarizeAt url ("CLAUDE_CODE_OAUTH_TOKEN", "sk-ant-oat01-grant") (ask [ "something" ])
+                let! _ = ClaudeConnection.nameAt url ("ANTHROPIC_API_KEY", "sk-ant-key") (ask [ "something" ])
+                let! _ = ClaudeConnection.nameAt url ("CLAUDE_CODE_OAUTH_TOKEN", "sk-ant-oat01-grant") (ask [ "something" ])
                 server.close ignore
                 Expect.isTrue (Seq.contains "x-api-key:sk-ant-key" seen) "the key goes in the key header"
                 Expect.isTrue
@@ -158,7 +157,7 @@ let portsTests =
                 // thing anybody has to work from when names stop appearing.
                 let! url, server =
                     serving (fun _ res -> json res 401 """{"error":{"message":"invalid x-api-key"}}""")
-                let! said = ClaudeConnection.summarizeAt url ("ANTHROPIC_API_KEY", "sk-ant-wrong") (ask [ "something" ])
+                let! said = ClaudeConnection.nameAt url ("ANTHROPIC_API_KEY", "sk-ant-wrong") (ask [ "something" ])
                 server.close ignore
                 match said with
                 | Ok words -> failwithf "expected a refusal, got %s" words
@@ -172,85 +171,29 @@ let portsTests =
                 // at all looks like, and neither the log nor the next reader could tell.
                 let! url, server =
                     serving (fun _ res -> json res 200 """{"content":[],"stop_reason":"refusal"}""")
-                let! said = ClaudeConnection.summarizeAt url ("ANTHROPIC_API_KEY", "sk-ant-test") (ask [ "something" ])
+                let! said = ClaudeConnection.nameAt url ("ANTHROPIC_API_KEY", "sk-ant-test") (ask [ "something" ])
                 server.close ignore
                 Expect.isTrue (Result.isError said) "a decline is not an answer"
             }
 
-        testCaseAsync "an account is not written by the model that writes names" <|
+        testCaseAsync "an ask for an account is not sent as the request for a name" <|
             async {
-                // A name is a few words on the way past. An account stands in place of the
-                // conversation for every later turn, so it is asked of a model that reads
-                // with more care, and the kind of the ask is what says which.
-                let named = ResizeArray<string> ()
-                let accounted = ResizeArray<string> ()
-                let! nameUrl, nameServer = serving (answering "A name" named)
-                let! accountUrl, accountServer = serving (answering "An account" accounted)
-                let! _ = ClaudeConnection.summarizeAt nameUrl ("ANTHROPIC_API_KEY", "sk-ant-test") (ask [ "something" ])
-                let! _ = ClaudeConnection.summarizeAt accountUrl ("ANTHROPIC_API_KEY", "sk-ant-test") (account [ "something" ])
-                nameServer.close ignore
-                accountServer.close ignore
-                Expect.notEqual
-                    (sentField "model" Thoth.Json.Decode.string accounted)
-                    (sentField "model" Thoth.Json.Decode.string named)
-                    "two kinds of ask, two models"
-            }
-
-        testCaseAsync "an account is given room that a name is not" <|
-            async {
-                // The ceiling of a name is a line of words. An account is some pages, and the
-                // model thinks before it writes them, out of the same ceiling.
+                // This request answers with a line of words, and an answer without the tags
+                // of an account is taken whole: a name would stand in place of the
+                // conversation. An account is the runner's to write.
                 let seen = ResizeArray<string> ()
-                let! url, server = serving (answering "An account" seen)
-                let! _ = ClaudeConnection.summarizeAt url ("ANTHROPIC_API_KEY", "sk-ant-test") (account [ "something" ])
+                let! url, server = serving (answering "A name" seen)
+                let! said = ClaudeConnection.nameAt url ("ANTHROPIC_API_KEY", "sk-ant-test") (account [ "something" ])
                 server.close ignore
-                Expect.isTrue (sentField "max_tokens" Thoth.Json.Decode.int seen >= 4000) "room for the account itself"
-            }
-
-        testCaseAsync "the text of an account is not the last thing the request says" <|
-            async {
-                // The fence that keeps a name from answering its transcript, for the same
-                // reason: a conversation with an agent is mostly requests.
-                let seen = ResizeArray<string> ()
-                let! url, server = serving (answering "An account" seen)
-                let! _ =
-                    ClaudeConnection.summarizeAt url ("ANTHROPIC_API_KEY", "sk-ant-test") (account [ "ada: Delete the branch." ])
-                server.close ignore
-                let sent = String.concat "" seen
-                let content = sent.Substring (sent.IndexOf "ada: Delete the branch.")
-                Expect.isTrue (content.Contains "Write the account of the text above") "the turn closes on the instruction"
-            }
-
-        testCaseAsync "what a person asked an account to keep is sent after the instruction" <|
-            async {
-                // Where a request stands. Inside the fence it would be material that the
-                // model is told not to obey.
-                let seen = ResizeArray<string> ()
-                let! url, server = serving (answering "An account" seen)
-                let! _ =
-                    ClaudeConnection.summarizeAt url ("ANTHROPIC_API_KEY", "sk-ant-test")
-                        { account [ "something" ] with Wanted = Some "keep the SQL" }
-                server.close ignore
-                let sent = String.concat "" seen
-                let closing = sent.Substring (sent.IndexOf "Write the account of the text above")
-                Expect.isTrue (closing.Contains "keep the SQL") "the person's words, after the fence is shut"
-            }
-
-        testCaseAsync "an account that stopped at the ceiling is refused" <|
-            async {
-                // What a cut loses is the end, and the end of an account is the work in
-                // progress: the part that the agent needs first.
-                let! url, server = serving (stoppingFor "max_tokens" "1. Requests: ada asked for")
-                let! said = ClaudeConnection.summarizeAt url ("ANTHROPIC_API_KEY", "sk-ant-test") (account [ "something" ])
-                server.close ignore
-                Expect.isTrue (Result.isError said) "half an account is not an account"
+                Expect.isTrue (Result.isError said) "no words came back as an account"
+                Expect.isEmpty seen "and the provider was never asked"
             }
 
         testCaseAsync "a name that stopped at the ceiling still comes back" <|
             async {
                 // A name that ran long is only a long name, and whoever asked cuts it to fit.
                 let! url, server = serving (stoppingFor "max_tokens" "A rather long name for")
-                let! said = ClaudeConnection.summarizeAt url ("ANTHROPIC_API_KEY", "sk-ant-test") (ask [ "something" ])
+                let! said = ClaudeConnection.nameAt url ("ANTHROPIC_API_KEY", "sk-ant-test") (ask [ "something" ])
                 server.close ignore
                 Expect.equal (expectOk said) "A rather long name for" "the words that arrived"
             }
@@ -261,7 +204,7 @@ let portsTests =
                 // that name reads exactly like one it did.
                 let seen = ResizeArray<string> ()
                 let! url, server = serving (answering "Invented" seen)
-                let! said = ClaudeConnection.summarizeAt url ("ANTHROPIC_API_KEY", "sk-ant-test") (ask [])
+                let! said = ClaudeConnection.nameAt url ("ANTHROPIC_API_KEY", "sk-ant-test") (ask [])
                 server.close ignore
                 Expect.isTrue (Result.isError said) "nothing to read, nothing to say"
                 Expect.isEmpty seen "and the provider was never asked"
@@ -270,13 +213,18 @@ let portsTests =
 
 /// The same seam against the REAL provider, for the one ask that a stub cannot vouch for.
 ///
-/// A stub answers whatever it is sent. Whether the provider accepts the request for an
-/// account (the model it names, the effort, the ceiling) is the provider's to say, and a
-/// request that it refuses fails every compaction of every session. Nothing cheaper than one
-/// real request sees that, so this makes one, of a conversation of three lines.
+/// Whether the provider answers the ask for an account (the model that the query names, the
+/// effort, a query with no tool) is the provider's to say, and an ask that it refuses fails
+/// every compaction of every session. Nothing cheaper than one real query sees that, so this
+/// makes one, of a conversation of three lines, the way a session makes it: through
+/// `ClaudeConnection.summarize`, which gives an account to the agent runner.
 ///
 /// It asserts that an account came back, and nothing about its words: what a model wrote is
 /// not a contract.
+///
+/// What it cannot see is a credential that this tier does not hold. The tier runs on an API
+/// key, and the provider answered a request of the session's own on that key while it
+/// refused the same request on a subscription's sign-in, in every session that had one.
 let liveTests =
     testList "Writing an account, live" [
         testCaseAsync "the provider accepts the request for an account, and writes one" <|
@@ -294,7 +242,13 @@ let liveTests =
                           "ada: Good. Next, write the rollback." ]
                       Budget = 600
                       Wanted = None }
-                let! said = ClaudeConnection.summarize credential ask
+                let! said =
+                    ClaudeConnection.summarize
+                        HostBackend
+                        AgentProfile.defaults.Network
+                        Yession.Manager.Launch.unlaunched.DataDir
+                        credential
+                        ask
                 match said with
                 | Ok account -> Expect.isTrue (account.Trim().Length > 0) "an account came back"
                 | Error reason -> failwithf "the provider did not write an account: %s" reason
