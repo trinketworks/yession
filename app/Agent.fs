@@ -379,6 +379,8 @@ module Turn =
         // so that the record shows where a turn began to work from a summary.
         | MessageCase.CompactBoundary compacted ->
             state, [ AgentResponseChunk.ContextCompacted (compacted.pre_tokens, compacted.post_tokens) ]
+        // Which CLI runs is `CliVersion`'s to judge.
+        | MessageCase.Init _
         | MessageCase.Other _ -> state, []
 
     /// What the turn answers with: the reason it stopped, or what the model said.
@@ -426,6 +428,40 @@ module Turn =
             | StreamEnded -> outcome state
             | Threw reason -> Error reason
         pending, answer, state.Usage
+
+// --- which CLI a turn ran on ----------------------------------------------------------------
+
+/// Whether the `claude` that a turn runs is the one this build's agent SDK was made with.
+///
+/// The package's install check holds the pair together (`nix/packages.nix`), and it cannot see
+/// a `claude` named at run time: an operator's `YESSION_BIN_CLAUDE`, or one inherited from a
+/// Manager of another build. An older CLI holds a model it does not know to its smallest
+/// window, and nothing else in a turn looks wrong.
+module CliVersion =
+
+    /// The version the installed SDK names, from its own manifest. The manifest is read by its
+    /// path, because the SDK does not export it.
+    let named () : Result<string, string> =
+        try
+            let entry = Interop.resolveModule "@anthropic-ai/claude-agent-sdk"
+            Fs.readText (entry.Substring (0, entry.LastIndexOf '/') + "/package.json")
+            |> Decode.fromString (Decode.field "claudeCodeVersion" Decode.string)
+        with error -> Error error.Message
+
+    /// What the session's log says about the CLI, or `None` when it is the SDK's own.
+    let notice (named: Result<string, string>) (message: Message) : string option =
+        match Message.classify message, named with
+        | MessageCase.Init running, Ok expected when running = expected -> None
+        | MessageCase.Init running, Ok expected ->
+            Some (
+                sprintf
+                    "agent CLI: this turn runs claude %s, and the agent SDK of this build names %s. A claude that does not know a model can hold it to a smaller context window. YESSION_BIN_CLAUDE names the claude that a session runs."
+                    running
+                    expected
+            )
+        | MessageCase.Init running, Error reason ->
+            Some (sprintf "agent CLI: this turn runs claude %s. The version that the agent SDK names cannot be read: %s" running reason)
+        | _ -> None
 
 // --- the built-ins a turn called -----------------------------------------------------------
 
@@ -650,6 +686,7 @@ let private runQuery
             match conversation with
             | Some id -> options.resume <- id
             | None -> ()
+            let sdkNames = CliVersion.named ()
             let running = query prompt options
             let mutable finished = false
             while not finished do
@@ -659,6 +696,7 @@ let private runQuery
                     let next, chunks = Turn.step state step.value
                     state <- next
                     chunks |> List.iter forward
+                    CliVersion.notice sdkNames step.value |> Option.iter (eprintfn "%s")
                     do! BuiltinCalls.record log builtinCalls step.value
             do! BuiltinCalls.abandon log builtinCalls
             let pending, answer, usage = Turn.finish Turn.StreamEnded state

@@ -421,12 +421,32 @@ let
   #
   # `YESSION_BIN_DOCKER` names the CLI that builds a docker sandbox's image. nixpkgs'
   # docker-client carries the buildx plugin, which a docker CLI on PATH can lack.
-  srtToolFlags = lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
-    \
-        --set-default YESSION_BIN_BWRAP ${pkgs.bubblewrap}/bin/bwrap \
-        --set-default YESSION_BIN_SOCAT ${pkgs.socat}/bin/socat \
-        --set-default YESSION_BIN_RIPGREP ${pkgs.ripgrep}/bin/rg \
-        --set-default YESSION_BIN_SETSID ${lib.getExe' pkgs.util-linux "setsid"}'';
+  tools = {
+    YESSION_BIN_CLAUDE = "${claude-code}/bin/claude";
+    YESSION_BIN_GIT = "${pkgs.git}/bin/git";
+    YESSION_BIN_DOCKER = "${pkgs.docker-client}/bin/docker";
+  } // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+    YESSION_BIN_BWRAP = "${pkgs.bubblewrap}/bin/bwrap";
+    YESSION_BIN_SOCAT = "${pkgs.socat}/bin/socat";
+    YESSION_BIN_RIPGREP = "${pkgs.ripgrep}/bin/rg";
+    YESSION_BIN_SETSID = lib.getExe' pkgs.util-linux "setsid";
+  };
+
+  # A wrapper names this build's tools, and leaves a tool that the operator named.
+  #
+  # Not `--set-default`, which keeps any value it finds. A Manager's wrapper exports its
+  # defaults and each session inherits them, so with `--spawn-bin` on a newer build the
+  # session's wrapper found the Manager's paths and kept them: the session ran the `claude` of
+  # another build, which did not know the newer models. Not `--set`, which would discard the
+  # operator's choice (docs/deployment/nix.md).
+  #
+  # So a wrapper that fills in a default says so in `<variable>_DEFAULT`. A value equal to that
+  # record is a default of some build, and each wrapper replaces it with its own. Any other
+  # value is the operator's.
+  toolFlags = lib.concatStringsSep " " (lib.mapAttrsToList (name: path: "--run ${lib.escapeShellArg ''
+    if [ -z "''${${name}+set}" ] || { [ -n "''${${name}_DEFAULT+set}" ] && [ "''$${name}" = "''$${name}_DEFAULT" ]; }; then
+      export ${name}=${path} ${name}_DEFAULT=${path}
+    fi''}") tools);
 
   # nix — the installable: the wrapped Node bins over tasks.fsx's shims, the runtime
   # node_modules, and the Nix node-datachannel addon, with the agent pointed at the `claude`
@@ -467,7 +487,7 @@ let
       # quietly missing.
       #
       # tasks.fsx's yession-manager shim sets YESSION_SPAWN_MAIN and spawns `node session.js`,
-      # which inherits YESSION_BIN_CLAUDE from this wrapper.
+      # which has no wrapper of its own and inherits the tools that this wrapper names.
       # String concatenation rather than a template literal: `${"$"}{…}` is nix interpolation
       # inside this string, and escaping it past two languages to say what `+` says plainly is
       # how a build script becomes unreadable.
@@ -486,9 +506,7 @@ let
       while IFS="$(printf '\t')" read -r name entry; do
         makeWrapper ${node}/bin/node "$out/bin/$name" \
           --add-flags "$out/libexec/yession/$entry" \
-          --set-default YESSION_BIN_CLAUDE ${claude-code}/bin/claude \
-          --set-default YESSION_BIN_GIT ${pkgs.git}/bin/git \
-          --set-default YESSION_BIN_DOCKER ${pkgs.docker-client}/bin/docker ${srtToolFlags}
+          ${toolFlags}
       done < bins.tsv
       rm bins.tsv
 
@@ -553,6 +571,34 @@ let
       esac
       spare="$(find "$out/libexec/yession/node_modules/@anthropic-ai" -type f -name claude)"
       test -z "$spare" || { echo "the package carries a second claude: $spare"; exit 1; }
+
+      # A session runs the tools of its own build, whichever build its Manager is. The Manager
+      # here is this build's wrapper with another build's paths in it. The probe stands in for
+      # both programs: in the Manager it starts `PROBE_SPAWN`, and in what that starts it
+      # prints `PROBE_TOOL`, so what is read is what a session process would read.
+      cat > probe.cjs <<'EOF'
+      const { PROBE_SPAWN, ...env } = process.env
+      if (PROBE_SPAWN) require("node:child_process").execFileSync(PROBE_SPAWN, [], { env, stdio: "inherit" })
+      else console.log(env[env.PROBE_TOOL])
+      process.exit(0)
+      EOF
+      cp "$out/bin/yession-manager" other-manager
+      chmod u+w other-manager
+      ${lib.concatStrings (lib.mapAttrsToList (name: path: ''
+        substituteInPlace other-manager --replace-fail ${path} /another-build/${name}
+      '') tools)}
+      reads() { NODE_OPTIONS="--require $PWD/probe.cjs" PROBE_TOOL="$1" PROBE_SPAWN="$2" ./other-manager; }
+      expect() { test "$2" = "$3" || { echo "$1: expected '$2', and it reads '$3'"; exit 1; }; }
+      ${lib.concatStrings (lib.mapAttrsToList (name: path: ''
+        said="$(reads ${name} "$out/bin/yession-session")"
+        expect "${name} in a session under another build's Manager" ${path} "$said"
+        said="$(${name}=/operator/tool reads ${name} "$out/bin/yession-session")"
+        expect "${name} in a session, where the operator named one" /operator/tool "$said"
+        # `node session.js`, which a Manager with no `--spawn-bin` starts.
+        said="$(reads ${name} ${node}/bin/node)"
+        expect "${name} in a session that has no wrapper" /another-build/${name} "$said"
+      '') tools)}
+      echo "smoke: a session runs its own build's tools, or the operator's"
 
       # The Manager gets a real boot on top, because "the wrapper starts" and "the surface
       # serves" are different facts and only the second is what an install is for. Ephemeral

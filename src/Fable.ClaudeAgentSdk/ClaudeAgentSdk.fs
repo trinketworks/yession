@@ -517,12 +517,13 @@ type [<AllowNullLiteral>] CompactMetadata =
     abstract post_tokens : int option with get, set
 
 /// A `system` message. `subtype` says which one it is, and the other fields depend on it:
-/// `compact_metadata` is present on a `compact_boundary` only. Read it through
-/// `Message.classify`.
+/// `compact_metadata` is present on a `compact_boundary` only, and `claude_code_version` on
+/// an `init`. Read it through `Message.classify`.
 type [<AllowNullLiteral>] SystemMessage =
     inherit Message
     abstract subtype : string with get, set
     abstract compact_metadata : CompactMetadata with get, set
+    abstract claude_code_version : string with get, set
 
 /// The turn's spend. The SDK types these non-null (`NonNullableUsage`), and the names are
 /// the API's own snake_case rather than the SDK's camelCase elsewhere.
@@ -607,7 +608,7 @@ module StreamEvent =
         | other -> StreamEventCase.Other other
 
 /// What one message off the query is. The SDK's union has thirty-odd members; these are the
-/// five this repository reads, and `Other` carries the tag of everything else.
+/// six this repository reads, and `Other` carries the tag of everything else.
 [<RequireQualifiedAccess>]
 type MessageCase =
     | StreamEvent of StreamEventMessage
@@ -618,6 +619,8 @@ type MessageCase =
     /// that conversation came near the window of the model. Every later request of this
     /// query starts from the summary.
     | CompactBoundary of CompactMetadata
+    /// The CLI starting a turn, and the version it says it is.
+    | Init of claudeCodeVersion: string
     | Other of tag: string
 
 module Message =
@@ -628,12 +631,14 @@ module Message =
         | "assistant" -> MessageCase.Assistant !!message
         | "user" -> MessageCase.User !!message
         | "result" -> MessageCase.Result !!message
-        // `system` is a family, and the subtype says which member. One is read. A boundary
-        // that carries no metadata says nothing that a reader can use, so it is `Other`.
+        // `system` is a family, and the subtype says which member. Two are read. One that
+        // lacks the field it is read for says nothing that a reader can use, so it is `Other`.
         | "system" ->
             let system : SystemMessage = !!message
             if system.subtype = "compact_boundary" && not (isNull system.compact_metadata) then
                 MessageCase.CompactBoundary system.compact_metadata
+            elif system.subtype = "init" && not (isNull system.claude_code_version) then
+                MessageCase.Init system.claude_code_version
             else MessageCase.Other "system"
         | other -> MessageCase.Other other
 

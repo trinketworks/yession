@@ -2432,6 +2432,28 @@ let private compactionTests =
                 "both counts are in the sentence"
     ]
 
+module CliVersion = Yession.Host.Agent.CliVersion
+
+/// The CLI says which version it is when a turn starts, and the SDK names the one it was made with.
+let private cliVersionTests =
+    let started (version: string) = Stream.system "init" (fun m -> m.claude_code_version <- version)
+    testList "The CLI a turn runs on" [
+        testCase "the installed SDK names a version" <| fun () ->
+            Expect.isOk (CliVersion.named ()) "read from the manifest of the SDK"
+
+        testCase "the CLI that the SDK names is not worth a notice" <| fun () ->
+            Expect.equal (CliVersion.notice (Ok "2.1.352") (started "2.1.352")) None "the pair is whole"
+
+        testCase "another CLI is named in the log beside the one the SDK names" <| fun () ->
+            let names (version: string) =
+                CliVersion.notice (Ok "2.1.352") (started "2.1.317")
+                |> Option.exists (fun said -> said.Contains version)
+            Expect.isTrue (names "2.1.317" && names "2.1.352") "both versions"
+
+        testCase "an SDK that names no version is said, not passed over" <| fun () ->
+            Expect.isSome (CliVersion.notice (Error "no manifest") (started "2.1.317")) "the check could not run"
+    ]
+
 let private bodyTests =
     testList "The body a turn ends with" [
         testCase "an ending carrying its own words is the body" <| fun () ->
@@ -3395,6 +3417,7 @@ let tests =
         resumeTests
         wakeTests
         modelChoiceTests
+        cliVersionTests
         compactedTurnTests
         turnSkillsTests
         vocabularyTests

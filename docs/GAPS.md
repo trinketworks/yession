@@ -1146,7 +1146,8 @@ After the fixes land, one pass rewrites it to what still reproduces.
     compacts its own context, at a window that its CLI chooses for the model, and a CLI that
     does not know a model's id takes the smallest window for it: it compacted at about 170,000
     tokens on a model that takes a million. The Nix package runs the `claude` of its agent SDK
-    (`nix/packages.nix`), so the CLI learns a model when the SDK moves. A turn's usage record
+    (`nix/packages.nix`), so the CLI learns a model when the SDK moves. A turn on any other
+    `claude` says so in the session's log (`CliVersion` in `app/Agent.fs`). A turn's usage record
     says which window the runner held each model to (`yession.agent.turn.context_window`, or
     `yession.agent.turn.models.context_window` for a turn that ran several). Nothing in the
     product reads it: the budget does not follow it, and nothing on the screen says that a
