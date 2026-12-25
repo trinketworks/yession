@@ -267,3 +267,37 @@ let portsTests =
                 Expect.isEmpty seen "and the provider was never asked"
             }
     ]
+
+/// The same seam against the REAL provider, for the one ask that a stub cannot vouch for.
+///
+/// A stub answers whatever it is sent. Whether the provider accepts the request for an
+/// account (the model it names, the effort, the ceiling) is the provider's to say, and a
+/// request that it refuses fails every compaction of every session. Nothing cheaper than one
+/// real request sees that, so this makes one, of a conversation of three lines.
+///
+/// It asserts that an account came back, and nothing about its words: what a model wrote is
+/// not a contract.
+let liveTests =
+    testList "Writing an account, live" [
+        testCaseAsync "the provider accepts the request for an account, and writes one" <|
+            async {
+                let credential =
+                    match Interop.envOr "CLAUDE_CODE_OAUTH_TOKEN" "" with
+                    | "" -> "ANTHROPIC_API_KEY", Interop.envOr "ANTHROPIC_API_KEY" ""
+                    | token -> "CLAUDE_CODE_OAUTH_TOKEN", token
+                let ask : SummaryAsk =
+                    { Kind = SummaryKind.Account
+                      Task = "Write the account of this working session in three short sentences, between <summary> and </summary>."
+                      Lines =
+                        [ "ada: Run the migration on the staging database, db-7."
+                          "agent: Done. The migration ran in 4 seconds and `check` passed."
+                          "ada: Good. Next, write the rollback." ]
+                      Budget = 600
+                      Wanted = None }
+                let! said = ClaudeConnection.summarize credential ask
+                match said with
+                | Ok account -> Expect.isTrue (account.Trim().Length > 0) "an account came back"
+                | Error reason -> failwithf "the provider did not write an account: %s" reason
+            }
+    ]
+
