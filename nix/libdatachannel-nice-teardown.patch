@@ -1,10 +1,10 @@
 Fix a use-after-free tearing down the libnice ICE transport.
 
 libnice delivers received packets and emits its signals on the shared glib main loop, with the
-IceTransport as user data. A teardown that detaches any of that from the thread destroying the
-transport does not synchronise with a callback the loop is already dispatching: the in-flight
-receive then runs against a transport, a stream or a callback slot that is being taken away
-underneath it. First observed on 0.24.1 as an intermittent SIGSEGV (~2-5% of runs) on the loop
+IceTransport as user data. ~IceTransport() detaches the receive callback and removes the stream
+from whatever thread destroys it, which does not synchronise with a callback the loop is already
+dispatching: the in-flight receive then runs against a half-destroyed transport whose stream is
+being removed underneath it. Observed as an intermittent SIGSEGV (~2-5% of runs) on the loop
 thread:
 
   #0 __memmove_evex_unaligned_erms ()                          libc
@@ -14,31 +14,22 @@ thread:
   #4 component_io_cb ()                                        libnice
   #6 g_main_context_dispatch_unlocked ()                       glib
 
-0.25.0 carries upstream's own fix for it (d7de744f): the STREAM is removed on the loop thread and
-waited for. The receive callback is still cleared, and the signal handlers still disconnected,
-from the destroying thread, and that is not enough: under the stress harness recorded in
-docs/decisions/2026-07-26-webrtc-ice-teardown.md an unpatched 0.25.0 crashed in 5 runs of 5 on
-darwin/arm64, each inside the first 50 teardowns, as a jump to address 0 out of the same frame:
+Perform the teardown ON the loop thread and wait for it. A GMainContext dispatches from one
+thread at a time, so while the detach runs the loop cannot be delivering anything, and once it
+returns nothing can reach the object again. The signal handlers are disconnected there too, for
+the same reason. g_main_context_invoke_full runs the function inline when the caller already owns
+the context, so destroying from inside a libnice callback cannot deadlock.
 
-  #0 0x0
-  #1 nice_component_emit_io_callback ()                        libnice
-  #2 component_io_cb ()                                        libnice
-  #3 socket_source_dispatch ()                                 gio
-  #4 g_main_context_dispatch_unlocked ()                       glib
-
-So this replaces upstream's teardown rather than adding to it: the WHOLE detach runs on the loop
-thread, and the destructor waits for it. A GMainContext dispatches from one thread at a time, so
-while the detach runs the loop cannot be delivering anything, and once it returns nothing can
-reach the object again. The signal handlers are disconnected and the trickle timeout removed
-there too, for the same reason. g_main_context_invoke_full runs the function inline when the
-caller already owns the context, so destroying from inside a libnice callback cannot deadlock.
-
-Written against 0.25.0. Not upstreamed yet; libjuice (libdatachannel's default backend) does not
-have this race, so it only affects USE_NICE=ON builds such as the one nixpkgs ships.
+Not upstreamed yet; libjuice (libdatachannel's default backend) does not have this race, so it
+only affects USE_NICE=ON builds such as the one nixpkgs ships.
 
 --- a/src/impl/icetransport.cpp
 +++ b/src/impl/icetransport.cpp
-@@ -17,6 +17,7 @@
+@@ -13,9 +13,11 @@
+ #include "utils.hpp"
+ 
+ #include <algorithm>
++#include <future>
  #include <iostream>
  #include <random>
  #include <sstream>
@@ -46,35 +37,33 @@ have this race, so it only affects USE_NICE=ON builds such as the one nixpkgs sh
  
  #ifdef _WIN32
  #include <winsock2.h>
-@@ -657,46 +658,44 @@
+@@ -655,13 +657,44 @@
+ 
  IceTransport::~IceTransport() {
  	PLOG_DEBUG << "Destroying ICE transport";
+-	nice_agent_attach_recv(mNiceAgent.get(), mStreamId, 1, g_main_loop_get_context(MainLoop->get()),
+-	                       NULL, NULL);
+-	nice_agent_remove_stream(mNiceAgent.get(), mStreamId);
+-	mNiceAgent.reset();
  
--	g_signal_handlers_disconnect_by_func(G_OBJECT(mNiceAgent.get()),
--	                 (gpointer)StateChangeCallback, this);
--	g_signal_handlers_disconnect_by_func(G_OBJECT(mNiceAgent.get()),
--	                 (gpointer)CandidateCallback, this);
--	g_signal_handlers_disconnect_by_func(G_OBJECT(mNiceAgent.get()),
--	                 (gpointer)GatheringDoneCallback, this);
+-	if (mTimeoutId)
+-		g_source_remove(mTimeoutId);
 +	// libnice delivers receives and emits its signals on the shared glib main loop, with `this`
-+	// as user data. Detaching any of them from the destroying thread does not synchronise with
-+	// a callback the loop is ALREADY dispatching, so an in-flight receive can run against a
-+	// transport, a stream or a callback slot being taken away underneath it, and it crashes
-+	// under nice_component_emit_io_callback. Removing only the stream on the loop, as upstream
-+	// does, leaves the receive callback being cleared from here, and still crashes there.
++	// as user data. Detaching them from the destroying thread does not synchronise with a
++	// callback the loop is ALREADY dispatching, so an in-flight receive can run against a
++	// half-destroyed transport and a stream being removed underneath it — a use-after-free that
++	// crashes in RecvCallback, under nice_component_emit_io_callback.
 +	//
-+	// Perform the WHOLE detach on the loop thread instead, and wait for it. A GMainContext
-+	// dispatches from one thread at a time, so while this runs the loop cannot be delivering
-+	// anything, and once it returns nothing can reach this object again. g_main_context_invoke_full
-+	// runs the function inline when the caller already owns the context, so destroying from
-+	// within a libnice callback stays deadlock-free.
++	// Perform the detach ON the loop thread instead, and wait for it. A GMainContext dispatches
++	// from one thread at a time, so while this runs the loop cannot be delivering anything, and
++	// once it returns nothing can reach this object again. g_main_context_invoke_full runs the
++	// function inline when the caller already owns the context, so destroying from within a
++	// libnice callback stays deadlock-free.
 +	using Job = std::pair<IceTransport *, std::promise<void> *>;
 +	std::promise<void> detached;
 +	auto future = detached.get_future();
 +	Job job(this, &detached);
- 
--	nice_agent_attach_recv(mNiceAgent.get(), mStreamId, 1, g_main_loop_get_context(MainLoop->get()),
--	                       NULL, NULL);
++
 +	g_main_context_invoke_full(
 +	    g_main_loop_get_context(MainLoop->get()), G_PRIORITY_HIGH,
 +	    [](gpointer data) -> gboolean {
@@ -93,38 +82,9 @@ have this race, so it only affects USE_NICE=ON builds such as the one nixpkgs sh
 +		    return G_SOURCE_REMOVE;
 +	    },
 +	    &job, nullptr);
- 
--	// Remove the stream on the main loop thread. The attach_recv above only
--	// clears the io callback: the socket sources stay attached, and libnice's
--	// component_io_cb dereferences its component before taking the agent lock,
--	// so removing the stream from here would free it under a live dispatch.
--	// GLib dispatches serially on that thread, so the removal cannot overlap
--	// one; waiting for it also ensures no callback still uses `this` or the
--	// stream's rx buffer.
--	{
--		struct RemoveStreamData {
--			NiceAgent *agent;
--			guint streamId;
--			std::promise<void> done;
--		} data{mNiceAgent.get(), mStreamId, {}};
--		auto future = data.done.get_future();
--		g_main_context_invoke_full(
--		    g_main_loop_get_context(MainLoop->get()), G_PRIORITY_HIGH,
--		    [](gpointer ptr) -> gboolean {
--			    auto *data = static_cast<RemoveStreamData *>(ptr);
--			    nice_agent_remove_stream(data->agent, data->streamId);
--			    data->done.set_value();
--			    return G_SOURCE_REMOVE;
--		    },
--		    &data, NULL);
--		future.wait();
--	}
--
++
 +	future.wait();
- 	mNiceAgent.reset();
--
--	if (mTimeoutId)
--		g_source_remove(mTimeoutId);
++	mNiceAgent.reset();
  }
  
  Description::Role IceTransport::role() const { return mRole; }

@@ -124,33 +124,13 @@ behind it.
 
 - **nixpkgs packages libjuice**, or libdatachannel there defaults to it. The patch then becomes
   unnecessary maintenance.
-- **A libdatachannel bump** in nixpkgs. The patch is against `src/impl/icetransport.cpp` at v0.25.0
+- **A libdatachannel bump** in nixpkgs. The patch is against `src/impl/icetransport.cpp` at v0.24.1
   and needs re-checking. It fails loudly, not silently: a failed `patches` application breaks the
   build.
 - **Upstreaming the patch.** We have not submitted it. The default backend of upstream does not have
   this race, so the fix only matters to `USE_NICE=ON` builds like the one in nixpkgs.
 - **The DTLS stall of libjuice is fixed or tuned away.** The backend swap then dominates, because
   deleting a code path beats patching one.
-
-### Re-checked at 0.25.0 (2026-12-25)
-
-nixpkgs moved libdatachannel to 0.25.0, which carries upstream's own fix for this fault
-(`d7de744f`, "Fix use-after-free in libnice component_io_cb on ICE stream removal"). The patch
-stopped applying, so the question was whether it was still needed. It is. Upstream removes the
-*stream* on the loop thread and waits, but still clears the receive callback and disconnects the
-signal handlers from the destroying thread. The stress harness below, on darwin/arm64, 300
-teardown rounds a run:
-
-| Build | Runs clean |
-|---|---|
-| 0.24.1, unpatched | 1/5 (SIGSEGV, SIGBUS, one hang) |
-| 0.24.1, patched | 5/5 |
-| 0.25.0, unpatched | **0/5**: SIGSEGV inside the first 50 rounds, every run |
-| 0.25.0, patched | 5/5 |
-
-The 0.25.0 crash is a jump to address 0 out of `nice_component_emit_io_callback`, under
-`component_io_cb`: the same frame as before. The patch was re-fitted to *replace* upstream's
-teardown, not to add to it. The whole detach runs on the loop thread, as it did at 0.24.1.
 
 ## Reference: the stress harness
 

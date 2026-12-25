@@ -3616,8 +3616,8 @@ let audit () =
 // the lock does not record, so this compiles them again and compares the result with the tree,
 // then puts the tree back: a check that rewrote files would hide the drift it found.
 //
-// apm is the dev shell's (devenv.nix, which holds its version). Not part of `lint`: the replay
-// fetches each remote dependency again, and lint judges the source alone.
+// apm is nixpkgs' (devenv.nix). Not part of `lint`: the replay fetches each remote dependency
+// again, and lint judges the source alone.
 let agents (args: string list) =
     let apm (arguments: string list) = exec "apm" arguments
     let compile () = apm [ "compile"; "--target"; "agents" ]
