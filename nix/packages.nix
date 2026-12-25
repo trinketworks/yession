@@ -60,12 +60,50 @@ let
       ''
     else pkgs.nodejs_24;
 
-  # claude-code is unfree; instantiate a nixpkgs that allows just that package (the agent
-  # points at it so the SDK never needs its own native binary).
-  claude-code = (import pkgs.path {
+  # The `claude` the agent runs is the one its SDK ships: the binary in the SDK's own platform
+  # package, which package-lock.json pins by `integrity` like every other package. So the pair
+  # moves as one, in the pull request that moves the SDK, and no second pin can fall behind.
+  #
+  # It used to be nixpkgs' `claude-code` at whatever version this repository's nixpkgs pin
+  # carried, which was a second pin and did fall behind: the installable shipped the SDK's
+  # 2.1.318 in node_modules and ran nixpkgs' 2.1.317 beside it, forty releases behind the
+  # newest. A CLI that does not know a model assumes the smallest context window for it, so the
+  # agent compacted its own context at about 170,000 tokens on models that take a million.
+  #
+  # nixpkgs still supplies the RECIPE, because the binary alone does not run on a Nix host: its
+  # ELF interpreter needs patching on Linux, and it needs procps and ripgrep beside it. Only the
+  # bytes change. They go in compressed because that is the form the recipe takes its source
+  # in; rewriting the recipe's install phase to take a tarball would break without a word the
+  # day nixpkgs rewrites that phase.
+  agentSdkLock =
+    let packages = (lib.importJSON ../package-lock.json).packages;
+    in name: packages."node_modules/@anthropic-ai/${name}";
+  agentSdkVersion = (agentSdkLock "claude-agent-sdk").version;
+  # The name npm gives the platform package, which is the name the SDK looks its binary up by.
+  agentSdkPlatform = "claude-agent-sdk-${pkgs.stdenv.hostPlatform.node.platform}-${pkgs.stdenv.hostPlatform.node.arch}";
+  agentSdkCli =
+    let locked = agentSdkLock agentSdkPlatform;
+    in pkgs.runCommand "claude-of-agent-sdk-${agentSdkVersion}.zst" { nativeBuildInputs = [ pkgs.zstd ]; } ''
+      tar -xzOf ${pkgs.fetchurl { url = locked.resolved; hash = locked.integrity; }} package/claude \
+        | zstd -q -1 -o "$out"
+    '';
+
+  # claude-code is unfree; instantiate a nixpkgs that allows just that package.
+  claude-code = ((import pkgs.path {
     inherit (pkgs.stdenv.hostPlatform) system;
     config.allowUnfreePredicate = p: lib.getName p == "claude-code";
-  }).claude-code;
+  }).claude-code).overrideAttrs (_: {
+    # Named for what it is. The SDK's version is the one this file can read; the CLI's own is
+    # in the SDK's package.json, which only a build can open, so the installable's install
+    # check is what compares the two (below) and nixpkgs' version check is switched off here.
+    version = "of-agent-sdk-${agentSdkVersion}";
+    src = agentSdkCli;
+    dontVersionCheck = true;
+    # What is left to prove of the binary alone: that it runs on this host at all.
+    postInstallCheck = ''
+      "$out/bin/claude" --version
+    '';
+  });
 
   # Release version via YESSION_VERSION when set (impure builds; `builtins.getEnv` is "" under the
   # pure evaluation `nix build` / `nix profile install` use). A pure build genuinely cannot know a
@@ -354,6 +392,13 @@ let
       cp -r dist/npm "$out/dist-npm"
       # The four runtime externals (kept out of the bundles) resolve from here at run time.
       npm prune --omit=dev --offline --no-audit --no-fund || true
+      # The SDK's own `claude` is not shipped a second time. The installable runs those same
+      # bytes as `claude-code` (above), patched for a Nix host, so the copy npm put here was
+      # 300 MB that nothing ran. Asked for by name first: a glob that matched nothing would
+      # delete nothing and say so to nobody.
+      test -x node_modules/@anthropic-ai/${agentSdkPlatform}/claude \
+        || { echo "the agent SDK brought no claude for ${agentSdkPlatform}"; exit 1; }
+      rm -r node_modules/@anthropic-ai/claude-agent-sdk-*/
       cp -r node_modules "$out/node_modules"
       runHook postInstall
     '';
@@ -384,7 +429,8 @@ let
         --set-default YESSION_BIN_SETSID ${lib.getExe' pkgs.util-linux "setsid"}'';
 
   # nix — the installable: the wrapped Node bins over tasks.fsx's shims, the runtime
-  # node_modules, and the Nix node-datachannel addon, with the agent pointed at claude-code.
+  # node_modules, and the Nix node-datachannel addon, with the agent pointed at the `claude`
+  # its SDK ships (`claude-code`, above).
   nix = pkgs.stdenv.mkDerivation {
     pname = "yession";
     inherit version;
@@ -493,6 +539,20 @@ let
         version="$("$bin" --version)"
         echo "smoke: $(basename "$bin") --version -> $version"
       done
+
+      # The agent runs the CLI its SDK names, and the package carries no other. The SDK says
+      # which CLI it was built against in its own package.json; a `claude` from anywhere else
+      # is a pair nobody tested, and one from an older release does not know the newer models.
+      # A field the SDK stops writing reads as `undefined` here and fails the same way.
+      named="$(${pkgs.nodejs_24}/bin/node -p 'require(process.argv[1]).claudeCodeVersion' \
+        "$out/libexec/yession/node_modules/@anthropic-ai/claude-agent-sdk/package.json")"
+      said="$(${claude-code}/bin/claude --version)"
+      case "$said" in
+        "$named "*) echo "smoke: the agent's claude is $said, the one its SDK names" ;;
+        *) echo "the agent's claude says '$said', and its SDK names $named"; exit 1 ;;
+      esac
+      spare="$(find "$out/libexec/yession/node_modules/@anthropic-ai" -type f -name claude)"
+      test -z "$spare" || { echo "the package carries a second claude: $spare"; exit 1; }
 
       # The Manager gets a real boot on top, because "the wrapper starts" and "the surface
       # serves" are different facts and only the second is what an install is for. Ephemeral
