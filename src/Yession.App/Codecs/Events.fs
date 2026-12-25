@@ -243,6 +243,21 @@ module Events =
                   // has no number, and none is the honest reading.
                   AgentContextBuilt.ConversationTokens = get.Optional.Field "conversationTokens" Decode.int }) }
 
+    let private agentWindowReported : Codec<AgentWindowReported> =
+        { Encode =
+            fun (p: AgentWindowReported) ->
+                Encode.object
+                    [ "agentTurnId", Codec.agentTurnId.Encode p.AgentTurnId
+                      "chosen", Encode.option Codec.modelId.Encode p.Chosen
+                      "model", Encode.string p.Model
+                      "tokens", Encode.int p.Tokens ]
+          Decode =
+            Decode.object (fun get ->
+                { AgentWindowReported.AgentTurnId = get.Required.Field "agentTurnId" Codec.agentTurnId.Decode
+                  AgentWindowReported.Chosen = get.Required.Field "chosen" (Decode.option Codec.modelId.Decode)
+                  AgentWindowReported.Model = get.Required.Field "model" Decode.string
+                  AgentWindowReported.Tokens = get.Required.Field "tokens" Decode.int }) }
+
     let private agentMessageStarted : Codec<AgentMessageStarted> =
         { Encode =
             fun (p: AgentMessageStarted) ->
@@ -2002,6 +2017,8 @@ module Events =
                     Encode.object [ "type", Encode.string "agentThought"; "payload", agentThought.Encode p ]
                 | AgentContextCompacted p ->
                     Encode.object [ "type", Encode.string "agentContextCompacted"; "payload", agentContextCompacted.Encode p ]
+                | AgentWindowReported p ->
+                    Encode.object [ "type", Encode.string "agentWindowReported"; "payload", agentWindowReported.Encode p ]
                 | AgentMessageCompleted p ->
                     Encode.object [ "type", Encode.string "agentMessageCompleted"; "payload", agentMessageCompleted.Encode p ]
                 | AgentTurnFailed p ->
@@ -2185,6 +2202,8 @@ module Events =
                 | "agentThought" -> Decode.field "payload" agentThought.Decode |> Decode.map AgentThought
                 | "agentContextCompacted" ->
                     Decode.field "payload" agentContextCompacted.Decode |> Decode.map AgentContextCompacted
+                | "agentWindowReported" ->
+                    Decode.field "payload" agentWindowReported.Decode |> Decode.map AgentWindowReported
                 | "agentMessageCompleted" -> Decode.field "payload" agentMessageCompleted.Decode |> Decode.map AgentMessageCompleted
                 | "agentTurnFailed" -> Decode.field "payload" agentTurnFailed.Decode |> Decode.map AgentTurnFailed
                 | "agentTurnInterrupted" -> Decode.field "payload" agentTurnInterrupted.Decode |> Decode.map AgentTurnInterrupted

@@ -583,7 +583,8 @@ module ConversationProjection =
                     match a.Cause with
                     | TurnCause.TriggeredBy trigger -> Some (a.AgentTurnId, trigger)
                     | TurnCause.Woke _ -> None }
-        | AgentContextBuilt _ -> proj  // lifecycle
+        | AgentContextBuilt _
+        | AgentWindowReported _ -> proj  // lifecycle
         // Environment lifecycle (Step 12) is session state, not conversation content.
         | EnvironmentNeedIdentified _
         | EnvironmentStartRequested _

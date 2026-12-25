@@ -479,6 +479,9 @@ module ApiBlock =
 /// `ApiMessage.blocks`, never directly.
 type [<AllowNullLiteral>] ApiMessage =
     abstract content : obj with get, set
+    /// The model that wrote the message, as the provider names it: the same name that keys
+    /// `ResultMessage.modelUsage`. Absent on a user message.
+    abstract model : string option with get, set
 
 module ApiMessage =
 
@@ -496,6 +499,9 @@ module ApiMessage =
 type [<AllowNullLiteral>] AssistantMessage =
     inherit Message
     abstract error : string option with get, set
+    /// The tool call that this message is inside, when a subagent wrote it. `None` is a
+    /// message of the query's own conversation.
+    abstract parent_tool_use_id : string option with get, set
     /// The model's message, block by block: what it said and the tools it called.
     abstract message : ApiMessage with get, set
 

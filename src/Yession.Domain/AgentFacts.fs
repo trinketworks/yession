@@ -166,6 +166,26 @@ and AgentContextCompacted =
       /// The same after it. `None` when the runner did not say.
       TokensAfter : int option }
 
+/// How much one request of this turn could hold, as the runner had it: the window that the
+/// runner held the turn's own model to.
+///
+/// On the record because the session decides from it how long the conversation may get
+/// (`CompactionPolicy.Budget`), and that decision must come out the same after a restart. Not
+/// a note in the conversation: nothing happened that a person would want to hear of.
+///
+/// At the END of a turn, because that is when the runner says it. So the first turn on a
+/// model runs on a budget for a window that nobody has reported.
+and AgentWindowReported =
+    { AgentTurnId : AgentTurnId
+      /// What the session picked for this turn, or `None` for the provider's own choice. The
+      /// next turn on the same choice is the one that this says something about.
+      Chosen : ModelId option
+      /// The model that answered, as the provider names it. For a reader of the log: it says
+      /// which model a window that looks wrong belongs to.
+      Model : string
+      /// The window, in tokens as the provider counts them.
+      Tokens : int }
+
 and [<RequireQualifiedAccess>] AgentTurnFailed =
     { AgentTurnId : AgentTurnId
       Reason : string

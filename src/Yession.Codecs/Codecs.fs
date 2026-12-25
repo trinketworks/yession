@@ -90,6 +90,10 @@ module Codec =
         { Encode = MessageId.value >> Encode.string
           Decode = viaSmartCtor MessageId.create Decode.string }
 
+    let modelId : Codec<ModelId> =
+        { Encode = ModelId.value >> Encode.string
+          Decode = viaSmartCtor ModelId.create Decode.string }
+
     let agentTurnId : Codec<AgentTurnId> =
         { Encode = AgentTurnId.value >> Encode.string
           Decode = viaSmartCtor AgentTurnId.create Decode.string }

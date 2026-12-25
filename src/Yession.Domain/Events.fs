@@ -52,6 +52,9 @@ type SessionEvent =
     // The runner summarised its own working context in the middle of a turn. A note in the
     // timeline, because it explains a turn that lost a detail.
     | AgentContextCompacted of AgentContextCompacted
+    // The window that the runner held the turn's model to: what the budget of the
+    // conversation follows (`Compaction.windowOf`).
+    | AgentWindowReported of AgentWindowReported
     | AgentMessageCompleted of AgentMessageCompleted
     | AgentTurnFailed of AgentTurnFailed
     // An explicit interrupt (Phase 3, Step 17): the turn's terminal event when a peer

@@ -615,6 +615,22 @@ let private liveTests =
                 | other -> failwithf "expected a completed agent message, got %A" other
             }
 
+        // The runner names the model twice: on each message that the model wrote, and as the
+        // key of its spend, where the window is. Only a real runner can say that the two are
+        // one name. If they part, no turn reports a window, and every session runs on the
+        // budget of the smallest one with nothing to say so.
+        testCaseAsync "a real turn records the window of the model that answered" <|
+            async {
+                let log = newLog ()
+                let mintLiveTurn () = AgentTurnId.create (string (Guid.NewGuid ())) |> expect
+                let mintLiveMessage () = MessageId.create (string (Guid.NewGuid ())) |> expect
+                do! AgentTurn.run log (Agent.run Yession.Manager.Launch.unlaunched.DataDir HostBackend) AgentAbortSignal.none (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) mintLiveTurn mintLiveMessage sessionId SessionHistory.none (AgentConversation.ofItems [ triggerItem ]) Attribution.empty [] [] None (fun _ -> []) false asked
+                let! events = eventsOf log
+                match events |> List.choose (function AgentWindowReported reported -> Some reported | _ -> None) with
+                | [ reported ] -> Expect.isTrue (reported.Tokens >= 200000) (sprintf "%s has a window of %d" reported.Model reported.Tokens)
+                | other -> failwithf "expected one window, got %A" other
+            }
+
         testCaseAsync "the SDK accepts a RESOLVED credential through the env override (Plan 08 dispatch path)" <|
             async {
                 // Run the ambient credential through `Agent.runWith (Some ...)` — the
@@ -1601,10 +1617,10 @@ let private schedulerOverLongConversation (account: string) =
             }
     // Three exchanges cost 24 tokens (`Compacting.fs` says why), which is over this budget.
     let policy : CompactionPolicy =
-        { CompactionPolicy.standard with Budget = 20; Keep = 8 }
+        { AutoCompaction.policy with Budget = (fun _ -> 20); Keep = 8 }
     let noteId = MessageId.create "msg-compaction" |> expect
     let compact (_: Principal) (envelopes: EventEnvelope<SessionEvent> list) =
-        Compactor.compact policy log (fun () -> noteId) DateTimeOffset.UtcNow (Some (fun _ -> async { return Ok account })) envelopes
+        Compactor.compact policy log (fun () -> noteId) DateTimeOffset.UtcNow None (Some (fun _ -> async { return Ok account })) envelopes
     let scheduler =
         Scheduler.create (SessionId.create "long-session" |> expect) doc log (fun () -> Some runner)
             (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) (fun () -> turnId) (fun () -> agentMessageId) Principal.Peer
@@ -1982,6 +1998,31 @@ module private Stream =
                         u.cacheReadInputTokens <- 0
                         u.cacheCreationInputTokens <- 0
                         u.contextWindow <- window))
+
+    /// Several models, each with the context window the CLI held it to.
+    let ranWithinEach (models: (string * int) list) (result: ResultMessage) : unit =
+        result.modelUsage <-
+            jsOptions<ModelUsageMap> (fun byModel ->
+                for model, window in models do
+                    byModel.[model] <-
+                        jsOptions<ModelUsage> (fun u ->
+                            u.inputTokens <- 0
+                            u.outputTokens <- 0
+                            u.cacheReadInputTokens <- 0
+                            u.cacheCreationInputTokens <- 0
+                            u.contextWindow <- window))
+
+    /// A message that this model wrote: in the turn's own conversation, or inside the tool
+    /// call that a subagent runs in.
+    let writtenBy (model: string) (inside: string option) : Message =
+        jsOptions<AssistantMessage> (fun m ->
+            m.``type`` <- "assistant"
+            m.parent_tool_use_id <- inside
+            m.message <-
+                jsOptions<ApiMessage> (fun said ->
+                    said.content <- box [||]
+                    said.model <- Some model))
+        :> Message
 
     /// Every message in order, then the ending — which is where a block the provider never
     /// closed is flushed, whichever ending it was.
@@ -2452,6 +2493,58 @@ let private cliVersionTests =
 
         testCase "an SDK that names no version is said, not passed over" <| fun () ->
             Expect.isSome (CliVersion.notice (Error "no manifest") (started "2.1.317")) "the check could not run"
+    ]
+
+/// The window that the runner held the turn's own model to. The session decides from it how
+/// long the conversation may get (`Compaction.windowOf`).
+let private windowTests =
+    let windows (chunks: AgentResponseChunk list) =
+        chunks |> List.choose (function AgentResponseChunk.WindowReported (model, tokens) -> Some (model, tokens) | _ -> None)
+    let ended (windows: (string * int) list) = Stream.ending "success" [ Stream.ranWithinEach windows ]
+    testList "The window that a turn ran in" [
+        // The runner has a small model for work of its own, and names it first.
+        testCase "the window is of the model that answered, and not of another that ran" <| fun () ->
+            Expect.equal
+                (Stream.forwarded
+                    [ Stream.writtenBy "claude-opus-5-5" None
+                      ended [ "claude-haiku-4-5", 200000; "claude-opus-5-5", 1000000 ] ]
+                 |> windows)
+                [ "claude-opus-5-5", 1000000 ]
+                "the conversation has to fit that one"
+
+        testCase "a subagent's model is not the one that answered" <| fun () ->
+            Expect.equal
+                (Stream.forwarded
+                    [ Stream.writtenBy "claude-opus-5-5" None
+                      Stream.writtenBy "claude-haiku-4-5" (Some "toolu_1")
+                      ended [ "claude-haiku-4-5", 200000; "claude-opus-5-5", 1000000 ] ]
+                 |> windows)
+                [ "claude-opus-5-5", 1000000 ]
+                "its conversation is another one"
+
+        testCase "a turn whose runner gives no window reports none" <| fun () ->
+            Expect.equal
+                (Stream.forwarded [ Stream.writtenBy "claude-opus-5-5" None; ended [ "claude-opus-5-5", 0 ] ] |> windows)
+                []
+                "a window of zero is no window"
+
+        testCaseAsync "the window goes on the record under the model that the session picked" <|
+            async {
+                let log = newLog ()
+                let picked = ModelId.create "opus" |> expect
+                let scripted : RunAgent =
+                    fun _context _capabilities _signal onChunk ->
+                        async {
+                            onChunk (AgentResponseChunk.WindowReported ("claude-opus-5-5", 1000000))
+                            return AgentCompleted ("", None)
+                        }
+                do! AgentTurn.run log scripted AgentAbortSignal.none (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) mintTurnId (mintMessageIds ()) sessionId SessionHistory.none (AgentConversation.ofItems [ triggerItem ]) Attribution.empty [] [] (Some picked) (fun _ -> []) false asked
+                let! events = eventsOf log
+                Expect.equal
+                    (events |> List.choose (function AgentWindowReported reported -> Some reported | _ -> None))
+                    [ { AgentTurnId = turnId; Chosen = Some picked; Model = "claude-opus-5-5"; Tokens = 1000000 } ]
+                    "the next turn on that pick is what it is for"
+            }
     ]
 
 let private bodyTests =
@@ -3405,6 +3498,7 @@ let tests =
         thoughtTests
         boundaryTests
         compactionTests
+        windowTests
         bodyTests
         accountTests
         spendTests

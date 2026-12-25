@@ -170,15 +170,11 @@ module Reads =
                         (Decode.field "value" queryValue.Decode)
                 | other -> Decode.fail (sprintf "Unknown query frame: %s" other)) }
 
-    let modelId : Codec<ModelId> =
-        { Encode = ModelId.value >> Encode.string
-          Decode = Codec.viaSmartCtor ModelId.create Decode.string }
-
     let agentModel : Codec<AgentModel> =
         { Encode =
             (fun (model: AgentModel) ->
                 Encode.object
-                    [ "id", modelId.Encode model.Id
+                    [ "id", Codec.modelId.Encode model.Id
                       "name", Encode.string model.Name ])
           Decode =
             // `map2`, not the getter API, and the difference is not style. Thoth's
@@ -195,7 +191,7 @@ module Reads =
             // required field's value wants a combinator, not a getter.
             Decode.map2
                 AgentModel.create
-                (Decode.field "id" modelId.Decode)
+                (Decode.field "id" Codec.modelId.Decode)
                 (Decode.optional "name" Decode.string |> Decode.map Option.toObj) }
 
     /// The catalogue as the session serves it to a picker. An OBJECT around the list rather

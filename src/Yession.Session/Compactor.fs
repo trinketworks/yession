@@ -31,11 +31,15 @@ module Compactor =
     /// `now` is the time that the policy is asked at. After compactions that failed, the
     /// policy asks for none until its wait has passed (`Compaction.waits`), and then nothing
     /// happens here.
+    ///
+    /// `chosen` is the model that the session picked for its next turn: the budget is for
+    /// the window that turn will have.
     let compact
         (policy: CompactionPolicy)
         (log: EventLog<SessionEvent>)
         (mintMessageId: unit -> MessageId)
         (now: System.DateTimeOffset)
+        (chosen: ModelId option)
         (summarize: Summarize option)
         (envelopes: EventEnvelope<SessionEvent> list)
         : Async<unit> =
@@ -47,7 +51,7 @@ module Compactor =
                 let state = Compaction.ofEnvelopes envelopes
                 let projection, _ = ConversationProjection.applyEvents None envelopes ConversationProjection.empty
                 let people = Attribution.ofEvents events
-                match Compaction.plan policy people now state projection.Items with
+                match Compaction.plan policy people now chosen state projection.Items with
                 | None -> ()
                 | Some planned ->
                     let messageId = mintMessageId ()
@@ -128,11 +132,15 @@ module Compactor =
     ///
     /// `now` is the clock that the policy's wait after a failure is measured on. It is the
     /// clock of the log, because the wait runs from the time on a failure's record.
+    ///
+    /// `chosen` is the model that the session has picked, read each time for the reason that
+    /// a turn reads it each time: a person can change it between two turns.
     let create
         (policy: CompactionPolicy)
         (log: EventLog<SessionEvent>)
         (mintMessageId: unit -> MessageId)
         (now: unit -> System.DateTimeOffset)
+        (chosen: unit -> ModelId option)
         (background: unit -> Summarize option)
         : Compactor =
         let mutable running = false
@@ -152,7 +160,7 @@ module Compactor =
                 running <- true
                 try
                     let! envelopes = read
-                    do! compact policy log mintMessageId (now ()) summarize envelopes
+                    do! compact policy log mintMessageId (now ()) (chosen ()) summarize envelopes
                 finally
                     finish ()
             }

@@ -1107,7 +1107,7 @@ After the fixes land, one pass rewrites it to what still reproduces.
   (`read_terminal`, plus the digest on the context pack, Plan 13 stages 3a/3b), and what was
   said in the session (`read_conversation`). No tool reads the tool calls of an earlier turn.
 - **The conversation a turn is sent is compacted, with gaps.** When the conversation costs more
-  than the budget of `CompactionPolicy.standard`, the session writes an account of its older part
+  than the budget of `AutoCompaction.policy`, the session writes an account of its older part
   before the turn starts, and the turn is sent the account and the items after it (`Compaction`,
   `Compactor`). The log keeps every word. What is missing:
   - No cut falls inside an exchange. One exchange that is over the budget is sent whole. One
@@ -1142,16 +1142,21 @@ After the fixes land, one pass rewrites it to what still reproduces.
     waits, or until when.
   - The reason for a failure is recorded as the provider or the CLI said it.
   - What an account cost to write is not recorded. A turn's spend is (`AgentUsage`).
-  - The budget does not follow the model's context window. Inside one turn the agent runner
-    compacts its own context, at a window that its CLI chooses for the model, and a CLI that
-    does not know a model's id takes the smallest window for it: it compacted at about 170,000
-    tokens on a model that takes a million. The Nix package runs the `claude` of its agent SDK
-    (`nix/packages.nix`), so the CLI learns a model when the SDK moves. A turn on any other
-    `claude` says so in the session's log (`CliVersion` in `app/Agent.fs`). A turn's usage record
-    says which window the runner held each model to (`yession.agent.turn.context_window`, or
-    `yession.agent.turn.models.context_window` for a turn that ran several). Nothing in the
-    product reads it: the budget does not follow it, and nothing on the screen says that a
-    model runs at a smaller window than it takes.
+  - The budget is a share of the window that the last turn on the same choice of model
+    reported (`AgentWindowReported`). A turn reports at its end, so the first turn on a model
+    that a person has just picked runs on the budget of the smallest window. It can compact a
+    conversation that the model could have been sent whole.
+  - The window is the one that the runner's CLI holds the model to, and a CLI that does not
+    know a model's id takes the smallest one for it: it compacted its own context at about
+    170,000 tokens on a model that takes a million. The Nix package runs the `claude` of its
+    agent SDK (`nix/packages.nix`), so the CLI learns a model when the SDK moves. A turn on any
+    other `claude` says so in the session's log (`CliVersion` in `app/Agent.fs`). Nothing on the
+    screen says that a model runs at a smaller window than it takes. A turn's usage record says
+    it (`yession.agent.turn.context_window`, or `yession.agent.turn.models.context_window` for a
+    turn that ran several), and so does the event.
+  - One account covers what the smallest window can hold (`CompactionPolicy.Reads`), whatever
+    model writes it. A conversation far over its budget takes several compactions to come
+    inside it, one at each start and end of a turn.
   - Bodies are Markdown, but the transcript is a naive `author: body` join with no multi-line
     handling.
 - **Turn discipline is complete** (Phase 3). The queue drain enforces single-flight, interrupt is
