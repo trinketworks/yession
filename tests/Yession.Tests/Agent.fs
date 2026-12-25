@@ -1601,10 +1601,10 @@ let private schedulerOverLongConversation (account: string) =
             }
     // Three exchanges cost 24 tokens (`Compacting.fs` says why), which is over this budget.
     let policy : CompactionPolicy =
-        { Budget = 20; Keep = 8; CutsBefore = fun _ item -> ConversationItem.personal item }
+        { CompactionPolicy.standard with Budget = 20; Keep = 8 }
     let noteId = MessageId.create "msg-compaction" |> expect
     let compact (_: CompactionOccasion) (envelopes: EventEnvelope<SessionEvent> list) =
-        Compactor.compact policy log (fun () -> noteId) None (Some (fun _ -> async { return Ok account })) envelopes
+        Compactor.compact policy log (fun () -> noteId) DateTimeOffset.UtcNow None (Some (fun _ -> async { return Ok account })) envelopes
     let scheduler =
         Scheduler.create (SessionId.create "long-session" |> expect) doc log (fun () -> Some runner)
             (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) (fun () -> turnId) (fun () -> agentMessageId) Principal.Peer

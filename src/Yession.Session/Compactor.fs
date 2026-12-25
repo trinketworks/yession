@@ -30,17 +30,22 @@ module Compactor =
     /// is told what that person wants kept, and nothing is silent: a person who asked and saw
     /// nothing happen cannot tell a refusal from a fault, so each way that it does not happen
     /// is a failure on the record with its reason.
+    ///
+    /// `now` is the time that the policy is asked at. After compactions that failed, the
+    /// policy asks for none until its wait has passed (`Compaction.waits`), and then nothing
+    /// happens here. A person who asked is not made to wait.
     let compact
         (policy: CompactionPolicy)
         (log: EventLog<SessionEvent>)
         (mintMessageId: unit -> MessageId)
+        (now: System.DateTimeOffset)
         (asked: (MessageSent * CompactionRequest) option)
         (summarize: Summarize option)
         (envelopes: EventEnvelope<SessionEvent> list)
         : Async<unit> =
         async {
             let events = envelopes |> List.map (fun envelope -> envelope.Event)
-            let state = Compaction.ofEvents events
+            let state = Compaction.ofEnvelopes envelopes
             let refuse (reason: string) =
                 async {
                     match asked with
@@ -60,7 +65,7 @@ module Compactor =
                 let planned =
                     match asked with
                     | Some _ -> Compaction.asked policy people state projection.Items
-                    | None -> Compaction.plan policy people state projection.Items
+                    | None -> Compaction.plan policy people now state projection.Items
                 match planned with
                 | None when Option.isSome state.Running -> do! refuse "a summary is being written already"
                 | None -> do! refuse "there is nothing before this message to summarise"
@@ -99,7 +104,7 @@ module Compactor =
     let endAbandoned (log: EventLog<SessionEvent>) : Async<unit> =
         async {
             let! page = log.Read None System.Int32.MaxValue
-            let state = page.Events |> List.map (fun envelope -> envelope.Event) |> Compaction.ofEvents
+            let state = Compaction.ofEnvelopes page.Events
             match state.Running with
             | Some messageId ->
                 let! _ =
@@ -129,7 +134,10 @@ module Compactor =
           /// older than that account, and a plan made from it would cover the same items a
           /// second time. An account that was written leaves nothing to do. One that failed
           /// is tried again here, on this writer, because the turn is about to start and its
-          /// own credential can work where the other one did not.
+          /// own credential can work where the other one did not. That is one more try and
+          /// no more: after two failures in a row the policy waits
+          /// (`CompactionPolicy.RetryAfter`), and the turn is sent the conversation as it
+          /// stands.
           ///
           /// A person's request comes through here too (`CompactionOccasion.Asked`), for the
           /// same reason: at most one account at a time, and the scheduler reads the log
@@ -145,10 +153,14 @@ module Compactor =
     /// `background` is the writer for a compaction that nobody waits for, read each time
     /// one starts: a credential that arrives during the session then starts to work with no
     /// relaunch, as for a turn.
+    ///
+    /// `now` is the clock that the policy's wait after a failure is measured on. It is the
+    /// clock of the log, because the wait runs from the time on a failure's record.
     let create
         (policy: CompactionPolicy)
         (log: EventLog<SessionEvent>)
         (mintMessageId: unit -> MessageId)
+        (now: unit -> System.DateTimeOffset)
         (background: unit -> Summarize option)
         : Compactor =
         let mutable running = false
@@ -169,7 +181,7 @@ module Compactor =
                 running <- true
                 try
                     let! envelopes = read
-                    do! compact policy log mintMessageId asked summarize envelopes
+                    do! compact policy log mintMessageId (now ()) asked summarize envelopes
                 finally
                     finish ()
             }
@@ -207,7 +219,7 @@ module Compactor =
                     | None -> ()
                     | Some write ->
                         // A failure here is nobody's to hear: the note on the record says
-                        // what happened, and the next turn asks again.
+                        // what happened, and the policy says when to ask again.
                         Async.StartImmediate (run None (Some write) wholeLog |> Async.Catch |> Async.Ignore)
           Running = fun () -> running }
 

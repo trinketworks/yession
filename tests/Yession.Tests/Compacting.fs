@@ -41,12 +41,28 @@ let private agent (n: int64) = item n ActorRef.Agent (String.replicate 8 "a")
 /// Three exchanges, a person and then the agent, at offsets 1 to 6: 24 tokens.
 let private three = [ person 1L; agent 2L; person 3L; agent 4L; person 5L; agent 6L ]
 
-/// A policy on the scale of those items, which cuts where the product's does.
+/// A policy on the scale of those items, which cuts where the product's does. It waits for
+/// nothing after a failure, unless a case gives it a wait.
 let private policy (budget: int) (keep: int) : CompactionPolicy =
-    { Budget = budget; Keep = keep; CutsBefore = fun _ item -> ConversationItem.personal item }
+    { Budget = budget
+      Keep = keep
+      CutsBefore = fun _ item -> ConversationItem.personal item
+      RetryAfter = fun _ -> TimeSpan.Zero }
+
+/// The time of every case: when its log is written, and when its policy is asked, unless a
+/// case moves one of them.
+let private noon = DateTimeOffset (2026, 1, 1, 12, 0, 0, TimeSpan.Zero)
 
 let private plan (policy: CompactionPolicy) (state: CompactionState) (items: ConversationItem list) =
-    Compaction.plan policy Attribution.empty state items
+    Compaction.plan policy Attribution.empty noon state items
+
+/// A policy that waits ten minutes after a failure, however many there were.
+let private tenMinutes (budget: int) (keep: int) : CompactionPolicy =
+    { policy budget keep with RetryAfter = fun _ -> TimeSpan.FromMinutes 10.0 }
+
+/// Where a session stands whose last compaction failed, this many minutes before noon.
+let private failedBefore (minutes: float) : CompactionState =
+    { Compaction.none with Failing = Some { Count = 1; LastAt = noon.AddMinutes -minutes } }
 
 let private covered (planned: CompactionPlan option) : MessageId list option =
     planned |> Option.map (fun p -> p.Covers |> List.map (fun i -> i.MessageId))
@@ -54,7 +70,7 @@ let private covered (planned: CompactionPlan option) : MessageId list option =
 let private ids (ns: int64 list) = ns |> List.map messageId
 
 let private accountThrough (n: int64) : CompactionState =
-    { Earlier = Some { Summary = "an account"; Through = offset n }; Running = None }
+    { Earlier = Some { Summary = "an account"; Through = offset n }; Running = None; Failing = None }
 
 let private planTests =
     testList "Which compaction a policy asks for" [
@@ -93,7 +109,7 @@ let private planTests =
 
         testCase "the policy says where a cut may fall" <| fun () ->
             let beforeTheSecondAnswer : CompactionPolicy =
-                { Budget = 20; Keep = 16; CutsBefore = fun _ item -> item.MessageId = messageId 4L }
+                { policy 20 16 with CutsBefore = fun _ item -> item.MessageId = messageId 4L }
             Expect.equal
                 (plan beforeTheSecondAnswer Compaction.none three |> covered)
                 (Some (ids [ 1L; 2L; 3L ]))
@@ -102,12 +118,11 @@ let private planTests =
         testCase "a place is told what came before it, newest first" <| fun () ->
             let seen = ref []
             let watching : CompactionPolicy =
-                { Budget = 20
-                  Keep = 8
-                  CutsBefore =
-                    fun before item ->
-                        if item.MessageId = messageId 3L then seen.Value <- before |> List.map (fun i -> i.MessageId)
-                        false }
+                { policy 20 8 with
+                    CutsBefore =
+                        fun before item ->
+                            if item.MessageId = messageId 3L then seen.Value <- before |> List.map (fun i -> i.MessageId)
+                            false }
             plan watching Compaction.none three |> ignore
             Expect.equal seen.Value (ids [ 2L; 1L ]) "the shape a chapter policy reads"
 
@@ -127,6 +142,43 @@ let private planTests =
                 (plan (policy 20 8) Compaction.none three |> Option.map (fun p -> p.TokensBefore))
                 (Some 24)
                 "six items of four tokens"
+
+        // A session whose provider refused every account asked for one at each start and each
+        // end of a turn: ten failures on the record in 25 minutes, and a turn waited for each.
+        testCase "no compaction is asked for while the wait after a failure runs" <| fun () ->
+            Expect.isNone (plan (tenMinutes 20 8) (failedBefore 9.0) three) "nine minutes of the ten have passed"
+
+        testCase "a compaction is asked for again when the wait after a failure is over" <| fun () ->
+            Expect.isSome (plan (tenMinutes 20 8) (failedBefore 10.0) three) "the ten minutes have passed"
+
+        testCase "the policy is asked how long to wait for the failures there were" <| fun () ->
+            let seen = ref []
+            let watching : CompactionPolicy =
+                { policy 20 8 with
+                    RetryAfter =
+                        fun failures ->
+                            seen.Value <- failures :: seen.Value
+                            TimeSpan.Zero }
+            plan watching { Compaction.none with Failing = Some { Count = 3; LastAt = noon } } three |> ignore
+            Expect.equal seen.Value [ 3 ] "three failed one after another"
+    ]
+
+let private waitTests =
+    let wait = CompactionPolicy.standard.RetryAfter
+    testList "How long the product waits after a failure" [
+        // The next occasion can be on another credential: the session's own writer failed,
+        // and the turn that starts next has its own.
+        testCase "after one failure the product tries again with no wait" <| fun () ->
+            Expect.equal (wait 1) TimeSpan.Zero "one more try, at the next occasion"
+
+        testCase "after two failures in a row the product waits" <| fun () ->
+            Expect.isTrue (wait 2 > TimeSpan.Zero) "the cause is not one request"
+
+        testCase "the product waits longer after more failures" <| fun () ->
+            Expect.isTrue (wait 4 > wait 3) "each failure says more about the cause"
+
+        testCase "the product's wait has an end, however many failures there were" <| fun () ->
+            Expect.isTrue (wait 1000 <= TimeSpan.FromHours 4.0) "a session that failed for a day still tries again"
     ]
 
 /// What a person sent to ask for a compaction, as an item of the conversation and as the
@@ -187,6 +239,12 @@ let private requestTests =
                 (Some (ids [ 1L; 2L; 3L; 4L; 5L; 6L ]))
                 "nothing is kept back that an account may cover"
 
+        testCase "a person who asks is not made to wait after a failure" <| fun () ->
+            let failing = { Compaction.none with Failing = Some { Count = 5; LastAt = noon } }
+            Expect.isSome
+                (Compaction.asked (tenMinutes 1000 8) Attribution.empty failing (three @ [ asking 7L "/compact" ]))
+                "the person said now"
+
         testCase "a request with nothing before it has nothing to compact" <| fun () ->
             Expect.isNone
                 (Compaction.asked (policy 1000 8) Attribution.empty Compaction.none [ asking 1L "/compact" ])
@@ -207,21 +265,66 @@ let private compacted (n: int64) (through: int64) (summary: string) =
 
 let private failed (n: int64) = ConversationCompactionFailed { MessageId = messageId n; Reason = "overloaded" }
 
+/// An event on the record, at a place and a time.
+let private recorded (n: int64) (at: DateTimeOffset) (event: SessionEvent) : EventEnvelope<SessionEvent> =
+    { EventId = EventId.fresh ()
+      SessionId = sessionId
+      Offset = offset n
+      Actor = ActorRef.Session
+      Timestamp = at
+      Event = event }
+
+/// Where a session stands after these events, recorded one minute apart from noon.
+let private after (events: SessionEvent list) : CompactionState =
+    events |> List.mapi (fun i event -> recorded (int64 i) (noon.AddMinutes (float i)) event) |> Compaction.ofEnvelopes
+
 let private stateTests =
     testList "Where a compaction stands" [
         testCase "the account in force is the one that the last compaction wrote" <| fun () ->
-            let state = Compaction.ofEvents [ compacted 10L 2L "first"; compacted 20L 4L "second" ]
+            let state = after [ compacted 10L 2L "first"; compacted 20L 4L "second" ]
             Expect.equal (state.Earlier |> Option.map (fun e -> e.Summary)) (Some "second") "each account covers the one before it"
 
         testCase "a compaction that failed leaves the account before it in force" <| fun () ->
-            let state = Compaction.ofEvents [ compacted 10L 2L "first"; started 20L 4L; failed 20L ]
+            let state = after [ compacted 10L 2L "first"; started 20L 4L; failed 20L ]
             Expect.equal (state.Earlier |> Option.map (fun e -> e.Summary)) (Some "first") "nothing took its place"
 
         testCase "a compaction that started and did not end is running" <| fun () ->
-            Expect.equal (Compaction.ofEvents [ started 10L 2L ]).Running (Some (messageId 10L)) "the note that it opened"
+            Expect.equal (after [ started 10L 2L ]).Running (Some (messageId 10L)) "the note that it opened"
 
         testCase "a compaction that ended is not running" <| fun () ->
-            Expect.isNone (Compaction.ofEvents [ started 10L 2L; failed 10L ]).Running "a failure is an ending"
+            Expect.isNone (after [ started 10L 2L; failed 10L ]).Running "a failure is an ending"
+
+        testCase "a compaction that failed is counted" <| fun () ->
+            Expect.equal
+                ((after [ started 10L 2L; failed 10L ]).Failing |> Option.map (fun f -> f.Count))
+                (Some 1)
+                "one failure since the last account"
+
+        testCase "compactions that fail one after another add up" <| fun () ->
+            Expect.equal
+                ((after [ started 10L 2L; failed 10L; started 20L 2L; failed 20L ]).Failing |> Option.map (fun f -> f.Count))
+                (Some 2)
+                "two with no account between them"
+
+        testCase "an account that is written ends the count of failures" <| fun () ->
+            Expect.isNone
+                (after [ started 10L 2L; failed 10L; started 20L 2L; compacted 20L 2L "an account" ]).Failing
+                "the writer works again"
+
+        testCase "the wait after failures runs from when the last one failed" <| fun () ->
+            // `after` records each event one minute after the one before it.
+            Expect.equal
+                ((after [ started 10L 2L; failed 10L; started 20L 2L; failed 20L ]).Failing |> Option.map (fun f -> f.LastAt))
+                (Some (noon.AddMinutes 3.0))
+                "the time on the record of the fourth event"
+
+        // A person's request that the session refused is on the record as a failure with no
+        // start. No model was asked, so it says nothing about whether one would answer.
+        testCase "a request that the session refused is not counted as a failed compaction" <| fun () ->
+            Expect.isNone (after [ failed 30L ]).Failing "nothing was tried"
+
+        testCase "a request that the session refused does not end the compaction that is running" <| fun () ->
+            Expect.equal (after [ started 10L 2L; failed 30L ]).Running (Some (messageId 10L)) "that one is still being written"
 
         testCase "a turn is sent the items after the account" <| fun () ->
             Expect.equal
@@ -311,7 +414,7 @@ let private foldTests =
 /// them, and its events.
 let private logOf (exchanges: int) =
     async {
-        let log = InMemoryEventLog.create sessionId (fun () -> DateTimeOffset.UtcNow)
+        let log = InMemoryEventLog.create sessionId (fun () -> noon)
         for n in 1 .. exchanges do
             let asked = MessageId.create (sprintf "asked-%d" n) |> expect
             let answer = MessageId.create (sprintf "answer-%d" n) |> expect
@@ -335,7 +438,7 @@ let private read (log: EventLog<SessionEvent>) =
 let private stateOf (log: EventLog<SessionEvent>) =
     async {
         let! envelopes = read log
-        return envelopes |> List.map (fun e -> e.Event) |> Compaction.ofEvents
+        return Compaction.ofEnvelopes envelopes
     }
 
 let private mint () = MessageId.create "note" |> expect
@@ -346,7 +449,7 @@ let private compactWith (write: Summarize option) =
     async {
         let! log = logOf 3
         let! envelopes = read log
-        do! Compactor.compact (policy 20 8) log mint None write envelopes
+        do! Compactor.compact (policy 20 8) log mint noon None write envelopes
         return log
     }
 
@@ -408,7 +511,7 @@ let private compactorTests =
                             asks.Value <- asks.Value + 1
                             return Ok "an account"
                         }
-                do! Compactor.compact (policy 24 8) log mint None (Some write) envelopes
+                do! Compactor.compact (policy 24 8) log mint noon None (Some write) envelopes
                 Expect.equal asks.Value 0 "nothing is too long"
             }
 
@@ -462,7 +565,25 @@ let private answering (account: string) : Summarize = fun _ -> async { return Ok
 let private compactorOver (background: Summarize option) =
     async {
         let! log = logOf 3
-        return Compactor.create (policy 20 8) log mint (fun () -> background), log
+        return Compactor.create (policy 20 8) log mint (fun () -> noon) (fun () -> background), log
+    }
+
+/// A session's compactor over three exchanges that exceed its budget, whose writer fails
+/// each time it is asked and whose policy waits ten minutes after a failure. With it: its
+/// log, that writer, how many times the writer was asked, and the time that the policy is
+/// asked at.
+let private waitingCompactor () =
+    async {
+        let! log = logOf 3
+        let asks = ref 0
+        let time = ref noon
+        let write : Summarize =
+            fun _ ->
+                async {
+                    asks.Value <- asks.Value + 1
+                    return Error "the provider refused"
+                }
+        return Compactor.create (tenMinutes 20 8) log mint (fun () -> time.Value) (fun () -> Some write), log, write, asks, time
     }
 
 /// Start a turn's own compaction and say whether it has answered.
@@ -567,6 +688,32 @@ let private sessionTests =
                 let! state = stateOf log
                 Expect.equal (state.Earlier |> Option.map (fun e -> e.Summary)) (Some "the turn's own") "its credential can work where the other did not"
             }
+
+        testCaseAsync "a session that waits after a failure asks no model when a turn ends" <|
+            async {
+                let! compactor, _, _, asks, _ = waitingCompactor ()
+                compactor.TurnChanged false
+                compactor.TurnChanged false
+                Expect.equal asks.Value 1 "the second end of a turn is inside the wait"
+            }
+
+        testCaseAsync "a session asks a model again when its wait after a failure is over" <|
+            async {
+                let! compactor, _, _, asks, time = waitingCompactor ()
+                compactor.TurnChanged false
+                time.Value <- noon.AddMinutes 10.0
+                compactor.TurnChanged false
+                Expect.equal asks.Value 2 "ten minutes after the failure"
+            }
+
+        testCaseAsync "a turn that starts while the session waits after a failure asks no model" <|
+            async {
+                let! compactor, log, write, asks, _ = waitingCompactor ()
+                compactor.TurnChanged false
+                let! envelopes = read log
+                do! compactor.Compact (CompactionOccasion.BeforeTurn (Principal.Peer ada)) (Some write) envelopes
+                Expect.equal asks.Value 1 "the turn is sent the conversation as it stands"
+            }
     ]
 
 /// Three exchanges and then ada's request, on a log, and the message that asked.
@@ -585,7 +732,7 @@ let private askedTests =
             let! log, request = logWithRequest body
             let! envelopes = read log
             let wanted = CompactionRequest.ofBody body |> Option.defaultValue { Wanted = None }
-            do! Compactor.compact (policy 1000 8) log mint (Some (request, wanted)) write envelopes
+            do! Compactor.compact (policy 1000 8) log mint noon (Some (request, wanted)) write envelopes
             return log, request
         }
     let reasons (log: EventLog<SessionEvent>) =
@@ -637,7 +784,7 @@ let private askedTests =
                 let request = { MessageId = MessageId.create "request" |> expect; QueueId = None; Author = Principal.Peer ada; Body = "/compact" }
                 let! _ = log.Append ActorRef.Session (MessageSent request)
                 let! envelopes = read log
-                do! Compactor.compact (policy 1000 8) log mint (Some (request, { Wanted = None })) (Some (answering "an account")) envelopes
+                do! Compactor.compact (policy 1000 8) log mint noon (Some (request, { Wanted = None })) (Some (answering "an account")) envelopes
                 let! said = reasons log
                 Expect.equal said [ "there is nothing before this message to summarise" ] "why nothing happened"
             }
@@ -835,7 +982,7 @@ let private askedLinesWith (during: EventLog<SessionEvent> -> Async<unit>) (afte
                     return Ok "an account"
                 }
         let! envelopes = read log
-        do! Compactor.compact (policy 20 8) log mint None (Some write) envelopes
+        do! Compactor.compact (policy 20 8) log mint noon None (Some write) envelopes
         return asks |> Seq.collect (fun ask -> ask.Lines) |> List.ofSeq
     }
 
@@ -938,6 +1085,7 @@ let private promptTests =
 let tests =
     testList "Conversation compaction" [
         planTests
+        waitTests
         requestTests
         stateTests
         shapedTests

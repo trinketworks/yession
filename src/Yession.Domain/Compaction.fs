@@ -68,9 +68,28 @@ type CompactionPolicy =
       /// the item, newest first, and never what came after. That is the shape of
       /// `ChapterPolicy.OpensByNature`, so a policy that cuts where chapters open is that
       /// function, with nothing to adapt.
-      CutsBefore : ConversationItem list -> ConversationItem -> bool }
+      CutsBefore : ConversationItem list -> ConversationItem -> bool
+      /// How long the session waits before it tries again with nobody asking, after this
+      /// many compactions failed one after another (`CompactionState.Failing`).
+      RetryAfter : int -> System.TimeSpan }
 
 module CompactionPolicy =
+
+    /// The wait of the policy this product runs.
+    ///
+    /// After one failure there is no wait. The next occasion tries again, and it can be on
+    /// a different credential: the session's own writer failed, and the turn that starts
+    /// next has its own.
+    ///
+    /// After two in a row, the cause is not one request. The wait is 5 minutes, and each
+    /// failure after that doubles it, to 4 hours at most. A turn that starts in the wait is
+    /// sent the conversation as it stands, which is what a failed compaction leaves it with,
+    /// and it does not wait for a model first. With no wait, a session whose provider refused
+    /// every account asked for one at each start and each end of a turn: ten failures on the
+    /// record in 25 minutes.
+    let private retryAfter (failures: int) : System.TimeSpan =
+        if failures < 2 then System.TimeSpan.Zero
+        else System.TimeSpan.FromMinutes (min 240.0 (5.0 * (2.0 ** float (failures - 2))))
 
     /// The policy this product runs.
     ///
@@ -83,7 +102,8 @@ module CompactionPolicy =
     let standard : CompactionPolicy =
         { Budget = 40000
           Keep = 10000
-          CutsBefore = fun _ item -> ConversationItem.personal item }
+          CutsBefore = fun _ item -> ConversationItem.personal item
+          RetryAfter = retryAfter }
 
 /// Why a compaction is asked of the session.
 [<RequireQualifiedAccess>]
@@ -104,12 +124,22 @@ module CompactionOccasion =
         | CompactionOccasion.BeforeTurn actor -> actor
         | CompactionOccasion.Asked (message, _) -> message.Author
 
+/// Compactions that failed one after another, with no account written between them.
+type CompactionFailures =
+    { /// How many.
+      Count : int
+      /// When the last of them failed.
+      LastAt : System.DateTimeOffset }
+
 /// Where the compaction of a session stands, folded from its log.
 type CompactionState =
     { /// The account in force: that of the last compaction that finished.
       Earlier : EarlierConversation option
       /// The note of a compaction that started and has not ended.
-      Running : MessageId option }
+      Running : MessageId option
+      /// The failures since the last account was written. `None` when the last compaction
+      /// that ended wrote one, and when none has ended.
+      Failing : CompactionFailures option }
 
 /// One compaction that a policy asks for.
 type CompactionPlan =
@@ -123,18 +153,27 @@ type CompactionPlan =
 
 module Compaction =
 
-    let none : CompactionState = { Earlier = None; Running = None }
+    let none : CompactionState = { Earlier = None; Running = None; Failing = None }
 
-    let apply (state: CompactionState) (event: SessionEvent) : CompactionState =
-        match event with
+    /// The envelope and not the event alone: when a compaction failed is the time of its
+    /// record, and the wait after it runs from then.
+    let apply (state: CompactionState) (envelope: EventEnvelope<SessionEvent>) : CompactionState =
+        match envelope.Event with
         | SessionEvent.ConversationCompactionStarted started -> { state with Running = Some started.MessageId }
         | SessionEvent.ConversationCompacted compacted ->
-            { Earlier = Some { Summary = compacted.Summary; Through = compacted.Through }; Running = None }
+            { Earlier = Some { Summary = compacted.Summary; Through = compacted.Through }; Running = None; Failing = None }
         // A failure leaves the account before it in force.
-        | SessionEvent.ConversationCompactionFailed _ -> { state with Running = None }
+        //
+        // Only the failure of the compaction that is running ends it, and only that one is
+        // counted. A request of a person that the session refused is on the record as a
+        // failure with no start (`Compactor.compact`): no model was asked, so it says nothing
+        // about whether one would answer, and it ends nothing.
+        | SessionEvent.ConversationCompactionFailed failed when state.Running = Some failed.MessageId ->
+            let before = state.Failing |> Option.map (fun failing -> failing.Count) |> Option.defaultValue 0
+            { state with Running = None; Failing = Some { Count = before + 1; LastAt = envelope.Timestamp } }
         | _ -> state
 
-    let ofEvents (events: SessionEvent list) : CompactionState = List.fold apply none events
+    let ofEnvelopes (envelopes: EventEnvelope<SessionEvent> list) : CompactionState = List.fold apply none envelopes
 
     let private after (through: EventOffset) (item: ConversationItem) : bool =
         EventOffset.value item.Offset > EventOffset.value through
@@ -218,25 +257,38 @@ module Compaction =
                 |> Result.toOption
                 |> Option.map (fun through -> { Through = through; Covers = covers; TokensBefore = before }))
 
+    /// Whether the session waits now, with nobody asking, because compactions failed: the
+    /// policy's wait for that many failures has not passed since the last of them.
+    let waits (policy: CompactionPolicy) (now: System.DateTimeOffset) (state: CompactionState) : bool =
+        match state.Failing with
+        | Some failing -> now < failing.LastAt + policy.RetryAfter failing.Count
+        | None -> false
+
     /// The compaction that the policy asks for now, if it asks for one: none while the
     /// conversation is inside the budget, and over it the cut that keeps what the policy
     /// keeps (`cut`).
     ///
     /// None while a compaction is running, too. Two accounts written at one time would cover
     /// the same items, and the one that ended last would stand, whichever was better.
+    ///
+    /// And none while the session waits after compactions that failed (`waits`).
     let plan
         (policy: CompactionPolicy)
         (people: Attribution.State)
+        (now: System.DateTimeOffset)
         (state: CompactionState)
         (items: ConversationItem list)
         : CompactionPlan option =
-        let before = AgentConversation.tokens people (sent state items)
-        if before <= policy.Budget then None else cut policy.Keep policy people state items before
+        if waits policy now state then None
+        else
+            let before = AgentConversation.tokens people (sent state items)
+            if before <= policy.Budget then None else cut policy.Keep policy people state items before
 
     /// The compaction that a PERSON asked for: whatever the conversation costs, and with
-    /// nothing kept that the policy lets an account cover. The person said "now", so the
-    /// budget is not asked, and the cut is the latest place that the policy allows. Under the
-    /// product's policy that is just before the message that asked.
+    /// nothing kept that the policy lets an account cover. The person said "now", so neither
+    /// the budget nor the wait after a failure is asked, and the cut is the latest place that
+    /// the policy allows. Under the product's policy that is just before the message that
+    /// asked.
     let asked
         (policy: CompactionPolicy)
         (people: Attribution.State)
@@ -347,7 +399,8 @@ module Compaction =
         : SessionEvent =
         match answer |> Result.map shaped with
         | Ok (Some account) ->
-            let standing = sent { Earlier = Some { Summary = account; Through = planned.Through }; Running = None } items
+            let standing =
+                sent { Earlier = Some { Summary = account; Through = planned.Through }; Running = None; Failing = None } items
             SessionEvent.ConversationCompacted
                 { MessageId = messageId
                   Through = planned.Through

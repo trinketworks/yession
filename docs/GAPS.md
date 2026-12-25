@@ -1135,8 +1135,13 @@ After the fixes land, one pass rewrites it to what still reproduces.
     request of the session's own for an account on a sign-in, and answered it on a key.
   - A name (`SummaryKind.Name`) is still a request of the session's own to the messages
     endpoint. The provider answers it on a subscription's sign-in today.
-  - A compaction that failed is tried again when the next turn starts and when it ends, with
-    no wait between. The reason is recorded as the provider or the CLI said it.
+  - A compaction that failed is tried again at the next start or end of a turn. After two
+    failures in a row the session waits before it tries with nobody asking: 5 minutes, then
+    double for each failure after, to 4 hours at most (`CompactionPolicy.RetryAfter`). The
+    wait does not read WHY a compaction failed: a cause that a retry cannot clear and one
+    that passes in a second wait the same. Nothing on the screen says that the session
+    waits, or until when.
+  - The reason for a failure is recorded as the provider or the CLI said it.
   - What an account cost to write is not recorded. A turn's spend is (`AgentUsage`).
   - Bodies are Markdown, but the transcript is a naive `author: body` join with no multi-line
     handling.
