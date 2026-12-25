@@ -2446,32 +2446,22 @@ let private signInButtonHoldsStill (width: int) (height: int) =
         }
 
 /// Where a mounted player's terminal is against the box it was mounted into and against its own
-/// control bar — the host, `.ap-term` (the terminal as the player drew it) and `.ap-control-bar`,
-/// measured in one frame — and the terminal's bottom border, which is its own ground.
+/// control bar — the host, `.ap-term` (the terminal as the player drew it), `.ap-term-text` (its
+/// lines) and `.ap-control-bar`, measured in one frame.
 type private ReplayBoxes =
     { Host: Yession.App.Probes.Box option
       Term: Yession.App.Probes.Box option
-      Bar: Yession.App.Probes.Box option
-      /// `None` where there is no terminal, or its border is not a length in pixels — which no
-      /// fit can be judged against.
-      TermBorderBottom: float option }
+      Lines: Yession.App.Probes.Box option
+      Bar: Yession.App.Probes.Box option }
 
 let private replayBoxes (page: IPage) (mount: string) () : Async<ReplayBoxes> =
     async {
         let term = mount + " .ap-term"
-        let! measured = Probe.boxes page [ mount; term; mount + " .ap-control-bar" ]
-        let! border = Probe.computed page term "border-bottom-width"
-        let border =
-            border
-            |> Option.filter (fun b -> b.EndsWith "px")
-            |> Option.bind (fun b ->
-                match Double.TryParse (b.Substring (0, b.Length - 2), Globalization.NumberStyles.Float, Globalization.CultureInfo.InvariantCulture) with
-                | true, px -> Some px
-                | false, _ -> None)
+        let! measured = Probe.boxes page [ mount; term; mount + " .ap-term-text"; mount + " .ap-control-bar" ]
         return
             match measured with
-            | [ host; term; bar ] -> { Host = host; Term = term; Bar = bar; TermBorderBottom = border }
-            | other -> failwithf "asked for three boxes and was given %d" (List.length other)
+            | [ host; term; lines; bar ] -> { Host = host; Term = term; Lines = lines; Bar = bar }
+            | other -> failwithf "asked for four boxes and was given %d" (List.length other)
     }
 
 /// Whether every line and every column of a mounted player's terminal is where a reader can
@@ -2479,17 +2469,20 @@ let private replayBoxes (page: IPage) (mount: string) () : Async<ReplayBoxes> =
 /// bar. `.ap-term` is the terminal as the player drew it, so this is the drawn size, not the one
 /// the player computed — and the two part company exactly when the player measured its
 /// character cell wrong, which shows as columns running off the side and the last line sliding
-/// under the bar. Its lines, not its box: the box ends in a margin of the terminal's own ground
-/// (its bottom border), which the bar's top rule overlaps by design.
+/// under the bar. Its lines, not its box: the box ends in a margin of the terminal's own ground,
+/// which the bar's top rule overlaps by design. The lines are measured as a box of their own
+/// because that margin is the player's to build — it was a border, and at 3.19 became padding,
+/// and a fit judged by subtracting either one read every terminal as under its bar.
 let private replayFits (boxes: ReplayBoxes) : bool =
-    match boxes.Host, boxes.Term with
-    | Some h, Some t ->
+    match boxes.Host, boxes.Term, boxes.Lines with
+    | Some h, Some t, Some lines ->
         not (Yession.App.Probes.Box.isEmpty t)
+        && not (Yession.App.Probes.Box.isEmpty lines)
         && t.Top >= h.Top - 0.5 && t.Bottom <= h.Bottom + 0.5
         && t.Left >= h.Left - 0.5 && t.Right <= h.Right + 0.5
+        && lines.Left >= t.Left - 0.5 && lines.Right <= t.Right + 0.5
         && (match boxes.Bar with
-            | Some bar ->
-                boxes.TermBorderBottom |> Option.exists (fun border -> t.Bottom - border <= bar.Top + 0.5)
+            | Some bar -> lines.Bottom <= bar.Top + 0.5
             | None -> true)
     | _ -> false
 
@@ -2533,16 +2526,18 @@ let private rewoundSaysWhere (width: int) (height: int) =
         async {
             do! rewoundTall page
             // The time elapsed, as said and as painted, and how much of the bar is filled —
-            // read off the transform the player scales it by.
+            // measured, as where the filled part ends along the track. Not read off whatever
+            // the player moves it by: that was an inline `scaleX`, and at 3.19 became an
+            // animation that leaves nothing in the markup to read.
             let read () =
                 async {
                     let! elapsed = Probe.seen page (rewoundMount + " .ap-time-elapsed")
-                    let! style = Read.attr page (rewoundMount + " .ap-gutter-full") "style"
+                    let! bar = Probe.boxes page [ rewoundMount + " .ap-gutter-empty"; rewoundMount + " .ap-gutter-full" ]
                     let fraction =
-                        style
-                        |> Option.bind (fun style ->
-                            let scaled = Text.RegularExpressions.Regex.Match (style, @"scaleX\(([0-9.]+)\)")
-                            if scaled.Success then Some (float scaled.Groups.[1].Value) else None)
+                        match bar with
+                        | [ Some track; Some filled ] when not (Yession.App.Probes.Box.isEmpty track) ->
+                            Some ((filled.Right - track.Left) / Yession.App.Probes.Box.width track)
+                        | _ -> None
                     let seconds =
                         elapsed
                         |> List.tryHead
