@@ -74,20 +74,21 @@ module AutoCompaction =
         | Opened of PrRef
         /// The session will hear what comes of it, and it is open.
         | Followed of PrRef
-        /// It landed, or somebody closed it, or the session stopped watching it and will not
-        /// hear what comes of it.
-        | Left of PrRef
+        /// It landed, or somebody closed it.
+        | Settled of PrRef
+        /// The session stopped watching it and will not hear what comes of it.
+        | Dropped of PrRef
 
     let rec private stepOf (act: Act) : Step option =
         match act with
         | Act.Noticed (_, inner) -> stepOf inner
         | Act.PrCreated p -> Some (Step.Opened p.Pr)
         | Act.PrWatched p when (PrWatched.initial p).State = PrOpen -> Some (Step.Followed (PrWatched.pr p))
-        | Act.PrUnwatched p -> Some (Step.Left p.Pr)
+        | Act.PrUnwatched p -> Some (Step.Dropped p.Pr)
         | Act.PrTransitioned p ->
             match p.Transition with
             | PrTransition.Merged
-            | PrTransition.Closed -> Some (Step.Left p.Pr)
+            | PrTransition.Closed -> Some (Step.Settled p.Pr)
             | PrTransition.Reopened -> Some (Step.Followed p.Pr)
             | _ -> None
         | _ -> None
@@ -98,29 +99,41 @@ module AutoCompaction =
         | ItemContent.Message _
         | ItemContent.Stopped _ -> None
 
-    /// A seal point is a pull request that the session opened while it had no other in flight.
-    /// The work that led to it is done and is described, and what comes next is a wait: for
-    /// the checks, for a review, for the merge.
+    /// The work of a pull request ends twice.
+    ///
+    /// First when the session OPENS it with no other in flight. The work that led to it is done
+    /// and is described, and what comes next is a wait: for the checks, for a review, for the
+    /// merge. That seal is provisional, because the wait can end in more work.
+    ///
+    /// Then when it is merged or closed, and no other is in flight. Nothing will change it now,
+    /// so that seal is final, and it tells the work as it came out.
     ///
     /// With two in flight, the session works on both by turns. The work between two openings
     /// is then a part of each, and an account of it would close neither. So there is no seal
-    /// point while more than one is in flight, and an opening beside another is not one.
+    /// point while more than one is in flight, an opening beside another is not one, and what
+    /// was made side by side is sealed when the last of them has settled.
     ///
     /// In flight is a pull request that this session opened, that is open, and that the
     /// session watches. One that nobody watches has no end in the log, so to count it would
     /// be to seal nothing for the rest of the session. And one that somebody else opened is
     /// not work that this conversation holds.
-    let private sealPoints (items: ConversationItem list) : MessageId list =
+    let private sealPoints (items: ConversationItem list) : SealPoint list =
         let _, inFlight, points =
             items
             |> List.fold
                 (fun (own, inFlight, points) item ->
+                    let alone (others: Set<PrRef>) (kind: SealKind) =
+                        if Set.isEmpty others then { SealPoint.At = item.MessageId; SealPoint.Kind = kind } :: points
+                        else points
                     match actOf item |> Option.bind stepOf with
-                    | Some (Step.Opened pr) ->
-                        Set.add pr own, inFlight, (if Set.isEmpty inFlight then item.MessageId :: points else points)
+                    | Some (Step.Opened pr) -> Set.add pr own, inFlight, alone inFlight SealKind.Provisional
                     | Some (Step.Followed pr) when Set.contains pr own -> own, Set.add pr inFlight, points
-                    | Some (Step.Left pr) -> own, Set.remove pr inFlight, points
+                    | Some (Step.Settled pr) when Set.contains pr own ->
+                        let others = Set.remove pr inFlight
+                        own, others, alone others SealKind.Final
+                    | Some (Step.Dropped pr) -> own, Set.remove pr inFlight, points
                     | Some (Step.Followed _)
+                    | Some (Step.Settled _)
                     | None -> own, inFlight, points)
                 (Set.empty, Set.empty, [])
         if Set.count inFlight > 1 then [] else List.rev points

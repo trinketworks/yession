@@ -1108,10 +1108,11 @@ After the fixes land, one pass rewrites it to what still reproduces.
   said in the session (`read_conversation`). No tool reads the tool calls of an earlier turn.
 - **The conversation a turn is sent is compacted, with gaps.** When a turn ends and the session
   has opened a pull request with no other in flight, the session writes an account of the work up
-  to there (`AutoCompaction`). When the conversation still costs more than the budget of
-  `AutoCompaction.policy`, it writes one account of the older part before the turn starts. A turn
-  is sent the accounts and the items after them (`Compaction`, `Compactor`). The log keeps every
-  word. What is missing:
+  to there. When its pull requests have all been merged or closed, it writes that work's account
+  again, from the log (`AutoCompaction`). When the conversation still costs more than the budget
+  of `AutoCompaction.policy`, it writes one account of the older part before the turn starts. A
+  turn is sent the accounts and the items after them (`Compaction`, `Compactor`). The log keeps
+  every word. What is missing:
   - No cut falls inside an exchange. One exchange that is over the budget is sent whole. One
     item is sent with at most 8,000 characters of it (`AgentReading.line`), and the agent reads
     the rest from the record.
@@ -1132,7 +1133,10 @@ After the fixes land, one pass rewrites it to what still reproduces.
     (`Digest.ranBetween`), without what they printed. The other tool calls of a turn (a file
     read, a search) reach an account only through what the agent said about them.
   - The account that the budget forces is written from the accounts before it, so a detail can
-    wear away over many of those. Nothing writes an account again from the log.
+    wear away over many of those. It counts as final, so nothing writes it again from the log.
+  - Work for the next pull request that starts before this one opens is told in this one's
+    provisional account. The final account puts it right only when both have settled.
+  - No measure says how good an account is. The tests say what it covers and when it is written.
   - An account is written by one query of the agent runner (`Agent.account`), so each one
     starts a CLI process. The query asks for no fallback model. A refusal is a failed
     compaction.

@@ -122,6 +122,7 @@ module Events =
                 Encode.object
                     [ "messageId", Codec.messageId.Encode p.MessageId
                       "after", Encode.option Codec.eventOffset.Encode p.After
+                      "kind", Encode.string (SealKind.name p.Kind)
                       "through", Codec.eventOffset.Encode p.Through
                       "summary", Encode.string p.Summary
                       "tokensBefore", Encode.int p.TokensBefore
@@ -133,6 +134,16 @@ module Events =
                   // middle covers the conversation from its start, and none says that.
                   ConversationCompacted.After =
                     get.Optional.Field "after" (Decode.option Codec.eventOffset.Decode) |> Option.flatten
+                  // Optional in, and for the same reason: nothing wrote those again.
+                  ConversationCompacted.Kind =
+                    get.Optional.Field
+                        "kind"
+                        (Decode.string
+                         |> Decode.andThen (fun raw ->
+                             match SealKind.parse raw with
+                             | Ok kind -> Decode.succeed kind
+                             | Error reason -> Decode.fail reason))
+                    |> Option.defaultValue SealKind.Final
                   ConversationCompacted.Through = get.Required.Field "through" Codec.eventOffset.Decode
                   ConversationCompacted.Summary = get.Required.Field "summary" Decode.string
                   ConversationCompacted.TokensBefore = get.Required.Field "tokensBefore" Decode.int
