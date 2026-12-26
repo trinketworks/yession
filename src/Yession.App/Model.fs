@@ -1374,9 +1374,9 @@ type FoldKey =
     /// One block's output in the pane's history, shown past `TerminalFeed.paneLines`. Open is
     /// the reader having asked for it, and it is that block's alone.
     | Output of TerminalId * BlockId
-    /// Everything that happened before the first message, folded to one line under "started
-    /// session". One per session, so it needs no id.
-    | Startup
+    /// A `RowGroup`, folded to one line. Keyed by its kind, because each kind is at most one
+    /// per session (the startup), so it needs no id.
+    | Group of RowGroup
 
 module FoldKey =
 
@@ -1389,15 +1389,18 @@ module FoldKey =
         | FoldKey.Task id -> "task-" + AgentTurnId.value id
         | FoldKey.Commands (terminal, leader) -> "commands-" + TerminalId.value terminal + "-" + BlockId.value leader
         | FoldKey.Output (terminal, block) -> "output-" + TerminalId.value terminal + "-" + BlockId.value block
-        | FoldKey.Startup -> "startup"
+        | FoldKey.Group StartupGroup -> "startup"
 
     /// The fold a drawn row keeps its members under, if it is one: a run by its first member,
     /// which it keeps while members join it, and a card by its turn. A block can sit in
-    /// either, since a turn's tools and commands side by side are one run.
+    /// either, since a turn's tools and commands side by side are one run. A group is its
+    /// kind's; the rows inside it keep their own, so a reveal opens `TimelineRow.pathTo`'s
+    /// keys outermost first.
     let ofRow (row: TimelineRow) : FoldKey option =
         let mint raw = ToolUseId.create raw |> Result.defaultWith failwith
         match row with
         | RowItem _ -> None
+        | RowGroup (kind, _) -> Some (FoldKey.Group kind)
         | RowTaskCard (turn, _) -> Some (FoldKey.Task turn)
         | RowWorkRun (turn, items) ->
             match items with
@@ -6566,15 +6569,13 @@ module ClientModel =
         // turn's task card or work run is in that row's fold, so the fold opens on the way —
         // the conversation's half of what `ShowInTerminalMsg` does for a shut run.
         | MoveMsg (DomMove.RevealCommand (terminal, block)) ->
-            let holds row =
-                match row with
-                | RowItem _ -> false
-                | RowWorkRun (_, items)
-                | RowTaskCard (_, items) ->
-                    items |> List.exists (function TimelineBlock (_, t, b) -> t = terminal && b = block | _ -> false)
-            match (drawing model).Rows |> List.tryFind holds |> Option.bind FoldKey.ofRow with
-            | Some key -> { model with OpenFolds = Set.add key model.OpenFolds }
-            | None -> model
+            let holds = function TimelineBlock (_, t, b) -> t = terminal && b = block | _ -> false
+            let keys =
+                (drawing model).Rows
+                |> List.tryPick (TimelineRow.pathTo holds)
+                |> Option.defaultValue []
+                |> List.choose FoldKey.ofRow
+            { model with OpenFolds = Set.union (Set.ofList keys) model.OpenFolds }
         // The settings face has to be the one on screen before anything in it can be
         // scrolled to — `columnOn` for the reason every other way into the column goes
         // through it: the next press into settings must not find a drawer open and a

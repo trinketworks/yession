@@ -270,6 +270,17 @@ type TimelineRow =
     /// single chip is a disclosure over nothing — and never a human's, because grouping is
     /// for work nobody is hand-driving.
     | RowTaskCard of AgentTurnId * TimelineItem list
+    /// Rows drawn together under one fold of their own: a stretch of the chat that reads as
+    /// one thing. It holds finished rows, groups included, in order, so the rule that makes
+    /// a group lives in `rows` and nothing at draw time has to rediscover it.
+    | RowGroup of RowGroup * TimelineRow list
+
+/// What a `RowGroup` is a group OF. One case per kind of stretch; each is a rule in
+/// `TimelineProjection.rows`.
+and RowGroup =
+    /// Everything before the first message a person or peer wrote: the session starting, a
+    /// repo added and trusted, the sandbox up. Setup, read once and then skipped.
+    | StartupGroup
 
 /// A run of work, said in one line: "used 2 tools, edited 1 file, wrote 1 file".
 module WorkRun =
@@ -307,20 +318,40 @@ module TimelineRow =
     /// What this row IS (`TimelineItem.key`): a lone item by its own key, and a run or a card
     /// by its FIRST member's, which is what it keeps while members join it. Prefixed, so a
     /// call that becomes the head of a run is a different row from the call drawn alone.
-    let key =
+    let rec key =
         function
         | RowItem item -> TimelineItem.key item
+        | RowGroup (kind, rows) ->
+            "group:" + (match kind with StartupGroup -> "startup") + ":" + (rows |> List.tryHead |> Option.map key |> Option.defaultValue "")
         | RowWorkRun (turn, items) ->
             "run:" + (items |> List.tryHead |> Option.map TimelineItem.key |> Option.defaultValue (AgentTurnId.value turn))
         | RowTaskCard (turn, items) ->
             "card:" + (items |> List.tryHead |> Option.map TimelineItem.key |> Option.defaultValue (AgentTurnId.value turn))
 
-    let offset =
+    let rec offset =
         function
         | RowItem item -> TimelineItem.offset item
+        | RowGroup (_, rows) -> rows |> List.tryHead |> Option.map offset |> Option.defaultValue EventOffset.zero
         | RowWorkRun (_, items)
         | RowTaskCard (_, items) ->
             items |> List.tryHead |> Option.map TimelineItem.offset |> Option.defaultValue EventOffset.zero
+
+    /// Every item the row draws, in order, through any groups.
+    let rec items =
+        function
+        | RowItem item -> [ item ]
+        | RowGroup (_, rows) -> rows |> List.collect items
+        | RowWorkRun (_, members)
+        | RowTaskCard (_, members) -> members
+
+    /// The rows from the outermost group down to the row that directly holds an item
+    /// `holds` accepts: the folds a reader opens to see it. `None` when no row holds one.
+    let rec pathTo (holds: TimelineItem -> bool) (row: TimelineRow) : TimelineRow list option =
+        match row with
+        | RowGroup (_, rows) -> rows |> List.tryPick (pathTo holds) |> Option.map (fun path -> row :: path)
+        | RowItem _
+        | RowWorkRun _
+        | RowTaskCard _ -> if items row |> List.exists holds then Some [ row ] else None
 
 /// The terminal side of the timeline, folded from the log. Conversation items are not
 /// folded again here — they are merged in by `items`, from the projection that already has
@@ -712,13 +743,10 @@ module TimelineProjection =
             match row with
             | RowWorkRun (turn, members) -> RowWorkRun (turn, List.rev members)
             | RowTaskCard (turn, members) -> RowTaskCard (turn, List.rev members)
-            | RowItem _ -> row)
+            | RowItem _
+            | RowGroup _ -> row)
         |> fun built ->
-            let membersOf row =
-                match row with
-                | RowItem item -> [ item ]
-                | RowWorkRun (_, members)
-                | RowTaskCard (_, members) -> members
+            let membersOf = TimelineRow.items
             // The turn a row is work of, and whether it holds tools and commands. An agent's
             // act is neither: it joins whichever run it is in.
             let workOf row =
@@ -743,6 +771,20 @@ module TimelineProjection =
                     | _ -> row :: done'
                 | _ -> row :: done'
             built |> List.fold merge [] |> List.rev
+        // The startup: whatever happened before a person or peer first spoke. It is setup,
+        // read once and then skipped, so it is one group rather than a screenful above the
+        // conversation. With nobody having spoken yet there is no "before", so nothing
+        // groups: a session still starting up shows its news until someone speaks.
+        |> fun drawn ->
+            let spoken =
+                function
+                | RowItem (TimelineMessage { Content = ItemContent.Message _; Author = (UserRef _ | PeerRef _) }) -> true
+                | _ -> false
+            match List.tryFindIndex spoken drawn with
+            | Some at when at > 0 ->
+                let before, after = List.splitAt at drawn
+                RowGroup (StartupGroup, before) :: after
+            | _ -> drawn
 
     /// The one place that answers "is this timeline item a task the session is doing RIGHT
     /// NOW, and how is it going" — so a task view (a live queue, a running count) is a FILTER
