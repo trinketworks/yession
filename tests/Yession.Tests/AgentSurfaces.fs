@@ -434,6 +434,15 @@ let private answered : Yession.Domain.Surfaces.SurfaceActionTaken =
       Name = "submit"
       Context = "{\"choice\":[\"main\"]}"
       Responses = [ "main" ]
+      Asked = [ "Which branch should I rebase onto?" ]
+      By = ada }
+
+/// What the session records when Ada dismisses the example's surface.
+let private dismissed : Yession.Domain.Surfaces.SurfaceDismissed =
+    { MessageId = messageId
+      SurfaceId = "pick"
+      Title = Some "Which branch should I rebase onto?"
+      Asked = [ "Which branch should I rebase onto?" ]
       By = ada }
 
 /// A form whose options read differently from their values, with a field and a box beside the
@@ -499,8 +508,11 @@ let private projectionTests =
             Expect.equal (Act.deed (Act.SurfaceActionTaken many) |> Yession.Domain.Phrase.said) "responded with 2 answers" "counted"
             Expect.equal
                 (Act.particulars (Act.SurfaceActionTaken many) |> List.map Yession.Domain.Phrase.said)
-                [ "Guard regex"; "Draw chips"; "event submit on surface pick with context {\"choice\":[\"main\"]}" ]
-                "each answer, then what the agent acts on"
+                [ "Guard regex"
+                  "Draw chips"
+                  "asked “Which branch should I rebase onto?”"
+                  "event submit on surface pick with context {\"choice\":[\"main\"]}" ]
+                "each answer, then the question, then what the agent acts on"
 
         testCase "the timeline unfolds several answers as a list, and keeps them off the line" <| fun () ->
             let many = { answered with Responses = [ "Guard regex"; "Draw chips" ] }
@@ -582,12 +594,12 @@ let private pressTests =
         testCase "an answer is the agent's to read in the timeline" <| fun () ->
             Expect.equal
                 (Act.sentence (Act.SurfaceActionTaken answered) |> Yession.Domain.Phrase.said)
-                "responded main (event submit on surface pick with context {\"choice\":[\"main\"]})"
-                "the answer as people read it, then what the agent acts on"
+                "responded main (asked “Which branch should I rebase onto?”; event submit on surface pick with context {\"choice\":[\"main\"]})"
+                "the answer as people read it, the question it answered, then what the agent acts on"
 
         testCase "an answer on the wire is the shape it will always be" <| fun () ->
             let pinned =
-                """{"type":"surfaceActionTaken","payload":{"messageId":"m1","surfaceId":"pick","component":"go","name":"submit","context":"{\"choice\":[\"main\"]}","responses":["main"],"by":{"kind":"peer","peerId":"ada"}}}"""
+                """{"type":"surfaceActionTaken","payload":{"messageId":"m1","surfaceId":"pick","component":"go","name":"submit","context":"{\"choice\":[\"main\"]}","responses":["main"],"asked":["Which branch should I rebase onto?"],"by":{"kind":"peer","peerId":"ada"}}}"""
             Expect.equal
                 (Yession.Codecs.Codec.fromString Yession.App.Codecs.Events.sessionEvent pinned)
                 (Ok (Yession.Domain.SessionEvent.SurfaceActionTaken answered))
@@ -601,6 +613,32 @@ let private pressTests =
             match Yession.Codecs.Codec.fromString Yession.App.Codecs.Events.sessionEvent older with
             | Ok (Yession.Domain.SessionEvent.SurfaceActionTaken a) -> Expect.equal a.Responses [ "regex" ] "the value, as text"
             | other -> failwithf "expected an answer, got %A" other
+
+        // The surface is gone when the log is read back, so what the log does not keep is lost.
+        testCase "the log gives back an answer with the question that it was written with" <| fun () ->
+            let codec = Yession.App.Codecs.Events.sessionEvent
+            let written = Yession.Domain.SessionEvent.SurfaceActionTaken answered
+            Expect.equal (Yession.Codecs.Codec.fromString codec (Yession.Codecs.Codec.toString codec written)) (Ok written) "round-trip"
+
+        testCase "the log gives back a dismissal with the question that it was written with" <| fun () ->
+            let codec = Yession.App.Codecs.Events.sessionEvent
+            let written = Yession.Domain.SessionEvent.SurfaceDismissed dismissed
+            Expect.equal (Yession.Codecs.Codec.fromString codec (Yession.Codecs.Codec.toString codec written)) (Ok written) "round-trip"
+
+        // Most of the answers in the logs that exist.
+        testCase "an answer recorded before the question was kept reads as it did" <| fun () ->
+            let older =
+                """{"type":"surfaceActionTaken","payload":{"messageId":"m1","surfaceId":"pick","component":"go","name":"submit","context":"{\"choice\":[\"main\"]}","responses":["main"],"by":{"kind":"peer","peerId":"ada"}}}"""
+            Expect.equal
+                (Yession.Codecs.Codec.fromString Yession.App.Codecs.Events.sessionEvent older)
+                (Ok (Yession.Domain.SessionEvent.SurfaceActionTaken { answered with Asked = [] }))
+                "the answer, with nothing said of a question that nobody kept"
+
+        testCase "an answer with no question says nothing about one" <| fun () ->
+            Expect.equal
+                (Act.sentence (Act.SurfaceActionTaken { answered with Asked = [] }) |> Yession.Domain.Phrase.said)
+                "responded main (event submit on surface pick with context {\"choice\":[\"main\"]})"
+                "the answer and what the agent acts on"
 
         testCase "a turn woken by an answer round-trips" <| fun () ->
             let started =
@@ -632,13 +670,6 @@ let private pressTests =
                 [ ClientEffect.PressSurface ("ask", "submit", "") ]
                 "one request, naming the button"
     ]
-
-/// What the session records when Ada dismisses the example's surface.
-let private dismissed : Yession.Domain.Surfaces.SurfaceDismissed =
-    { MessageId = messageId
-      SurfaceId = "pick"
-      Title = Some "Which branch should I rebase onto?"
-      By = ada }
 
 let private dismissTests =
     testList "Dismiss" [
@@ -678,6 +709,47 @@ let private dismissTests =
         testCase "a surface that says nothing has no title" <| fun () ->
             Expect.equal (Project.title (Map.ofList [ "f", formSurface [] ]) "f") None "no root, nothing drawn"
 
+        testCase "what a surface asks is each line of its text, in the order that it is drawn" <| fun () ->
+            let surface =
+                surfaceOf
+                    [ plain "root" (ComponentKind.Column (Static [ "h"; "card"; "go" ], None, None))
+                      plain "go" (ComponentKind.Button ("goLabel", None, Action.Event ("go", []), []))
+                      plain "goLabel" (ComponentKind.Text (Literal "Merge", None))
+                      plain "card" (ComponentKind.Card "q")
+                      plain "q" (ComponentKind.Text (Literal "A merge deploys. Merge it?", None))
+                      plain "h" (ComponentKind.Text (Literal "Pull request 373", None)) ]
+                    []
+            Expect.equal
+                (Project.asked (Map.ofList [ "s", surface ]) "s")
+                [ "Pull request 373"; "A merge deploys. Merge it?" ]
+                "the header and the question, and not the button"
+
+        // The question of a form is often nowhere else, and the answer is only the option.
+        testCase "the label of a choice is a part of what the surface asks" <| fun () ->
+            let choice =
+                ComponentKind.ChoicePicker (
+                    Some (Literal "Which shape?"),
+                    None,
+                    [ { Label = Literal "One log"; Value = "one"; Image = None } ],
+                    None,
+                    Bound "/shape",
+                    None,
+                    None,
+                    []
+                )
+            Expect.equal
+                (Project.asked (Map.ofList [ "s", surfaceOf [ plain "root" choice ] [] ]) "s")
+                [ "Which shape?" ]
+                "the label, and not the options"
+
+        testCase "a line that a list draws for each item is asked for each item" <| fun () ->
+            let surface =
+                surfaceOf
+                    [ plain "root" (ComponentKind.List (Template ("row", "/items"), None, None))
+                      plain "row" (ComponentKind.Text (Bound "name", None)) ]
+                    [ "items", JArray [ JObject [ "name", JString "a" ]; JObject [ "name", JString "b" ] ] ]
+            Expect.equal (Project.asked (Map.ofList [ "s", surface ]) "s") [ "a"; "b" ] "each row"
+
         testCaseAsync "the session records what the surface was about" <| async {
             let doc = Y.Doc.Create ()
             let! _ = show doc Yession.Session.SurfaceTool.example
@@ -705,13 +777,28 @@ let private dismissTests =
                 "dismissed “Which branch should I rebase onto?” (surface pick, now taken down)"
                 "no JSON, and the agent's id for it"
             Expect.equal
-                (Act.sentence (Act.SurfaceDismissed { dismissed with Title = None }) |> Yession.Domain.Phrase.said)
+                (Act.sentence (Act.SurfaceDismissed { dismissed with Title = None; Asked = [] }) |> Yession.Domain.Phrase.said)
                 "dismissed surface pick (now taken down)"
                 "the id when there is nothing to quote"
 
+        testCase "a dismissal says what the surface asked beyond its title" <| fun () ->
+            let asked = { dismissed with Title = Some "Rebase"; Asked = [ "Rebase"; "Which branch should I rebase onto?" ] }
+            Expect.equal
+                (Act.sentence (Act.SurfaceDismissed asked) |> Yession.Domain.Phrase.said)
+                "dismissed “Rebase” (asked “Which branch should I rebase onto?”; surface pick, now taken down)"
+                "the title one time, then the question"
+
+        testCase "a dismissal recorded before the question was kept reads as it did" <| fun () ->
+            let older =
+                """{"type":"surfaceDismissed","payload":{"messageId":"m1","surfaceId":"pick","title":"Which branch should I rebase onto?","by":{"kind":"peer","peerId":"ada"}}}"""
+            Expect.equal
+                (Yession.Codecs.Codec.fromString Yession.App.Codecs.Events.sessionEvent older)
+                (Ok (Yession.Domain.SessionEvent.SurfaceDismissed { dismissed with Asked = [] }))
+                "its title, with nothing said of what nobody kept"
+
         testCase "a dismissal on the wire is the shape it will always be" <| fun () ->
             let pinned =
-                """{"type":"surfaceDismissed","payload":{"messageId":"m1","surfaceId":"pick","title":"Which branch should I rebase onto?","by":{"kind":"peer","peerId":"ada"}}}"""
+                """{"type":"surfaceDismissed","payload":{"messageId":"m1","surfaceId":"pick","title":"Which branch should I rebase onto?","asked":["Which branch should I rebase onto?"],"by":{"kind":"peer","peerId":"ada"}}}"""
             Expect.equal
                 (Yession.Codecs.Codec.fromString Yession.App.Codecs.Events.sessionEvent pinned)
                 (Ok (Yession.Domain.SessionEvent.SurfaceDismissed dismissed))

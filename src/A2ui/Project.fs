@@ -78,28 +78,50 @@ module Project =
             | Some said -> said
             | None -> Evaluate.read at path |> Option.map answers |> Option.defaultValue []
 
-    /// What a surface is about, as a person read it: its first line of text in drawing order
-    /// from `root`, not counting a button's caption, which names an answer rather than the
-    /// question. None for a surface that says nothing.
-    let title (surfaces: Map<string, Surface>) (surfaceId: string) : string option =
+    /// What a surface asks, as a person read it: each line of text in drawing order from
+    /// `root`. Nothing for a surface that says nothing.
+    ///
+    /// Not a button's caption, which names an answer rather than the question. And of the
+    /// labels, only those that an answer does not repeat: `responses` says a field by its label
+    /// and a ticked box as its own, and a choice, a slider or a date by the value alone.
+    let asked (surfaces: Map<string, Surface>) (surfaceId: string) : string list =
         match Map.tryFind surfaceId surfaces with
-        | None -> None
+        | None -> []
         | Some surface ->
-            let rec first (seen: Set<string>) (id: string) (at: Scope) : string option =
+            // `seen` is the way down from the root and not all that was drawn: a component
+            // that a list draws for each of its items is said for each of them.
+            let rec from (seen: Set<string>) (id: string) (at: Scope) : string list =
                 match Map.tryFind id surface.Components with
                 | Some c when not (Set.contains id seen) ->
                     let seen = Set.add id seen
-                    let within list = Evaluate.children at list |> List.tryPick (fun (child, scope) -> first seen child scope)
                     match c.Kind with
-                    | ComponentKind.Text (text, _) -> said at text
-                    | ComponentKind.Card child -> first seen child at
+                    | ComponentKind.Text (text, _) -> said at text |> Option.toList
+                    | ComponentKind.ChoicePicker (label, _, _, _, _, _, _, _)
+                    | ComponentKind.Slider (label, _, _, _, _)
+                    | ComponentKind.DateTimeInput (_, _, _, _, _, label, _) ->
+                        label |> Option.bind (said at) |> Option.toList
+                    | ComponentKind.Card child -> from seen child at
                     | ComponentKind.Row (list, _, _)
                     | ComponentKind.Column (list, _, _)
-                    | ComponentKind.List (list, _, _) -> within list
-                    | _ -> None
+                    | ComponentKind.List (list, _, _) ->
+                        Evaluate.children at list |> List.collect (fun (child, scope) -> from seen child scope)
+                    | ComponentKind.Tabs tabs -> tabs |> List.collect (fun tab -> from seen tab.Child at)
+                    | ComponentKind.Modal (trigger, content) -> from seen trigger at @ from seen content at
+                    | ComponentKind.Button _
+                    | ComponentKind.TextField _
+                    | ComponentKind.CheckBox _
+                    | ComponentKind.Image _
+                    | ComponentKind.Icon _
+                    | ComponentKind.Video _
+                    | ComponentKind.AudioPlayer _
+                    | ComponentKind.Divider _ -> []
                 | Some _
-                | None -> None
-            first Set.empty "root" (Evaluate.root surface.DataModel)
+                | None -> []
+            from Set.empty "root" (Evaluate.root surface.DataModel)
+
+    /// What a surface is about: the first line of what it asks.
+    let title (surfaces: Map<string, Surface>) (surfaceId: string) : string option =
+        asked surfaces surfaceId |> List.tryHead
 
     /// What pressing button `componentId` answered, as a person reads it: one line per answer.
     /// An answer is a value the button's context reads from the data model, said the way the
