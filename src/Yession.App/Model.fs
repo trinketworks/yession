@@ -1391,6 +1391,20 @@ module FoldKey =
         | FoldKey.Output (terminal, block) -> "output-" + TerminalId.value terminal + "-" + BlockId.value block
         | FoldKey.Startup -> "startup"
 
+    /// The fold a drawn row keeps its members under, if it is one: a run by its first member,
+    /// which it keeps while members join it, and a card by its turn. A block can sit in
+    /// either, since a turn's tools and commands side by side are one run.
+    let ofRow (row: TimelineRow) : FoldKey option =
+        let mint raw = ToolUseId.create raw |> Result.defaultWith failwith
+        match row with
+        | RowItem _ -> None
+        | RowTaskCard (turn, _) -> Some (FoldKey.Task turn)
+        | RowWorkRun (turn, items) ->
+            match items with
+            | TimelineToolUse (_, id) :: _ -> Some (FoldKey.ToolRun id)
+            | TimelineBlock (_, _, blockId) :: _ -> Some (FoldKey.ToolRun (mint ("block-" + BlockId.value blockId)))
+            | _ -> Some (FoldKey.ToolRun (mint (AgentTurnId.value turn)))
+
 /// How a terminal's history is drawn: each block on its own, or a run of them under one
 /// "ran n earlier commands" fold — the pane's version of the chat's task card.
 [<RequireQualifiedAccess>]
@@ -6549,11 +6563,17 @@ module ClientModel =
         | MoveMsg (DomMove.RevealMessage _) when not model.Column.Wide ->
             { model with Column = { model.Column with Drawer = false } }
         // The chip has to be ON the page before anything can scroll to it: one inside a
-        // turn's task card is in that card's fold, so the fold opens on the way — the
-        // conversation's half of what `ShowInTerminalMsg` does for a shut run.
-        | MoveMsg (DomMove.RevealCommand (_, block)) ->
-            match TimelineProjection.blockTurn block model.Timeline with
-            | Some turn -> { model with OpenFolds = Set.add (FoldKey.Task turn) model.OpenFolds }
+        // turn's task card or work run is in that row's fold, so the fold opens on the way —
+        // the conversation's half of what `ShowInTerminalMsg` does for a shut run.
+        | MoveMsg (DomMove.RevealCommand (terminal, block)) ->
+            let holds row =
+                match row with
+                | RowItem _ -> false
+                | RowWorkRun (_, items)
+                | RowTaskCard (_, items) ->
+                    items |> List.exists (function TimelineBlock (_, t, b) -> t = terminal && b = block | _ -> false)
+            match (drawing model).Rows |> List.tryFind holds |> Option.bind FoldKey.ofRow with
+            | Some key -> { model with OpenFolds = Set.add key model.OpenFolds }
             | None -> model
         // The settings face has to be the one on screen before anything in it can be
         // scrolled to — `columnOn` for the reason every other way into the column goes

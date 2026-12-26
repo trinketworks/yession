@@ -3707,16 +3707,6 @@ module View =
     let private toolUseIn (p: EntryProps) (id: ToolUseId) : ToolUse option =
         p.Uses |> List.tryFind (fun u -> u.ToolUseId = id)
 
-    /// What a run's fold is keyed by: its first member, which it keeps while members join it.
-    /// A run can now open on a command, so a block keys by its own id and the turn is only
-    /// the last resort.
-    let private workRunKey (turn: AgentTurnId) (items: TimelineItem list) : FoldKey =
-        let mint raw = ToolUseId.create raw |> Result.defaultWith failwith
-        match items with
-        | TimelineToolUse (_, id) :: _ -> FoldKey.ToolRun id
-        | TimelineBlock (_, _, blockId) :: _ -> FoldKey.ToolRun (mint ("block-" + BlockId.value blockId))
-        | _ -> FoldKey.ToolRun (mint (AgentTurnId.value turn))
-
     /// The props of one row, read off the model (`EntryProps`).
     let private entryProps
         (model: ClientModel)
@@ -3750,11 +3740,7 @@ module View =
         let folds =
             (ids |> List.map FoldKey.Act)
             @ (uses |> List.map (fun u -> FoldKey.ToolCall u.ToolUseId))
-            @ (match row with
-               | RowWorkRun (turn, items) ->
-                   [ workRunKey turn items ]
-               | RowTaskCard (turn, _) -> [ FoldKey.Task turn ]
-               | RowItem _ -> [])
+            @ Option.toList (FoldKey.ofRow row)
         let callIds = uses |> List.map (fun u -> Some u.ToolUseId)
         { EntryProps.Row = row
           EntryProps.People = people
@@ -4602,7 +4588,7 @@ module View =
                         blockIn p terminalId blockId |> Option.map (blockChip Style.chatChipCarded terminalId)
                     | TimelineMessage ({ Content = ItemContent.Act act } as note) -> Some (actNoteItem act note)
                     | _ -> None)
-            let key = workRunKey turn items
+            let key = FoldKey.ofRow (RowWorkRun (turn, items)) |> Option.get
             let isCommandCall id =
                 toolUseIn p id |> Option.exists (ToolUse.commandCall >> Option.isSome)
             // A failed command stays on the collapsed line, as it does on a task card: the
