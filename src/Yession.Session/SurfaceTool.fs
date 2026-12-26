@@ -93,6 +93,7 @@ module SurfaceTool =
               Yession.Domain.Surfaces.SurfaceActionTaken.Context =
                 A2ui.Codec.toString A2ui.Codec.encodeJsonValue (A2ui.JObject context)
               Yession.Domain.Surfaces.SurfaceActionTaken.Responses = A2ui.Project.responses surfaces surfaceId componentId scope
+              Yession.Domain.Surfaces.SurfaceActionTaken.Asked = A2ui.Project.asked surfaces surfaceId
               Yession.Domain.Surfaces.SurfaceActionTaken.By = by })
 
     /// What a person's dismissal records, read from the surfaces before it goes: what the
@@ -109,6 +110,7 @@ module SurfaceTool =
                 { Yession.Domain.Surfaces.SurfaceDismissed.MessageId = messageId
                   Yession.Domain.Surfaces.SurfaceDismissed.SurfaceId = surfaceId
                   Yession.Domain.Surfaces.SurfaceDismissed.Title = A2ui.Project.title surfaces surfaceId
+                  Yession.Domain.Surfaces.SurfaceDismissed.Asked = A2ui.Project.asked surfaces surfaceId
                   Yession.Domain.Surfaces.SurfaceDismissed.By = by }
 
     /// The tool, over whatever holds the surfaces.

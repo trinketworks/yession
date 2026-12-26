@@ -4196,6 +4196,9 @@ module View =
                             let rows = many |> List.map (fun r -> html $"""<li class="{Style.actNoteDetail}">{r}</li>""")
                             [ html $"""<ul class="{Style.actNoteShown}" data-surface-responses>{rows}</ul>""" ]
                     Act.deed act, [], answers @ [ toldRow act ]
+                // What it was about is on the title. All that it asked, and the agent's name for
+                // it, are in what the agent was told.
+                | Act.SurfaceDismissed _ -> Act.deed act, [], [ toldRow act ]
                 // What refused underneath, in its own words, only for whoever unfolds it: the line
                 // under the title already says what that means here.
                 | Act.RepoConfigRefused { Repos.RepoConfigRefused.Detail = Some detail } ->

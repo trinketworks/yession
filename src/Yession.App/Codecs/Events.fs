@@ -1786,6 +1786,12 @@ module Events =
                   GalleryEdited.Added = get.Optional.Field "added" items |> Option.defaultValue []
                   GalleryEdited.Removed = get.Optional.Field "removed" items |> Option.defaultValue [] }) }
 
+    /// What the surface of a reply asked. Absent on a reply that was recorded before it was
+    /// kept, and nothing is the right reading of that: the surface is gone, so nobody can say
+    /// what it asked. A value that is there and is not a list of text is refused.
+    let private surfaceAsked (get: Decode.IGetters) : string list =
+        get.Optional.Field "asked" (Decode.list Decode.string) |> Option.defaultValue []
+
     let private surfaceActionTaken : Codec<Yession.Domain.Surfaces.SurfaceActionTaken> =
         { Encode =
             fun (a: Yession.Domain.Surfaces.SurfaceActionTaken) ->
@@ -1796,6 +1802,7 @@ module Events =
                       "name", Encode.string a.Name
                       "context", Encode.string a.Context
                       "responses", Encode.list (List.map Encode.string a.Responses)
+                      "asked", Encode.list (List.map Encode.string a.Asked)
                       "by", Codec.principal.Encode a.By ]
           Decode =
             Decode.object (fun get ->
@@ -1816,6 +1823,7 @@ module Events =
                     match get.Optional.Field "responses" (Decode.list Decode.string) with
                     | Some responses -> responses
                     | None -> fromContext ()
+                  Yession.Domain.Surfaces.SurfaceActionTaken.Asked = surfaceAsked get
                   Yession.Domain.Surfaces.SurfaceActionTaken.By = get.Required.Field "by" Codec.principal.Decode }) }
 
     let private surfaceDismissed : Codec<Yession.Domain.Surfaces.SurfaceDismissed> =
@@ -1825,12 +1833,14 @@ module Events =
                     [ "messageId", Codec.messageId.Encode d.MessageId
                       "surfaceId", Encode.string d.SurfaceId
                       "title", Encode.option Encode.string d.Title
+                      "asked", Encode.list (List.map Encode.string d.Asked)
                       "by", Codec.principal.Encode d.By ]
           Decode =
             Decode.object (fun get ->
                 { Yession.Domain.Surfaces.SurfaceDismissed.MessageId = get.Required.Field "messageId" Codec.messageId.Decode
                   Yession.Domain.Surfaces.SurfaceDismissed.SurfaceId = get.Required.Field "surfaceId" Decode.string
                   Yession.Domain.Surfaces.SurfaceDismissed.Title = get.Optional.Field "title" Decode.string
+                  Yession.Domain.Surfaces.SurfaceDismissed.Asked = surfaceAsked get
                   Yession.Domain.Surfaces.SurfaceDismissed.By = get.Required.Field "by" Codec.principal.Decode }) }
 
     let private offlineAccessAsked : Codec<Yession.Domain.Away.OfflineAccessAsked> =

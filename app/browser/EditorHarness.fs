@@ -1497,6 +1497,7 @@ let private surfaceModelIn (state: string) : ClientModel =
               Name = "submit"
               Context = "{\"choice\":[\"fix/layout-reads-head\"]}"
               Responses = [ "fix/layout-reads-head" ]
+              Asked = [ "Which branch should I rebase onto?" ]
               By = Principal.Peer surfaceModel.Peer.PeerId }
         { surfaceModel with
             SurfaceAnswers = SurfaceAnswers.ofEvents [ SessionEvent.SurfaceActionTaken answer ] }
