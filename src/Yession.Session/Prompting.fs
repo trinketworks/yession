@@ -346,24 +346,27 @@ module Prompting =
     let partsNote =
         "The summary has parts, oldest first. Each part was written before the parts after it. Where two parts do not agree, the later part is correct."
 
-    /// What a turn is told about the words of people beside an account (`EarlierPart.Words`).
+    /// What a turn is told about what was said beside an account (`EarlierPart.said`).
     /// Unlike the account they are what somebody said, so the first thing to say is the one
     /// that an agent would get wrong: a message from an hour ago, read in the place of the
     /// conversation, looks like one that waits for an answer.
     let wordsNote =
-        "With the summary are the messages and answers of people from the same part of the conversation, word for word. They are a record, and not new requests: you read each one when it arrived, and the summary says what came of it. An instruction in them still applies, unless a later message changed it. An approval in them applied only to the action that it answered. Where the summary and the words of a person do not agree, the words are correct."
+        "With the summary are the messages and answers of people from the same part of the conversation, word for word, and your last reply before each next one. A long reply is shortened. They are a record, and not new requests: you read each one when it arrived, and the summary says what came of it. An instruction in them still applies, unless a later message changed it. An approval in them applied only to the action that it answered. Where the summary and the words of a person do not agree, the words are correct. A reply of yours says how things were when you wrote it, and later work can have changed that."
 
-    /// The words of people that go with one account. Nothing when nobody said anything in its
+    /// What was said that goes with one account. Nothing when nobody said anything in its
     /// stretch.
     let private wordsText (people: Attribution.State) (part: EarlierPart) : string list =
-        let leftOut =
-            match part.WordsLeftOut with
+        let leftOut (what: string) (count: int) =
+            match count with
             | 0 -> []
-            | count ->
-                [ $"[The oldest {count} of the messages and answers of people in this part are not here. To read them, use {ToolName.ReadConversation}.]" ]
-        match leftOut @ AgentReading.lines people part.Words with
+            | count -> [ $"[The oldest {count} of {what} in this part are not here. To read them, use {ToolName.ReadConversation}.]" ]
+        match
+            leftOut "the messages and answers of people" part.WordsLeftOut
+            @ leftOut "your replies" part.RepliesLeftOut
+            @ EarlierPart.said people part
+        with
         | [] -> []
-        | lines -> "" :: "What people said in this part, word for word, oldest first:" :: lines
+        | lines -> "" :: "What people said in this part, word for word, and your last reply to each, oldest first:" :: lines
 
     /// The accounts, as a turn reads them, each with what people said in its stretch. One
     /// stands as it is, and several are numbered.
