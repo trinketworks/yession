@@ -888,11 +888,16 @@ module Account =
     [<Literal>]
     let Model = "claude-sonnet-5-6"
 
-    /// How hard the model works on an account. `low`: the task is to read and to order, the
-    /// instructions are exact, and a person waits for it. Sent, because this model's default
-    /// is not the lowest and a default is the provider's to change.
+    /// How hard the model works on an account. `medium`: most accounts are written after a
+    /// turn has ended, when nobody waits, and a fact that one leaves out is lost to each turn
+    /// after it. Sent, because a default is the provider's to change.
+    ///
+    /// Measured on a made-up session of 52,000 tokens, three accounts at each effort, with 76
+    /// corrections, limits and facts to find. `low` and `medium` kept all of them each time.
+    /// `medium` wrote a quarter more, in 30 seconds and not 16. `high` took 53 seconds and
+    /// kept no more. So this buys detail around the facts, and that is all it is known to buy.
     [<Literal>]
-    let Effort = "low"
+    let Effort = "medium"
 
     /// How long one account may take, in milliseconds. A model reads tens of thousands of
     /// tokens and writes some pages, which is a minute and can be more. Bounded, because a
@@ -902,9 +907,14 @@ module Account =
 
     /// What the model is told that it is doing: the task of the ask, and the limit.
     ///
-    /// The budget reaches the model as a limit and not as a length to fill.
+    /// The budget reaches the model as a limit and not as a length to fill. Nothing here asks
+    /// for a short account, because the task asks for a thorough one: accounts of real sessions
+    /// used from a third to three quarters of the space.
     let system (ask: SummaryAsk) : string =
-        sprintf "%s\n\nThe account must fit in %d characters. Do not fill the space. Say each thing one time." ask.Task ask.Budget
+        sprintf
+            "%s\n\nThe account must fit in %d characters. That is a limit, not a length to reach. Say each thing one time."
+            ask.Task
+            ask.Budget
 
     /// The one message of the query: the text, and what to do with it.
     ///
