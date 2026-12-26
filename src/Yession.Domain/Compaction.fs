@@ -15,6 +15,8 @@ open Yession.Domain.Agent
 // What PEOPLE said is not left to the account. A model decides what an account holds, and one
 // left out corrections that a person had given. So the session copies the messages and answers
 // of people from the log, word for word, and sends them beside the account that covers them.
+// With them goes the last reply of the agent before each next one, so that "1" or "build it"
+// stands beside what it answered.
 //
 // The account is context for the agent. It is never authority: a gate reads the log, and an
 // approval is the fact that records it, not a sentence in an account.
@@ -38,7 +40,7 @@ type EarlierConversation =
       /// Whether it stands, or is written again when the work settles.
       Kind : SealKind }
 
-/// One of those stretches as a turn is SENT it: the account, and what people said in it.
+/// One of those stretches as a turn is SENT it: the account, and what was said in it.
 type EarlierPart =
     { Account : EarlierConversation
       /// The messages and answers of people in the stretch (`ConversationItem.saidByPerson`),
@@ -46,7 +48,20 @@ type EarlierPart =
       Words : ConversationItem list
       /// How many of the oldest of those are not here, because there were too many to send
       /// (`Compaction.WordsTokens`).
-      WordsLeftOut : int }
+      WordsLeftOut : int
+      /// The last message of the agent before each next thing that a person said, oldest first.
+      Replies : ConversationItem list
+      /// How many of the oldest of those are not here (`Compaction.RepliesTokens`).
+      RepliesLeftOut : int }
+
+module EarlierPart =
+
+    /// What was said, as the lines a turn is sent, in the order that it was said.
+    let said (people: Attribution.State) (part: EarlierPart) : string list =
+        (part.Words |> List.map (fun item -> item.Offset, AgentReading.line people item))
+        @ (part.Replies |> List.map (fun item -> item.Offset, AgentReading.reply people item))
+        |> List.sortBy (fun (place, _) -> EventOffset.value place)
+        |> List.map snd
 
 /// The conversation as a turn is SENT it: the accounts of the older part, when the session has
 /// written some, and then the items that no account covers.
@@ -69,10 +84,11 @@ module AgentConversation =
     let ofItems (items: ConversationItem list) : AgentConversation = { Earlier = []; Recent = items }
 
     /// What the conversation costs a turn (`TokenEstimate`): the accounts, the lines of what
-    /// people said beside each, and the lines of the items after them.
+    /// was said beside each, and the lines of the items after them.
     let tokens (people: Attribution.State) (conversation: AgentConversation) : int =
         (conversation.Earlier
-         |> List.sumBy (fun part -> TokenEstimate.ofText part.Account.Summary + AgentReading.tokens people part.Words))
+         |> List.sumBy (fun part ->
+             TokenEstimate.ofText part.Account.Summary + AgentReading.cost (EarlierPart.said people part)))
         + AgentReading.tokens people conversation.Recent
 
 /// An item that ends a stretch of the work.
@@ -241,30 +257,64 @@ module Compaction =
     [<Literal>]
     let WordsTokens = 12000
 
-    /// The conversation that a turn is sent: the accounts in force, each with what people said
-    /// in its stretch, and the items that none of them covers. Asked of each item and not
+    /// And the most that the replies of the agent beside them may cost. Its own number, so that
+    /// what the agent said never takes the place of what a person did. On the same sessions they
+    /// cost 2,300, 6,100 and a little more than this, where the oldest 3 of 47 were left out. An
+    /// account and all that is beside it came to between a fifth and a half of the stretch.
+    [<Literal>]
+    let RepliesTokens = 12000
+
+    /// The last message of the agent before each next thing that a person said, and the last one
+    /// of all. A turn says things as it works, and what it came to is what it said last. Nothing
+    /// from before anybody spoke, because it is no reply.
+    let private replies (items: ConversationItem list) : ConversationItem list =
+        let ofAgent (item: ConversationItem) =
+            match item.Content with
+            | ItemContent.Message _ -> item.Author = ActorRef.Agent
+            | ItemContent.Act _
+            | ItemContent.Stopped _ -> false
+        let latest, closed, _ =
+            items
+            |> List.filter AgentReading.reads
+            |> List.fold
+                (fun (latest, closed, spoken) item ->
+                    if ConversationItem.saidByPerson item then None, Option.toList latest @ closed, true
+                    elif spoken && ofAgent item then Some item, closed, spoken
+                    else latest, closed, spoken)
+                (None, [], false)
+        List.rev (Option.toList latest @ closed)
+
+    /// The newest of these that fit in this much room, with none left out between them. Oldest
+    /// first, as they are given.
+    let private newest (room: int) (cost: ConversationItem -> int) (items: ConversationItem list) : ConversationItem list =
+        let rec fitting (room: int) (kept: ConversationItem list) (newestFirst: ConversationItem list) =
+            match newestFirst with
+            | item :: older when cost item <= room -> fitting (room - cost item) (item :: kept) older
+            | _ -> kept
+        fitting room [] (List.rev items)
+
+    /// The conversation that a turn is sent: the accounts in force, each with what was said in
+    /// its stretch, and the items that none of them covers. Asked of each item and not
     /// "after the last account", so an item can be told out of its order but it can never be
     /// lost.
     ///
     /// Where people said more than there is room for, the newest of it is sent: the older an
     /// instruction is, the more likely that a later one took its place.
     let sent (people: Attribution.State) (state: CompactionState) (items: ConversationItem list) : AgentConversation =
-        let said =
-            items
-            |> List.filter (fun item ->
-                ConversationItem.saidByPerson item && AgentReading.reads item && not (uncovered state item))
-        let rec fitting (room: int) (kept: Set<MessageId>) (newestFirst: ConversationItem list) =
-            match newestFirst with
-            | item :: older when AgentReading.tokens people [ item ] <= room ->
-                fitting (room - AgentReading.tokens people [ item ]) (Set.add item.MessageId kept) older
-            | _ -> kept
-        let kept = fitting WordsTokens Set.empty (List.rev said)
+        let covered = List.filter (uncovered state >> not)
+        let said = items |> List.filter (fun item -> ConversationItem.saidByPerson item && AgentReading.reads item) |> covered
+        let answered = replies items |> covered
+        let words = newest WordsTokens (fun item -> AgentReading.cost [ AgentReading.line people item ]) said
+        let closing = newest RepliesTokens (fun item -> AgentReading.cost [ AgentReading.reply people item ]) answered
         { Earlier =
             state.Earlier
             |> List.map (fun earlier ->
-                let here = said |> List.filter (covers earlier)
-                let words = here |> List.filter (fun item -> Set.contains item.MessageId kept)
-                { Account = earlier; Words = words; WordsLeftOut = List.length here - List.length words })
+                let here = List.filter (covers earlier)
+                { Account = earlier
+                  Words = here words
+                  WordsLeftOut = List.length (here said) - List.length (here words)
+                  Replies = here closing
+                  RepliesLeftOut = List.length (here answered) - List.length (here closing) })
           Recent = items |> List.filter (uncovered state) }
 
     /// An item whose words or outcome can still change. An account written now would say what
@@ -513,7 +563,7 @@ module Compaction =
     let private task : string =
         String.concat
             "\n"
-            [ "You write the account of a working session. The agent of the session will continue its work from your account. The agent will read your account in place of the text that you are given. With your account it will read the messages and answers of people from the text, word for word, or the newest of them when there are very many. It will not see the rest of the text again. So say what came of each thing that a person said, and what it was about: a short answer means nothing alone."
+            [ "You write the account of a working session. The agent of the session will continue its work from your account. The agent will read your account in place of the text that you are given. With your account it will read the messages and answers of people from the text, word for word, and its own last reply to each, shortened when it is long. When there are very many, it will read the newest. It will not see the rest of the text again. So say what came of each thing that a person said, and what it was about: a short answer means nothing alone."
               ""
               sprintf
                   "Several people and one agent take part in the session. Each line of the text starts with the name of its author. The name `%s` is the agent. A line of the session itself reports something that was done. A line that starts with `[` and the name of a terminal reports a command that was run, and how it ended. The text does not hold what a command printed."

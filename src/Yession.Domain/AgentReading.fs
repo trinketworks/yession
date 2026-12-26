@@ -110,36 +110,55 @@ module AgentReading =
     [<Literal>]
     let ItemChars = 8000
 
-    /// One item as the line a turn is SENT: whole, unless it is longer than `ItemChars`. Then
+    /// The most characters of a REPLY of the agent that a turn is sent beside an account: about
+    /// 300 tokens. The reply is there so that what a person said next can be understood ("1",
+    /// "build it"), and the account already covers what the work came to.
+    [<Literal>]
+    let ReplyChars = 1200
+
+    /// One item in no more than `most` characters and a mark: whole, unless it is longer. Then
     /// its start and its end are sent, on each side of a mark that says how much is left out
     /// and how to read it. The start says what the item is and the end says where it came
     /// to, and the record still has all of it (`ConversationRecord`).
     ///
     /// The mark names the item by its place in the log, which is the item's own and so is the
     /// same in every turn.
-    let line (people: Attribution.State) (item: ConversationItem) : string =
+    ///
+    /// Whole too where the mark is longer than what it would stand in place of.
+    let private within (most: int) (people: Attribution.State) (item: ConversationItem) : string =
         let said = whole people item
-        if said.Length <= ItemChars then said
+        if said.Length <= most then said
         else
-            let start = ItemChars * 3 / 4
-            let finish = ItemChars - start
-            String.concat
-                "\n"
-                [ said.Substring (0, start)
-                  sprintf
-                      "[%d characters of this item are left out here. To read the whole item, use %s with item = %d.]"
-                      (said.Length - ItemChars)
-                      Yession.Domain.Tools.SessionTool.ReadConversation
-                      (EventOffset.value item.Offset)
-                  said.Substring (said.Length - finish) ]
+            let start = most * 3 / 4
+            let finish = most - start
+            let cut =
+                String.concat
+                    "\n"
+                    [ said.Substring (0, start)
+                      sprintf
+                          "[%d characters of this item are left out here. To read the whole item, use %s with item = %d.]"
+                          (said.Length - most)
+                          Yession.Domain.Tools.SessionTool.ReadConversation
+                          (EventOffset.value item.Offset)
+                      said.Substring (said.Length - finish) ]
+            if cut.Length < said.Length then cut else said
+
+    /// One item as the line a turn is SENT.
+    let line (people: Attribution.State) (item: ConversationItem) : string = within ItemChars people item
+
+    /// A reply of the agent as the line a turn is sent beside an account.
+    let reply (people: Attribution.State) (item: ConversationItem) : string = within ReplyChars people item
+
+    /// What lines cost a turn (`TokenEstimate`), each with the line break that ends it.
+    let cost (lines: string list) : int =
+        lines |> List.sumBy (fun said -> said.Length + 1) |> TokenEstimate.ofLength
 
     /// The lines a turn is told, oldest first.
     let lines (people: Attribution.State) (items: ConversationItem list) : string list =
         items |> List.filter reads |> List.map (line people)
 
-    /// What those lines cost the turn (`TokenEstimate`), each with the line break that ends it.
-    let tokens (people: Attribution.State) (items: ConversationItem list) : int =
-        lines people items |> List.sumBy (fun said -> said.Length + 1) |> TokenEstimate.ofLength
+    /// What those lines cost the turn.
+    let tokens (people: Attribution.State) (items: ConversationItem list) : int = lines people items |> cost
 
 /// What the agent asks of the RECORD of the conversation (`read_conversation`): its items word
 /// for word, as the log has them. A turn is sent an account in place of the older ones
