@@ -1191,14 +1191,41 @@ let private trayRunningTests =
             Expect.isFalse (html.Contains Dom.Hooks.interruptTurn) "and no interrupt"
             Expect.isTrue (html.Contains "data-composer-tray") "the strip stands anyway, so the timeline never moves"
 
-        testCase "going to an agent's command opens the task card it sits in" <| fun () ->
+        testCase "going to a lone command opens nothing: its chip is already on the page" <| fun () ->
             let model =
                 clientOf
                     (twoOpenOneEnded
                      @ [ at 5L 4.0 (AgentTurnStarted { AgentTurnId = turnId; Cause = TurnCause.TriggeredBy (message "1") })
                          at 6L 5.0 (started terminalA "1" agentForAda "make" 1) ])
             let revealed = model |> Support.step (MoveMsg (DomMove.RevealCommand (terminalA, block "1")))
-            Expect.isTrue (Set.contains (FoldKey.Task turnId) revealed.OpenFolds) "the chip is on the page to scroll to"
+            Expect.isTrue (Set.isEmpty revealed.OpenFolds) "no fold to open"
+
+        testCase "going to a command in a card of two opens that card" <| fun () ->
+            let model =
+                clientOf
+                    (twoOpenOneEnded
+                     @ [ at 5L 4.0 (AgentTurnStarted { AgentTurnId = turnId; Cause = TurnCause.TriggeredBy (message "1") })
+                         at 6L 5.0 (started terminalA "1" agentForAda "make" 1)
+                         at 7L 6.0 (started terminalA "2" agentForAda "make test" 1) ])
+            let revealed = model |> Support.step (MoveMsg (DomMove.RevealCommand (terminalA, block "2")))
+            Expect.isTrue (Set.contains (FoldKey.Task turnId) revealed.OpenFolds) "the card holding the chip opens"
+
+        testCase "going to a command in a run with a tool call opens that run" <| fun () ->
+            let call = ToolUseId.create "t-1" |> expect
+            let model =
+                clientOf
+                    (twoOpenOneEnded
+                     @ [ at 5L 4.0 (AgentTurnStarted { AgentTurnId = turnId; Cause = TurnCause.TriggeredBy (message "1") })
+                         at 6L 5.0
+                             (SessionEvent.ToolUseStarted
+                                 { ToolUseId = call
+                                   AgentTurnId = turnId
+                                   Namespace = "yession"
+                                   Name = "repo_status"
+                                   Arguments = Some "{}" })
+                         at 7L 6.0 (started terminalA "1" agentForAda "make" 1) ])
+            let revealed = model |> Support.step (MoveMsg (DomMove.RevealCommand (terminalA, block "1")))
+            Expect.isTrue (Set.contains (FoldKey.ToolRun call) revealed.OpenFolds) "the run holding the chip opens"
     ]
 
 let private edgeTabTests =
