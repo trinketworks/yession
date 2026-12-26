@@ -1635,7 +1635,7 @@ let private compactedTurnTests =
                 scheduler.Wake ()
                 do! waitUntil "the turn ran" (fun () -> (seen ()).IsSome)
                 Expect.equal
-                    (seen () |> Option.bind (fun sent -> List.tryHead sent.Earlier) |> Option.map (fun earlier -> earlier.Summary))
+                    (seen () |> Option.bind (fun sent -> List.tryHead sent.Earlier) |> Option.map (fun part -> part.Account.Summary))
                     (Some "ada asked three times")
                     "the account stands in place of the older exchanges"
             }

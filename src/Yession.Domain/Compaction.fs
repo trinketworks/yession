@@ -12,6 +12,10 @@ open Yession.Domain.Agent
 // log (`Compaction.sent`). Nothing is deleted, and an account can be written again from what
 // it covers.
 //
+// What PEOPLE said is not left to the account. A model decides what an account holds, and one
+// left out corrections that a person had given. So the session copies the messages and answers
+// of people from the log, word for word, and sends them beside the account that covers them.
+//
 // The account is context for the agent. It is never authority: a gate reads the log, and an
 // approval is the fact that records it, not a sentence in an account.
 //
@@ -34,6 +38,16 @@ type EarlierConversation =
       /// Whether it stands, or is written again when the work settles.
       Kind : SealKind }
 
+/// One of those stretches as a turn is SENT it: the account, and what people said in it.
+type EarlierPart =
+    { Account : EarlierConversation
+      /// The messages and answers of people in the stretch (`ConversationItem.saidByPerson`),
+      /// oldest first.
+      Words : ConversationItem list
+      /// How many of the oldest of those are not here, because there were too many to send
+      /// (`Compaction.WordsTokens`).
+      WordsLeftOut : int }
+
 /// The conversation as a turn is SENT it: the accounts of the older part, when the session has
 /// written some, and then the items that no account covers.
 ///
@@ -45,7 +59,7 @@ type EarlierConversation =
 /// the whole conversation. The part of the prompt that prints it must say which it has.
 type AgentConversation =
     { /// The accounts in force, oldest first. No two cover the same item.
-      Earlier : EarlierConversation list
+      Earlier : EarlierPart list
       /// The items that no account covers, oldest first. All of them, when there is none.
       Recent : ConversationItem list }
 
@@ -54,10 +68,11 @@ module AgentConversation =
     /// A conversation that nothing was compacted in.
     let ofItems (items: ConversationItem list) : AgentConversation = { Earlier = []; Recent = items }
 
-    /// What the conversation costs a turn (`TokenEstimate`): the accounts, and the lines of
-    /// the items after them.
+    /// What the conversation costs a turn (`TokenEstimate`): the accounts, the lines of what
+    /// people said beside each, and the lines of the items after them.
     let tokens (people: Attribution.State) (conversation: AgentConversation) : int =
-        (conversation.Earlier |> List.sumBy (fun earlier -> TokenEstimate.ofText earlier.Summary))
+        (conversation.Earlier
+         |> List.sumBy (fun part -> TokenEstimate.ofText part.Account.Summary + AgentReading.tokens people part.Words))
         + AgentReading.tokens people conversation.Recent
 
 /// An item that ends a stretch of the work.
@@ -209,17 +224,48 @@ module Compaction =
     /// or one where a person has just picked another model.
     let windowOf (chosen: ModelId option) (state: CompactionState) : int option = Map.tryFind chosen state.Windows
 
+    /// Whether an account covers this item.
+    let private covers (earlier: EarlierConversation) (item: ConversationItem) : bool =
+        let place = EventOffset.value item.Offset
+        place > startOf earlier.After && place <= EventOffset.value earlier.Through
+
     /// Whether no account in force covers this item.
     let private uncovered (state: CompactionState) (item: ConversationItem) : bool =
-        let place = EventOffset.value item.Offset
-        state.Earlier
-        |> List.forall (fun earlier -> place <= startOf earlier.After || place > EventOffset.value earlier.Through)
+        state.Earlier |> List.forall (fun earlier -> not (covers earlier item))
 
-    /// The conversation that a turn is sent: the accounts in force, and the items that none of
-    /// them covers. Asked of each item and not "after the last account", so an item can be told
-    /// out of its order but it can never be lost.
-    let sent (state: CompactionState) (items: ConversationItem list) : AgentConversation =
-        { Earlier = state.Earlier; Recent = items |> List.filter (uncovered state) }
+    /// The most that the words of people beside the accounts may cost a turn, for all of the
+    /// accounts together (`TokenEstimate`). On three long sessions of one machine, everything
+    /// that people said cost from 600 to 3,200, so this is a bound for the session where people
+    /// pasted logs. With no bound, a compaction there would leave the conversation as long as
+    /// it was.
+    [<Literal>]
+    let WordsTokens = 12000
+
+    /// The conversation that a turn is sent: the accounts in force, each with what people said
+    /// in its stretch, and the items that none of them covers. Asked of each item and not
+    /// "after the last account", so an item can be told out of its order but it can never be
+    /// lost.
+    ///
+    /// Where people said more than there is room for, the newest of it is sent: the older an
+    /// instruction is, the more likely that a later one took its place.
+    let sent (people: Attribution.State) (state: CompactionState) (items: ConversationItem list) : AgentConversation =
+        let said =
+            items
+            |> List.filter (fun item ->
+                ConversationItem.saidByPerson item && AgentReading.reads item && not (uncovered state item))
+        let rec fitting (room: int) (kept: Set<MessageId>) (newestFirst: ConversationItem list) =
+            match newestFirst with
+            | item :: older when AgentReading.tokens people [ item ] <= room ->
+                fitting (room - AgentReading.tokens people [ item ]) (Set.add item.MessageId kept) older
+            | _ -> kept
+        let kept = fitting WordsTokens Set.empty (List.rev said)
+        { Earlier =
+            state.Earlier
+            |> List.map (fun earlier ->
+                let here = said |> List.filter (covers earlier)
+                let words = here |> List.filter (fun item -> Set.contains item.MessageId kept)
+                { Account = earlier; Words = words; WordsLeftOut = List.length here - List.length words })
+          Recent = items |> List.filter (uncovered state) }
 
     /// An item whose words or outcome can still change. An account written now would say what
     /// it was, and the item would then be gone from what a turn reads.
@@ -325,8 +371,8 @@ module Compaction =
             | [] -> places speaking
             | settled -> settled
         // What a model reads for the account of a cut: the accounts in force, and what the cut
-        // newly covers.
-        let standing = AgentConversation.tokens people { Earlier = state.Earlier; Recent = [] }
+        // newly covers. Not the words beside those accounts, which the log keeps for the turn.
+        let standing = state.Earlier |> List.sumBy (fun earlier -> TokenEstimate.ofText earlier.Summary)
         let read (index: int) = standing + costFrom.[firstFresh] - costFrom.[index]
         let wanted =
             match allowed |> List.filter (fun index -> costFrom.[index] <= policy.Keep) |> List.tryLast with
@@ -423,7 +469,7 @@ module Compaction =
         (state: CompactionState)
         (items: ConversationItem list)
         : bool =
-        AgentConversation.tokens people (sent state items) > policy.Budget (windowOf chosen state)
+        AgentConversation.tokens people (sent people state items) > policy.Budget (windowOf chosen state)
 
     /// The compaction that the policy asks for now, if it asks for one.
     ///
@@ -447,7 +493,7 @@ module Compaction =
         : CompactionPlan option =
         if Option.isSome state.Running || waits policy now state then None
         else
-            let before = AgentConversation.tokens people (sent state items)
+            let before = AgentConversation.tokens people (sent people state items)
             let forced () = if over policy people chosen state items then cut policy people state items before else None
             match occasion with
             | CompactionOccasion.BeforeTurn -> forced ()
@@ -467,7 +513,7 @@ module Compaction =
     let private task : string =
         String.concat
             "\n"
-            [ "You write the account of a working session. The agent of the session will continue its work from your account. The agent will read your account in place of the text that you are given. It will not see that text again."
+            [ "You write the account of a working session. The agent of the session will continue its work from your account. The agent will read your account in place of the text that you are given. With your account it will read the messages and answers of people from the text, word for word, or the newest of them when there are very many. It will not see the rest of the text again. So say what came of each thing that a person said, and what it was about: a short answer means nothing alone."
               ""
               sprintf
                   "Several people and one agent take part in the session. Each line of the text starts with the name of its author. The name `%s` is the agent. A line of the session itself reports something that was done. A line that starts with `[` and the name of a terminal reports a command that was run, and how it ended. The text does not hold what a command printed."
@@ -570,7 +616,7 @@ module Compaction =
                   Kind = planned.Kind
                   Summary = account
                   TokensBefore = planned.TokensBefore
-                  TokensAfter = AgentConversation.tokens people (sent { state with Earlier = standing } items) }
+                  TokensAfter = AgentConversation.tokens people (sent people { state with Earlier = standing } items) }
         | Ok None ->
             SessionEvent.ConversationCompactionFailed
                 { MessageId = messageId; Reason = "the model answered with no account" }

@@ -235,6 +235,17 @@ module ConversationItem =
         | ItemContent.Message _, (ActorRef.UserRef _ | ActorRef.PeerRef _) -> true
         | _ -> false
 
+    /// Whether a person said this TO THE AGENT: their own words, or their reply to a question
+    /// that the agent put on the screen. A reply is an act and not a message, so it is not
+    /// `personal`, and nobody would name a stretch of work after "Squash and merge". But it is
+    /// as much what they said as a sentence that they typed.
+    let saidByPerson (item: ConversationItem) : bool =
+        match item.Content with
+        | ItemContent.Act (Act.SurfaceActionTaken _ | Act.SurfaceDismissed _) -> true
+        | ItemContent.Act _
+        | ItemContent.Message _
+        | ItemContent.Stopped _ -> personal item
+
 /// The transcript in reading order, and by id, worked out once per transcript rather than once
 /// per question (`ConversationProjection.Items` and `Find`).
 ///

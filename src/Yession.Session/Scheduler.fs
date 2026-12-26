@@ -265,7 +265,7 @@ module Scheduler =
                                         (Digest.window events)
                                 let repos =
                                     events |> List.fold ReposProjection.applyEvent ReposProjection.empty
-                                do! AgentTurn.run log agent (signalFor turn) capabilitiesFor emitUsage (fun () -> turn.TurnId) mintMessageId sessionId (SessionHistory.ofEnvelopes page.Events) (Compaction.sent (Compaction.ofEnvelopes page.Events) projection.Items) people terminals repos.Repos (selectedModel ()) ownConnectionsOf (Planning.ofEvents events) trigger
+                                do! AgentTurn.run log agent (signalFor turn) capabilitiesFor emitUsage (fun () -> turn.TurnId) mintMessageId sessionId (SessionHistory.ofEnvelopes page.Events) (Compaction.sent people (Compaction.ofEnvelopes page.Events) projection.Items) people terminals repos.Repos (selectedModel ()) ownConnectionsOf (Planning.ofEvents events) trigger
                                 // Release the slot and re-arm — unless an interrupt
                                 // already released it (and possibly started a successor).
                                 match running with
@@ -333,6 +333,7 @@ module Scheduler =
                                     (Digest.window events)
                             let repos =
                                 events |> List.fold ReposProjection.applyEvent ReposProjection.empty
+                            let people = Attribution.ofEvents events
                             do!
                                 AgentTurn.run
                                     log
@@ -344,8 +345,8 @@ module Scheduler =
                                     mintMessageId
                                     sessionId
                                     (SessionHistory.ofEnvelopes page.Events)
-                                    (Compaction.sent (Compaction.ofEnvelopes page.Events) projection.Items)
-                                    (Attribution.ofEvents events)
+                                    (Compaction.sent people (Compaction.ofEnvelopes page.Events) projection.Items)
+                                    people
                                     terminals
                                     repos.Repos
                                     (selectedModel ())

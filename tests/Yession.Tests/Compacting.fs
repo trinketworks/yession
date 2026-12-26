@@ -79,6 +79,9 @@ let private covered (planned: CompactionPlan option) : MessageId list option =
 
 let private ids (ns: int64 list) = ns |> List.map messageId
 
+let private sent (state: CompactionState) (items: ConversationItem list) : AgentConversation =
+    Compaction.sent Attribution.empty state items
+
 let private accountThrough (n: int64) : CompactionState =
     { Compaction.none with Earlier = [ { Summary = "an account"; After = None; Through = offset n; Kind = SealKind.Final } ] }
 
@@ -620,33 +623,77 @@ let private stateTests =
 
         testCase "a turn is sent the items after the account" <| fun () ->
             Expect.equal
-                ((Compaction.sent (accountThrough 2L) three).Recent |> List.map (fun i -> i.MessageId))
+                ((sent (accountThrough 2L) three).Recent |> List.map (fun i -> i.MessageId))
                 (ids [ 3L; 4L; 5L; 6L ])
                 "the first exchange is told as the account"
 
         testCase "a turn is sent the items that no account covers" <| fun () ->
             let state = after [ compacted 10L 2L "first"; compactedFrom 20L (Some 2L) 4L "second" ]
             Expect.equal
-                ((Compaction.sent state three).Recent |> List.map (fun i -> i.MessageId))
+                ((sent state three).Recent |> List.map (fun i -> i.MessageId))
                 (ids [ 5L; 6L ])
                 "two exchanges are told as accounts"
 
         testCase "with no account, a turn is sent every item" <| fun () ->
-            Expect.equal (Compaction.sent Compaction.none three) (AgentConversation.ofItems three) "the whole conversation"
+            Expect.equal (sent Compaction.none three) (AgentConversation.ofItems three) "the whole conversation"
 
-        testCase "an account costs a turn its own text" <| fun () ->
-            let sent = Compaction.sent (accountThrough 2L) three
+        testCase "an account costs a turn its own text, and the words that go with it" <| fun () ->
             Expect.equal
-                (AgentConversation.tokens Attribution.empty sent)
-                (TokenEstimate.ofText "an account" + 16)
-                "the account, and four items of four tokens"
+                (AgentConversation.tokens Attribution.empty (sent (accountThrough 2L) three))
+                (TokenEstimate.ofText "an account" + 4 + 16)
+                "the account, what the person said in its stretch, and four items of four tokens"
 
-        testCase "each account in force costs a turn its own text" <| fun () ->
-            let sent = Compaction.sent (after [ compacted 10L 2L "an account"; compactedFrom 20L (Some 2L) 6L "another account" ]) three
+        testCase "each account in force costs a turn its own text, and the words that go with it" <| fun () ->
+            let state = after [ compacted 10L 2L "an account"; compactedFrom 20L (Some 2L) 6L "another account" ]
             Expect.equal
-                (AgentConversation.tokens Attribution.empty sent)
-                (TokenEstimate.ofText "an account" + TokenEstimate.ofText "another account")
-                "both are sent"
+                (AgentConversation.tokens Attribution.empty (sent state three))
+                (TokenEstimate.ofText "an account" + 4 + TokenEstimate.ofText "another account" + 8)
+                "both are sent, with one message and with two"
+    ]
+
+/// What people said in the stretch that an account covers: from the log, whatever the account
+/// makes of it.
+let private wordsTests =
+    let words (state: CompactionState) (items: ConversationItem list) =
+        (sent state items).Earlier |> List.map (fun part -> part.Words |> List.map (fun i -> i.MessageId))
+    let act (n: int64) (act: Act) = { person n with Content = ItemContent.Act act }
+    testList "What people said, beside an account" [
+        testCase "a turn is sent what a person said in the stretch of an account" <| fun () ->
+            Expect.equal (words (accountThrough 4L) three) [ ids [ 1L; 3L ] ] "two messages, and not what the agent answered"
+
+        testCase "the words of a person go with the account that covers them" <| fun () ->
+            Expect.equal
+                (words (ledger [ SealKind.Final, 2L; SealKind.Final, 4L ]) three)
+                [ ids [ 1L ]; ids [ 3L ] ]
+                "each one beside what the agent did about it"
+
+        testCase "an answer to a question of the agent is what a person said" <| fun () ->
+            let answer : Yession.Domain.Surfaces.SurfaceActionTaken =
+                { MessageId = messageId 1L
+                  SurfaceId = "merge"
+                  Component = "go"
+                  Name = "merge"
+                  Context = "{}"
+                  Responses = [ "Merge it" ]
+                  Asked = [ "Merge #373?" ]
+                  By = Principal.Peer ada }
+            Expect.equal (words (accountThrough 2L) [ act 1L (Act.SurfaceActionTaken answer); agent 2L ]) [ ids [ 1L ] ] "though it is an act and not a message"
+
+        testCase "a dismissal of a question is what a person said" <| fun () ->
+            let dismissed : Yession.Domain.Surfaces.SurfaceDismissed =
+                { MessageId = messageId 1L; SurfaceId = "merge"; Title = Some "Merge #373?"; Asked = [ "Merge #373?" ]; By = Principal.Peer ada }
+            Expect.equal (words (accountThrough 2L) [ act 1L (Act.SurfaceDismissed dismissed); agent 2L ]) [ ids [ 1L ] ] "no is an answer"
+
+        // Ten messages of 2,000 tokens each: pasted logs.
+        testCase "where people said more than there is room for, a turn is sent the newest" <| fun () ->
+            let pasted = [ for n in 1L .. 10L -> item n (PeerRef ada) (String.replicate (AgentReading.ItemChars - 100) "x") ]
+            match (sent (accountThrough 10L) pasted).Earlier with
+            | [ part ] ->
+                let kept = part.Words |> List.map (fun i -> i.MessageId)
+                Expect.equal kept (ids [ 11L - int64 (List.length kept) .. 10L ]) "the last ones, with none missing between them"
+                Expect.isTrue (AgentReading.tokens Attribution.empty part.Words <= Compaction.WordsTokens) "inside the room there is"
+                Expect.equal (part.WordsLeftOut + List.length kept) 10 "and the others are counted"
+            | parts -> failwithf "expected one part, got %d" (List.length parts)
     ]
 
 let private shapedTests =
@@ -1334,8 +1381,11 @@ let private promptTests =
               Planning = false }).Turn
     let first : EarlierConversation = { Summary = "ada asked for the migration"; After = None; Through = offset 2L; Kind = SealKind.Final }
     let second : EarlierConversation = { Summary = "the migration ran"; After = Some (offset 2L); Through = offset 4L; Kind = SealKind.Final }
-    let withAccount = turnOf { Earlier = [ first ]; Recent = [ asked ] }
-    let withTwo = turnOf { Earlier = [ first; second ]; Recent = [ asked ] }
+    let alone (account: EarlierConversation) : EarlierPart = { Account = account; Words = []; WordsLeftOut = 0 }
+    let withAccount = turnOf { Earlier = [ alone first ]; Recent = [ asked ] }
+    let withTwo = turnOf { Earlier = [ alone first; alone second ]; Recent = [ asked ] }
+    let request = item 1L (PeerRef ada) "Run the migration, and never touch db-9."
+    let withWords = turnOf { Earlier = [ { alone first with Words = [ request ] } ]; Recent = [ asked ] }
     testList "What a turn is told of a compacted conversation" [
         testCase "a turn is told the account" <| fun () ->
             Expect.stringContains withAccount "ada asked for the migration" "in place of the lines that it covers"
@@ -1362,6 +1412,26 @@ let private promptTests =
         testCase "a turn with one account is told nothing about parts" <| fun () ->
             Expect.isFalse (withAccount.Contains Prompting.partsNote) "there is one part"
 
+        testCase "a turn is told what a person said, under the account that covers it" <| fun () ->
+            let account, words, after =
+                withWords.IndexOf first.Summary,
+                withWords.IndexOf (AgentReading.line Attribution.empty request),
+                withWords.IndexOf (AgentReading.line Attribution.empty asked)
+            Expect.isTrue (account >= 0 && account < words && words < after) "the account, the words, and then what came after"
+
+        testCase "a turn is told that the words of people beside an account are not new requests" <| fun () ->
+            Expect.stringContains withWords Prompting.wordsNote "an agent that reads them as new would do the work again"
+
+        testCase "a turn is told nothing about the words of people where there are none" <| fun () ->
+            Expect.isFalse (withAccount.Contains Prompting.wordsNote) "there is nothing to explain"
+
+        testCase "a turn is told how many of the words are left out, and how to read them" <| fun () ->
+            let turn = turnOf { Earlier = [ { alone first with Words = [ request ]; WordsLeftOut = 7 } ]; Recent = [ asked ] }
+            Expect.stringContains
+                turn
+                $"[The oldest 7 of the messages and answers of people in this part are not here. To read them, use {AgentTools.ToolName.ReadConversation}.]"
+                "what is missing must not look like what was never said"
+
         testCase "a turn with no account is told nothing about one" <| fun () ->
             Expect.isFalse ((turnOf (AgentConversation.ofItems [ asked ])).Contains Prompting.earlierNote) "there is no summary to explain"
     ]
@@ -1376,6 +1446,7 @@ let tests =
         sealPointTests
         waitTests
         stateTests
+        wordsTests
         shapedTests
         askTests
         foldTests
