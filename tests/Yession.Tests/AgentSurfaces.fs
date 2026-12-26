@@ -437,6 +437,14 @@ let private answered : Yession.Domain.Surfaces.SurfaceActionTaken =
       Asked = [ "Which branch should I rebase onto?" ]
       By = ada }
 
+/// What the session records when Ada dismisses the example's surface.
+let private dismissed : Yession.Domain.Surfaces.SurfaceDismissed =
+    { MessageId = messageId
+      SurfaceId = "pick"
+      Title = Some "Which branch should I rebase onto?"
+      Asked = [ "Which branch should I rebase onto?" ]
+      By = ada }
+
 /// A form whose options read differently from their values, with a field and a box beside the
 /// choice, and two buttons: one that sends all three, and one that sends nothing.
 let private formSurface (data: (string * Json) list) : Surface =
@@ -606,6 +614,17 @@ let private pressTests =
             | Ok (Yession.Domain.SessionEvent.SurfaceActionTaken a) -> Expect.equal a.Responses [ "regex" ] "the value, as text"
             | other -> failwithf "expected an answer, got %A" other
 
+        // The surface is gone when the log is read back, so what the log does not keep is lost.
+        testCase "the log gives back an answer with the question that it was written with" <| fun () ->
+            let codec = Yession.App.Codecs.Events.sessionEvent
+            let written = Yession.Domain.SessionEvent.SurfaceActionTaken answered
+            Expect.equal (Yession.Codecs.Codec.fromString codec (Yession.Codecs.Codec.toString codec written)) (Ok written) "round-trip"
+
+        testCase "the log gives back a dismissal with the question that it was written with" <| fun () ->
+            let codec = Yession.App.Codecs.Events.sessionEvent
+            let written = Yession.Domain.SessionEvent.SurfaceDismissed dismissed
+            Expect.equal (Yession.Codecs.Codec.fromString codec (Yession.Codecs.Codec.toString codec written)) (Ok written) "round-trip"
+
         // Most of the answers in the logs that exist.
         testCase "an answer recorded before the question was kept reads as it did" <| fun () ->
             let older =
@@ -651,14 +670,6 @@ let private pressTests =
                 [ ClientEffect.PressSurface ("ask", "submit", "") ]
                 "one request, naming the button"
     ]
-
-/// What the session records when Ada dismisses the example's surface.
-let private dismissed : Yession.Domain.Surfaces.SurfaceDismissed =
-    { MessageId = messageId
-      SurfaceId = "pick"
-      Title = Some "Which branch should I rebase onto?"
-      Asked = [ "Which branch should I rebase onto?" ]
-      By = ada }
 
 let private dismissTests =
     testList "Dismiss" [
