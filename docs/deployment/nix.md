@@ -61,6 +61,13 @@ let
           # each other session builds from. `read` does not, and cannot be maintained.
           mode: write
           maintain: { pin: /nix/var/yession/pin, every: 10m }
+        env:
+          # nix obeys NIX_SSL_CERT_FILE before SSL_CERT_FILE. The nixos/nix image sets
+          # NIX_SSL_CERT_FILE to its own bundle. Without this line, a sandbox that also
+          # selects `github` cannot fetch a flake input from github.com, and does not start.
+          # It is not in `github`, because `ca` sets the same variable. A sandbox that
+          # selects two resources with different values for one variable is refused.
+          NIX_SSL_CERT_FILE: ''${proxy.ca-file}
       # For a repo's CONTAINER sandboxes: the gateway (its git goes through the credential
       # proxy, told so by the session; an image that sets GIT_SSL_CAINFO must name a bundle
       # that holds the proxy's authority), and the credential proxy's URL, trust bundle
