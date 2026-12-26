@@ -203,6 +203,18 @@ module Act =
         | Act.CredentialSpent g -> CredentialFor.person g.Owner
         | _ -> None
 
+    /// The person whose WATCH noticed this, when the act is a watched thing that changed.
+    ///
+    /// Nobody in the session did such an act, and the log records it as `ActorRef.System`. The
+    /// conversation files it under this person, because it is their news. So a reader that
+    /// takes an author for the one who acted or spoke has to ask this first
+    /// (`AgentReading.whole`).
+    let rec noticedFor (act: Act) : Principal option =
+        match act with
+        | Act.Noticed (_, inner) -> noticedFor inner
+        | Act.PrTransitioned p -> Some p.Watcher
+        | _ -> None
+
     /// The headline: the one sentence a reader lands on — the deed, then who it was for.
     ///
     /// A change noticed late says so at the end of it, so the sentence a reader lands on —
