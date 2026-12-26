@@ -2989,6 +2989,19 @@ let private readingTests =
               People = Attribution.empty
               OwnConnections = []
               Planning = false }).Turn
+    /// The line that a turn reads when a pull request that Swift Heron watches is merged, from
+    /// the log. It is noticed `late` after it happened.
+    let watchedMerge (late: TimeSpan) : string =
+        let noticed = envelope 0L (prTransitioned PrTransition.Merged)
+        let event =
+            match noticed.Event with
+            | SessionEvent.PrTransitioned p ->
+                SessionEvent.PrTransitioned { p with OccurredAt = Some (noticed.Timestamp - late) }
+            | other -> other
+        let projection, _ =
+            ConversationProjection.applyEvents None [ { noticed with Event = event } ] ConversationProjection.empty
+        let people = Attribution.ofEvents [ PeerJoined { PeerId = ada; DisplayName = "swift-heron"; User = None } ]
+        AgentReading.lines people projection.Items |> List.exactlyOne
     testList "What a turn reads of the conversation" [
 
         testCase "a text of five characters is estimated at two tokens" <| fun () ->
@@ -3007,6 +3020,15 @@ let private readingTests =
         testCase "how a turn stopped is not read" <| fun () ->
             let stopped = { triggerItem with Author = ActorRef.Agent; Content = ItemContent.Stopped (TurnStop.Interrupted ada) }
             Expect.isFalse (AgentReading.reads stopped) "the agent never said it"
+
+        testCase "a watched pull request that changed is not read as the words of its watcher" <| fun () ->
+            Expect.isFalse ((watchedMerge TimeSpan.Zero).StartsWith "swift-heron:") "the watcher said nothing"
+
+        testCase "a watched change that was noticed late is not read as the words of its watcher" <| fun () ->
+            Expect.isFalse ((watchedMerge (TimeSpan.FromHours 1.0)).StartsWith "swift-heron:") "the watcher said nothing"
+
+        testCase "a watched pull request that changed says whose watch saw it" <| fun () ->
+            Expect.stringContains (watchedMerge TimeSpan.Zero) "swift-heron" "whose news it is"
 
         testCase "the prompt prints the lines that the session measures" <| fun () ->
             let conversation =

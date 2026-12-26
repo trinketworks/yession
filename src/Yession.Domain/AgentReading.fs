@@ -78,8 +78,26 @@ module AgentReading =
     /// One item, WHOLE, as its line. `said`, never `Body`: an act note's body is its headline,
     /// and a transcript built from headlines would tell the agent a sandbox started without
     /// telling it whose credential went in.
+    ///
+    /// A watched thing that changed is a line of the SESSION, which says whose watch saw it. On
+    /// a screen it stands under that person, because it is their news. A model takes the name
+    /// at the start of a line for the one who speaks: an account quoted "PR octo/hello#1
+    /// merged" as the latest message of a person who had said no such thing.
     let whole (people: Attribution.State) (item: ConversationItem) : string =
-        let said = sprintf "%s: %s" (label people item.Author) (ConversationItem.said item)
+        let watcher =
+            match item.Content with
+            | ItemContent.Act act -> Act.noticedFor act
+            | ItemContent.Message _
+            | ItemContent.Stopped _ -> None
+        let said =
+            match watcher with
+            | Some person ->
+                sprintf
+                    "%s: %s (watched for %s)"
+                    (label people ActorRef.Session)
+                    (ConversationItem.said item)
+                    (label people (Principal.toActor person))
+            | None -> sprintf "%s: %s" (label people item.Author) (ConversationItem.said item)
         match item.Status with
         | Running -> said + " (still under way)"
         | Complete
