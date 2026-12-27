@@ -1226,6 +1226,19 @@ let private trayRunningTests =
                          at 7L 6.0 (started terminalA "1" agentForAda "make" 1) ])
             let revealed = model |> Support.step (MoveMsg (DomMove.RevealCommand (terminalA, block "1")))
             Expect.isTrue (Set.contains (FoldKey.ToolRun call) revealed.OpenFolds) "the run holding the chip opens"
+
+        testCase "going to a command in the startup opens the startup and the card inside it" <| fun () ->
+            // Nobody has spoken when the agent's two commands run, so both sit in the startup.
+            let model =
+                clientOf
+                    (twoOpenOneEnded
+                     @ [ at 5L 4.0 (AgentTurnStarted { AgentTurnId = turnId; Cause = TurnCause.TriggeredBy (message "1") })
+                         at 6L 5.0 (started terminalA "1" agentForAda "make" 1)
+                         at 7L 6.0 (started terminalA "2" agentForAda "make test" 1)
+                         at 8L 7.0 (sent "3" "hello") ])
+            let revealed = model |> Support.step (MoveMsg (DomMove.RevealCommand (terminalA, block "2")))
+            Expect.isTrue (Set.contains (FoldKey.Group StartupGroup) revealed.OpenFolds) "the startup opens"
+            Expect.isTrue (Set.contains (FoldKey.Task turnId) revealed.OpenFolds) "and the card inside it"
     ]
 
 let private edgeTabTests =
@@ -2740,11 +2753,59 @@ let private toolDoneWith (n: string) (outcome: ToolOutcome) (blk: BlockId option
 let private drawn (events: EventEnvelope<SessionEvent> list) : string list =
     let conversation, _ = ConversationProjection.applyEvents None events ConversationProjection.empty
     let timeline, _ = TimelineProjection.applyEvents None events TimelineProjection.empty
-    TimelineProjection.rows conversation timeline
-    |> List.map (function
-        | RowItem item -> List.head (shapes [ item ])
-        | RowWorkRun (t, items) -> sprintf "run:%s:%d" (AgentTurnId.value t) (List.length items)
-        | RowTaskCard (t, items) -> sprintf "card:%s:%d" (AgentTurnId.value t) (List.length items))
+    // Through the groups: what is grouped here is each row's own, whether the startup wraps it.
+    let rec show =
+        function
+        | RowItem item -> [ List.head (shapes [ item ]) ]
+        | RowWorkRun (t, items) -> [ sprintf "run:%s:%d" (AgentTurnId.value t) (List.length items) ]
+        | RowTaskCard (t, items) -> [ sprintf "card:%s:%d" (AgentTurnId.value t) (List.length items) ]
+        | RowGroup (_, rows) -> List.collect show rows
+    TimelineProjection.rows conversation timeline |> List.collect show
+
+let private startupTests =
+    testList "The startup row" [
+        testCase "what came before the first person's message is one startup row" <| fun () ->
+            let events =
+                [ at 1L 0.0 (opened terminalA "agent 1")
+                  at 2L 1.0 (started terminalA "1" agentForAda "make" 1)
+                  at 3L 2.0 (sent "1" "hello") ]
+            let conversation, _ = ConversationProjection.applyEvents None events ConversationProjection.empty
+            let timeline, _ = TimelineProjection.applyEvents None events TimelineProjection.empty
+            match TimelineProjection.rows conversation timeline with
+            | [ RowGroup (StartupGroup, before); RowItem (TimelineMessage _) ] ->
+                Expect.isFalse (List.isEmpty before) "it holds what came before"
+            | other -> failwithf "expected the startup, then the message, got %A" other
+
+        testCase "with nobody having spoken, nothing is grouped" <| fun () ->
+            let events =
+                [ at 1L 0.0 (opened terminalA "agent 1")
+                  at 2L 1.0 (started terminalA "1" agentForAda "make" 1) ]
+            let conversation, _ = ConversationProjection.applyEvents None events ConversationProjection.empty
+            let timeline, _ = TimelineProjection.applyEvents None events TimelineProjection.empty
+            Expect.isFalse
+                (TimelineProjection.rows conversation timeline |> List.exists (function RowGroup _ -> true | _ -> false))
+                "no startup row"
+
+        testCase "a message as the first thing leaves no empty startup" <| fun () ->
+            let events = [ at 1L 0.0 (sent "1" "hello") ]
+            let conversation, _ = ConversationProjection.applyEvents None events ConversationProjection.empty
+            let timeline, _ = TimelineProjection.applyEvents None events TimelineProjection.empty
+            Expect.isFalse
+                (TimelineProjection.rows conversation timeline |> List.exists (function RowGroup _ -> true | _ -> false))
+                "no startup row"
+
+        testCase "the startup draws shut, and opens on its fold" <| fun () ->
+            let model =
+                shownOf
+                    (twoOpenOneEnded
+                     @ [ at 5L 4.0 (AgentTurnStarted { AgentTurnId = turn "a"; Cause = TurnCause.TriggeredBy (message "1") })
+                         at 6L 5.0 (started terminalA "1" agentForAda "make" 1)
+                         at 7L 6.0 (sent "3" "hello") ])
+            let key = FoldKey.Group StartupGroup
+            Expect.stringContains (Support.render model) "data-chat-startup" "the startup is drawn"
+            Expect.isFalse (Set.contains key model.OpenFolds) "and it starts shut"
+            Expect.stringContains (Support.behindFold key model) "make" "opened, it draws the command it holds"
+    ]
 
 let private toolTests =
     testList "Tool use in the chat" [
@@ -5174,7 +5235,7 @@ let private cardTests =
             let conversation, _ = ConversationProjection.applyEvents None events ConversationProjection.empty
             let timeline, _ = TimelineProjection.applyEvents None events TimelineProjection.empty
             match TimelineProjection.rows conversation timeline with
-            | (RowTaskCard _ as card) :: _ ->
+            | RowGroup (StartupGroup, (RowTaskCard _ as card) :: _) :: _ ->
                 Expect.equal (EventOffset.value (TimelineRow.offset card)) 3L "the offset of the first command"
             | other -> failwithf "expected the card first, got %A" other
 
@@ -6730,6 +6791,7 @@ let tests =
         tabTests
         orderTests
         keptTests
+        startupTests
         toolTests
         commandCallTests
         cardTests

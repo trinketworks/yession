@@ -3716,11 +3716,7 @@ module View =
         (pendingActs: PendingAct list)
         (row: TimelineRow)
         : EntryProps =
-        let members =
-            match row with
-            | RowItem item -> [ item ]
-            | RowWorkRun (_, items)
-            | RowTaskCard (_, items) -> items
+        let members = TimelineRow.items row
         let messages = members |> List.choose (function TimelineMessage item -> Some item | _ -> None)
         let ids = messages |> List.map (fun item -> item.MessageId)
         let blockKeys = members |> List.choose (function TimelineBlock (_, t, b) -> Some (t, b) | _ -> None)
@@ -4749,6 +4745,9 @@ module View =
                 // a rule the type cannot hold — and this is the line that changes on the day
                 // somebody decides a screen should show it.
                 | RowItem (TimelineThought _) -> None
+                // Drawn by `chat`, around the rows it holds, each of which is drawn from its own
+                // props: a group has no props of its own to read.
+                | RowGroup _ -> None
                 | RowWorkRun (turn, items) -> Some (Some ActorRef.Agent, fun () -> workRun turn items)
                 | RowTaskCard (turn, items) ->
                     let lines =
@@ -4879,32 +4878,6 @@ module View =
         // is the same element for as long as it is the same thing — an editor, a focus, the
         // anchor a scroll holds to all stay with it when something arrives above it, and a
         // group re-forming around it moves it rather than drawing it again.
-        let entriesOf (rows: TimelineRow list) : (ActorRef option * string * TemplateResult) list =
-            rows
-            |> List.collect (fun row ->
-                let rule =
-                    match row with
-                    | RowItem (TimelineMessage item) when Set.contains item.MessageId chapterOpenings ->
-                        [ None, "chapter:" + MessageId.value item.MessageId, chapterRule item ]
-                    | _ -> []
-                rule
-                @ (entryOf row
-                   |> Option.map (fun (actor, rendered) -> actor, TimelineRow.key row, rendered)
-                   |> Option.toList))
-        // Startup: whatever happened before a person first spoke — the session starting, a
-        // repo added and trusted, the sandbox up. It is setup, read once and then skipped, so
-        // it is ONE folded line (`startupFold`) rather than a screenful of notes above the
-        // conversation. Policy of the view only: the rows are the log's, in the log's order.
-        let startupRows, laterRows =
-            let spoken =
-                function
-                | RowItem (TimelineMessage { Content = ItemContent.Message _; Author = (UserRef _ | PeerRef _) }) -> true
-                | _ -> false
-            // No message yet: nothing is "before the first message", so nothing folds. A
-            // session still starting up shows its news (a clone running) until a person speaks.
-            rows |> List.splitAt (rows |> List.tryFindIndex spoken |> Option.defaultValue 0)
-        let startup = entriesOf startupRows
-        let entries = entriesOf laterRows @ refusedRows @ pending
         // Consecutive acts by ONE actor fold under one author line — the avatar and name a
         // message used to repeat per turn, said once where the speaker changes. The line is
         // sticky (`Style.messageGroupHead`), so a run longer than the screen keeps saying
@@ -4952,36 +4925,59 @@ module View =
                 | None, current -> (key, rendered) :: flush acc current, None
             let acc, current = entries |> List.fold step ([], None)
             List.rev (flush acc current)
-        // The startup, as one row on the tool run's rail: who took part — their faces, then
-        // their names, comma-separated in the order they first acted — and the event, "started
-        // session". Unfolded, it is the groups it replaced, drawn exactly as they would have
-        // been. Not drawn at all when nothing happened before the first message.
-        let startupFold : (string * TemplateResult) list =
-            match startup with
-            | [] -> []
-            | _ ->
-                let actors = startup |> List.choose (fun (actor, _, _) -> actor) |> List.distinct
-                let key = FoldKey.Startup
-                let opened = Set.contains key model.OpenFolds
-                let faces = actors |> List.map (Entity.actorPicture people Style.avatarSm)
-                let names = actors |> List.map (Entity.actorName people) |> String.concat ", "
-                let header =
-                    foldClickRowAt dispatch key (fun _ -> true)
-                        [ foldArrowAt opened key Icon.rights Dom.Text.details
-                          html $"""
-                            <span class="{Style.cls [ Style.startupLine; Style.foldClickable ]}">
-                              <span class="{Style.startupMarks}">{faces}</span>
-                              <span class="{Style.startupNames}">{names}</span>
-                              <span class="{Style.startupEvent}">{Dom.Text.startedSession}</span>
-                            </span>""" ]
-                let body = foldBodyAt (fun o -> if o then Style.foldBodyWideOpen else Style.foldBodyWideShut) opened key Style.chatToolRunInner (grouped startup |> List.map (fun (_, group) -> group))
-                [ "startup",
-                  html $"""
-                    <div class="{Style.chatToolRun}" data-chat-startup>
-                      {header}
-                      {body}
-                    </div>""" ]
-        let items : (string * TemplateResult) list = startupFold @ grouped entries
+        // A group row, as one row on the tool run's rail. Unfolded, it is the author groups of
+        // the rows it holds (`grouped`), drawn exactly as they would have been outside it.
+        // Shut until opened, and a reveal into a row it holds opens it (`RevealCommand`).
+        //
+        // The header is the kind's say of what the stretch was. For the startup: who took part
+        // — their faces, then their names, comma-separated in the order they first acted —
+        // and the event, "started session".
+        let rec entriesOf (rows: TimelineRow list) : (ActorRef option * string * TemplateResult) list =
+            rows
+            |> List.collect (fun row ->
+                match row with
+                | RowGroup (kind, inner) ->
+                    match entriesOf inner with
+                    | [] -> []
+                    | drawnInside -> [ None, TimelineRow.key row, groupFold kind drawnInside ]
+                | RowItem _
+                | RowWorkRun _
+                | RowTaskCard _ ->
+                    let rule =
+                        match row with
+                        | RowItem (TimelineMessage item) when Set.contains item.MessageId chapterOpenings ->
+                            [ None, "chapter:" + MessageId.value item.MessageId, chapterRule item ]
+                        | _ -> []
+                    rule
+                    @ (entryOf row
+                       |> Option.map (fun (actor, rendered) -> actor, TimelineRow.key row, rendered)
+                       |> Option.toList))
+        and groupFold (kind: RowGroup) (inside: (ActorRef option * string * TemplateResult) list) : TemplateResult =
+            let actors = inside |> List.choose (fun (actor, _, _) -> actor) |> List.distinct
+            let key = FoldKey.Group kind
+            let opened = Set.contains key model.OpenFolds
+            let faces = actors |> List.map (Entity.actorPicture people Style.avatarSm)
+            let names = actors |> List.map (Entity.actorName people) |> String.concat ", "
+            let said =
+                match kind with
+                | StartupGroup -> Dom.Text.startedSession
+            let header =
+                foldClickRowAt dispatch key (fun _ -> true)
+                    [ foldArrowAt opened key Icon.rights Dom.Text.details
+                      html $"""
+                        <span class="{Style.cls [ Style.startupLine; Style.foldClickable ]}">
+                          <span class="{Style.startupMarks}">{faces}</span>
+                          <span class="{Style.startupNames}">{names}</span>
+                          <span class="{Style.startupEvent}">{said}</span>
+                        </span>""" ]
+            let body = foldBodyAt (fun o -> if o then Style.foldBodyWideOpen else Style.foldBodyWideShut) opened key Style.chatToolRunInner (grouped inside |> List.map (fun (_, group) -> group))
+            html $"""
+                <div class="{Style.chatToolRun}" data-chat-startup>
+                  {header}
+                  {body}
+                </div>"""
+        let entries = entriesOf rows @ refusedRows @ pending
+        let items : (string * TemplateResult) list = grouped entries
         let drawn = items |> Lit.mapUnique fst snd
         // A session with nothing in it yet opens on an empty column, and an empty column says
         // nothing about where the conversation starts or that the near-black composer below it
