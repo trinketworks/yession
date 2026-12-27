@@ -106,7 +106,7 @@ let private turnTests =
                             return AgentCompleted ("", None)
                         }
                 let ownConnectionsOf (person: Principal) = if person = trigger.Author then own else []
-                do! AgentTurn.run log scripted AgentAbortSignal.none (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) mintTurnId mintMessageId sessionId SessionHistory.none (AgentConversation.ofItems [ triggerItem ]) Attribution.empty [] [] None ownConnectionsOf false asked
+                do! AgentTurn.run log scripted AgentAbortSignal.none (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) mintTurnId mintMessageId sessionId SessionHistory.none (AgentConversation.ofItems [ triggerItem ]) Attribution.empty [] [] None ownConnectionsOf false Yession.Domain.Tasks.TaskList.empty asked
                 Expect.equal seen.Value (Some own) "the turn actor's connections"
             }
 
@@ -124,7 +124,7 @@ let private turnTests =
                             onChunk (AgentResponseChunk.Text "Running it.")
                             return AgentCompleted ("Running it.", None)
                         }
-                do! AgentTurn.run log scripted AgentAbortSignal.none (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) mintTurnId mintMessageId sessionId SessionHistory.none (AgentConversation.ofItems [ triggerItem ]) Attribution.empty [] [] None (fun _ -> []) false asked
+                do! AgentTurn.run log scripted AgentAbortSignal.none (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) mintTurnId mintMessageId sessionId SessionHistory.none (AgentConversation.ofItems [ triggerItem ]) Attribution.empty [] [] None (fun _ -> []) false Yession.Domain.Tasks.TaskList.empty asked
                 let! events = eventsOf log
                 Expect.equal
                     events
@@ -151,7 +151,7 @@ let private turnTests =
                             onChunk (AgentResponseChunk.Thinking "still weighing it up")
                             return AgentCompleted ("", None)
                         }
-                do! AgentTurn.run log scripted AgentAbortSignal.none (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) mintTurnId (mintMessageIds ()) sessionId SessionHistory.none (AgentConversation.ofItems [ triggerItem ]) Attribution.empty [] [] None (fun _ -> []) false asked
+                do! AgentTurn.run log scripted AgentAbortSignal.none (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) mintTurnId (mintMessageIds ()) sessionId SessionHistory.none (AgentConversation.ofItems [ triggerItem ]) Attribution.empty [] [] None (fun _ -> []) false Yession.Domain.Tasks.TaskList.empty asked
                 let! events = eventsOf log
                 let started =
                     events |> List.filter (function AgentMessageStarted _ -> true | _ -> false) |> List.length
@@ -173,7 +173,7 @@ let private turnTests =
                             onChunk (AgentResponseChunk.Text "lo!")
                             return AgentCompleted ("Hello!", None)
                         }
-                do! AgentTurn.run log scripted AgentAbortSignal.none (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) mintTurnId mintMessageId sessionId SessionHistory.none (AgentConversation.ofItems [ triggerItem ]) Attribution.empty [] [] None (fun _ -> []) false asked
+                do! AgentTurn.run log scripted AgentAbortSignal.none (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) mintTurnId mintMessageId sessionId SessionHistory.none (AgentConversation.ofItems [ triggerItem ]) Attribution.empty [] [] None (fun _ -> []) false Yession.Domain.Tasks.TaskList.empty asked
                 let! events = eventsOf log
                 Expect.equal
                     events
@@ -202,7 +202,7 @@ let private turnTests =
                             onChunk (AgentResponseChunk.Text "It finished.")
                             return AgentCompleted ("Let me run it again.It finished.", None)
                         }
-                do! AgentTurn.run log scripted AgentAbortSignal.none (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) mintTurnId (mintMessageIds ()) sessionId SessionHistory.none (AgentConversation.ofItems [ triggerItem ]) Attribution.empty [] [] None (fun _ -> []) false asked
+                do! AgentTurn.run log scripted AgentAbortSignal.none (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) mintTurnId (mintMessageIds ()) sessionId SessionHistory.none (AgentConversation.ofItems [ triggerItem ]) Attribution.empty [] [] None (fun _ -> []) false Yession.Domain.Tasks.TaskList.empty asked
                 let! events = eventsOf log
                 Expect.equal
                     (events |> List.skip 2)
@@ -227,7 +227,7 @@ let private turnTests =
                             onChunk (AgentResponseChunk.Text "Done.")
                             return AgentCompleted ("Done.", None)
                         }
-                do! AgentTurn.run log scripted AgentAbortSignal.none (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) mintTurnId (mintMessageIds ()) sessionId SessionHistory.none (AgentConversation.ofItems [ triggerItem ]) Attribution.empty [] [] None (fun _ -> []) false asked
+                do! AgentTurn.run log scripted AgentAbortSignal.none (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) mintTurnId (mintMessageIds ()) sessionId SessionHistory.none (AgentConversation.ofItems [ triggerItem ]) Attribution.empty [] [] None (fun _ -> []) false Yession.Domain.Tasks.TaskList.empty asked
                 let! events = eventsOf log
                 Expect.equal
                     (events |> List.skip 2)
@@ -247,7 +247,7 @@ let private turnTests =
                             onChunk AgentResponseChunk.MessageBoundary
                             return AgentCompleted ("Done.", None)
                         }
-                do! AgentTurn.run log scripted AgentAbortSignal.none (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) mintTurnId (mintMessageIds ()) sessionId SessionHistory.none (AgentConversation.ofItems [ triggerItem ]) Attribution.empty [] [] None (fun _ -> []) false asked
+                do! AgentTurn.run log scripted AgentAbortSignal.none (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) mintTurnId (mintMessageIds ()) sessionId SessionHistory.none (AgentConversation.ofItems [ triggerItem ]) Attribution.empty [] [] None (fun _ -> []) false Yession.Domain.Tasks.TaskList.empty asked
                 let! events = eventsOf log
                 Expect.equal
                     (events |> List.skip 2)
@@ -261,7 +261,7 @@ let private turnTests =
             async {
                 let log = newLog ()
                 let failing : RunAgent = fun _ _ _ _ -> async { return AgentFailed ("boom", None) }
-                do! AgentTurn.run log failing AgentAbortSignal.none (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) mintTurnId mintMessageId sessionId SessionHistory.none (AgentConversation.ofItems [ triggerItem ]) Attribution.empty [] [] None (fun _ -> []) false asked
+                do! AgentTurn.run log failing AgentAbortSignal.none (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) mintTurnId mintMessageId sessionId SessionHistory.none (AgentConversation.ofItems [ triggerItem ]) Attribution.empty [] [] None (fun _ -> []) false Yession.Domain.Tasks.TaskList.empty asked
                 let! events = eventsOf log
                 Expect.equal
                     (List.last events)
@@ -273,7 +273,7 @@ let private turnTests =
             async {
                 let log = newLog ()
                 let throwing : RunAgent = fun _ _ _ _ -> failwith "runner exploded"
-                do! AgentTurn.run log throwing AgentAbortSignal.none (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) mintTurnId mintMessageId sessionId SessionHistory.none (AgentConversation.ofItems [ triggerItem ]) Attribution.empty [] [] None (fun _ -> []) false asked
+                do! AgentTurn.run log throwing AgentAbortSignal.none (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) mintTurnId mintMessageId sessionId SessionHistory.none (AgentConversation.ofItems [ triggerItem ]) Attribution.empty [] [] None (fun _ -> []) false Yession.Domain.Tasks.TaskList.empty asked
                 let! events = eventsOf log
                 match List.last events with
                 | AgentTurnFailed f -> Expect.equal f.Reason "runner exploded" "the thrown reason is captured"
@@ -606,7 +606,7 @@ let private liveTests =
                 let log = newLog ()
                 let mintLiveTurn () = AgentTurnId.create (string (Guid.NewGuid ())) |> expect
                 let mintLiveMessage () = MessageId.create (string (Guid.NewGuid ())) |> expect
-                do! AgentTurn.run log (Agent.run Yession.Manager.Launch.unlaunched.DataDir HostBackend) AgentAbortSignal.none (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) mintLiveTurn mintLiveMessage sessionId SessionHistory.none (AgentConversation.ofItems [ triggerItem ]) Attribution.empty [] [] None (fun _ -> []) false asked
+                do! AgentTurn.run log (Agent.run Yession.Manager.Launch.unlaunched.DataDir HostBackend) AgentAbortSignal.none (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) mintLiveTurn mintLiveMessage sessionId SessionHistory.none (AgentConversation.ofItems [ triggerItem ]) Attribution.empty [] [] None (fun _ -> []) false Yession.Domain.Tasks.TaskList.empty asked
                 let! events = eventsOf log
                 match List.last events with
                 | AgentMessageCompleted completed ->
@@ -624,7 +624,7 @@ let private liveTests =
                 let log = newLog ()
                 let mintLiveTurn () = AgentTurnId.create (string (Guid.NewGuid ())) |> expect
                 let mintLiveMessage () = MessageId.create (string (Guid.NewGuid ())) |> expect
-                do! AgentTurn.run log (Agent.run Yession.Manager.Launch.unlaunched.DataDir HostBackend) AgentAbortSignal.none (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) mintLiveTurn mintLiveMessage sessionId SessionHistory.none (AgentConversation.ofItems [ triggerItem ]) Attribution.empty [] [] None (fun _ -> []) false asked
+                do! AgentTurn.run log (Agent.run Yession.Manager.Launch.unlaunched.DataDir HostBackend) AgentAbortSignal.none (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) mintLiveTurn mintLiveMessage sessionId SessionHistory.none (AgentConversation.ofItems [ triggerItem ]) Attribution.empty [] [] None (fun _ -> []) false Yession.Domain.Tasks.TaskList.empty asked
                 let! events = eventsOf log
                 match events |> List.choose (function AgentWindowReported reported -> Some reported | _ -> None) with
                 | [ reported ] -> Expect.isTrue (reported.Tokens >= 200000) (sprintf "%s has a window of %d" reported.Model reported.Tokens)
@@ -643,7 +643,7 @@ let private liveTests =
                 let log = newLog ()
                 let mintLiveTurn () = AgentTurnId.create (string (Guid.NewGuid ())) |> expect
                 let mintLiveMessage () = MessageId.create (string (Guid.NewGuid ())) |> expect
-                do! AgentTurn.run log (Agent.runWith AgentProfile.defaults Yession.Manager.Launch.unlaunched.DataDir HostBackend (Some credential)) AgentAbortSignal.none (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) mintLiveTurn mintLiveMessage sessionId SessionHistory.none (AgentConversation.ofItems [ triggerItem ]) Attribution.empty [] [] None (fun _ -> []) false asked
+                do! AgentTurn.run log (Agent.runWith AgentProfile.defaults Yession.Manager.Launch.unlaunched.DataDir HostBackend (Some credential)) AgentAbortSignal.none (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) mintLiveTurn mintLiveMessage sessionId SessionHistory.none (AgentConversation.ofItems [ triggerItem ]) Attribution.empty [] [] None (fun _ -> []) false Yession.Domain.Tasks.TaskList.empty asked
                 let! events = eventsOf log
                 match List.last events with
                 | AgentMessageCompleted completed ->
@@ -719,7 +719,7 @@ let private liveTests =
                 let log = newLog ()
                 let mintLiveTurn () = AgentTurnId.create (string (Guid.NewGuid ())) |> expect
                 let mintLiveMessage () = MessageId.create (string (Guid.NewGuid ())) |> expect
-                do! AgentTurn.run log (Agent.run Yession.Manager.Launch.unlaunched.DataDir HostBackend) AgentAbortSignal.none (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) mintLiveTurn mintLiveMessage sessionId SessionHistory.none (AgentConversation.ofItems [ probeItem ]) Attribution.empty [] [] None (fun _ -> []) false (AgentTurn.FromMessage probe)
+                do! AgentTurn.run log (Agent.run Yession.Manager.Launch.unlaunched.DataDir HostBackend) AgentAbortSignal.none (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) mintLiveTurn mintLiveMessage sessionId SessionHistory.none (AgentConversation.ofItems [ probeItem ]) Attribution.empty [] [] None (fun _ -> []) false Yession.Domain.Tasks.TaskList.empty (AgentTurn.FromMessage probe)
                 let! events = eventsOf log
                 match List.last events with
                 | AgentMessageCompleted completed ->
@@ -795,7 +795,7 @@ let private sessionTimeTests =
           History = history
           People = Attribution.empty
           OwnConnections = []
-          Planning = false }
+          Planning = false; Tasks = Yession.Domain.Tasks.TaskList.empty }
     testList "What a turn is told about time" [
         testCase "a turn is told the time, and when its session began" <| fun () ->
             let prompt = (Prompting.forTurn AgentProfile.defaults Yession.Domain.Tools.ToolRegistry.empty (context { StartedAt = Some (now.AddDays -1.0); LastResumed = None })).Turn
@@ -2450,7 +2450,7 @@ let private compactionTests =
                             onChunk (AgentResponseChunk.ContextCompacted (180000, Some 40000))
                             return AgentCompleted ("", None)
                         }
-                do! AgentTurn.run log scripted AgentAbortSignal.none (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) mintTurnId (mintMessageIds ()) sessionId SessionHistory.none (AgentConversation.ofItems [ triggerItem ]) Attribution.empty [] [] None (fun _ -> []) false asked
+                do! AgentTurn.run log scripted AgentAbortSignal.none (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) mintTurnId (mintMessageIds ()) sessionId SessionHistory.none (AgentConversation.ofItems [ triggerItem ]) Attribution.empty [] [] None (fun _ -> []) false Yession.Domain.Tasks.TaskList.empty asked
                 let! events = eventsOf log
                 Expect.equal
                     (events |> List.filter (function AgentContextCompacted _ -> true | _ -> false))
@@ -2538,7 +2538,7 @@ let private windowTests =
                             onChunk (AgentResponseChunk.WindowReported ("claude-opus-5-5", 1000000))
                             return AgentCompleted ("", None)
                         }
-                do! AgentTurn.run log scripted AgentAbortSignal.none (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) mintTurnId (mintMessageIds ()) sessionId SessionHistory.none (AgentConversation.ofItems [ triggerItem ]) Attribution.empty [] [] (Some picked) (fun _ -> []) false asked
+                do! AgentTurn.run log scripted AgentAbortSignal.none (fun _ _ -> AgentCapabilities.none) (fun _ _ -> ()) mintTurnId (mintMessageIds ()) sessionId SessionHistory.none (AgentConversation.ofItems [ triggerItem ]) Attribution.empty [] [] (Some picked) (fun _ -> []) false Yession.Domain.Tasks.TaskList.empty asked
                 let! events = eventsOf log
                 Expect.equal
                     (events |> List.choose (function AgentWindowReported reported -> Some reported | _ -> None))
@@ -2936,7 +2936,7 @@ let private multiplayerTests =
                   History = SessionHistory.none
                   People = people
                   OwnConnections = []
-                  Planning = false }
+                  Planning = false; Tasks = Yession.Domain.Tasks.TaskList.empty }
         plan.Turn
     testList "Several people in one session" [
 
@@ -2988,7 +2988,7 @@ let private readingTests =
               History = SessionHistory.none
               People = Attribution.empty
               OwnConnections = []
-              Planning = false }).Turn
+              Planning = false; Tasks = Yession.Domain.Tasks.TaskList.empty }).Turn
     /// The line that a turn reads when a pull request that Swift Heron watches is merged, from
     /// the log. It is noticed `late` after it happened.
     let watchedMerge (late: TimeSpan) : string =
@@ -3163,7 +3163,7 @@ let private askedContext (guidance: string option) : Prompting.Context =
       Tools = (Yession.Session.AgentTools.registry AgentCapabilities.none).Tools
       TurnActor = Principal.Peer ada
       OwnConnections = []
-      Planning = false }
+      Planning = false; Tasks = Yession.Domain.Tasks.TaskList.empty }
 
 /// The system text of a plan as the model reads it: the stable part, then whatever follows the
 /// cache boundary.
@@ -3271,6 +3271,24 @@ let private promptTests =
             testCase "the core steers decisions to the surface tool" <| fun () ->
                 Expect.stringContains core Prompting.deciding.Text "the deciding section is in the core"
                 Expect.equal AgentTools.ToolName.ShowSurface SurfaceTool.Name "the prompt names the tool as it is registered"
+
+            // The turn's context is where the ids the agent writes come from, so every turn with
+            // a task is shown the list, and a turn with none is shown nothing about it.
+            testCase "a turn is shown its task list with the numbers, and only when it has a task" <| fun () ->
+                Expect.isFalse ((Prompting.plan strategy (askedContext None)).Included |> List.contains "tasks") "an empty list says nothing"
+                let tasks =
+                    Yession.Domain.Tasks.TaskList.apply
+                        [ Yession.Domain.Tasks.TaskOperation.Add
+                            { Yession.Domain.Tasks.TaskAdded.Subject = "Run the tests"
+                              Yession.Domain.Tasks.TaskAdded.ActiveForm = None
+                              Yession.Domain.Tasks.TaskAdded.Description = Some "The whole suite passes."
+                              Yession.Domain.Tasks.TaskAdded.Stage = Yession.Domain.Tasks.TaskStage.Active
+                              Yession.Domain.Tasks.TaskAdded.Place = None } ]
+                        Yession.Domain.Tasks.TaskList.empty
+                    |> expect
+                let plan = Prompting.plan strategy { askedContext None with Tasks = tasks }
+                Expect.stringContains plan.Turn "1. [active] Run the tests" "the task, by its number"
+                Expect.stringContains plan.Turn AgentTools.ToolName.UpdateTasks "and the tool that keeps it"
 
             testCase "a turn person with no connections of their own gets no connections note" <| fun () ->
                 let plan = Prompting.plan strategy (askedContext None)
@@ -3488,7 +3506,7 @@ let private promptTests =
                   History = SessionHistory.none
                   People = Attribution.empty
                   OwnConnections = []
-                  Planning = false }
+                  Planning = false; Tasks = Yession.Domain.Tasks.TaskList.empty }
             let reminds (strategy: PromptStrategy) =
                 (Prompting.forTurn { AgentProfile.defaults with Prompt = strategy } Yession.Domain.Tools.ToolRegistry.empty pack).Turn.Contains "<system-reminder>"
             Expect.equal

@@ -71,6 +71,9 @@ module AgentTools =
         /// older conversation (`Prompting.earlierNote`).
         [<Literal>]
         let ReadConversation = SessionTool.ReadConversation
+        /// Named by the turn's context, which shows the list it keeps (`TaskText`).
+        [<Literal>]
+        let UpdateTasks = "mcp__yession__update_tasks"
         /// Contributed by `app/GitHubPrs.fs`, and named here because plan mode refuses them
         /// (`PlanGate`).
         [<Literal>]
@@ -105,6 +108,114 @@ module AgentTools =
 - Give the plan in your message. Say why the change is necessary, the approach that you recommend, the files that it changes, the code that it uses again and how you will check it. Give one approach, not a list of options.
 - Then end your turn. A person can change the plan in their reply. Change the plan to agree with it.
 - When a person agrees to the plan or tells you to do the work, use {ToolName.ExitPlanMode}. Then do the work."""
+
+    /// The task list as the agent reads it: in the answer of every call to the tool, and in the
+    /// context of every turn. One spelling, so the numbers it shows are the numbers it is
+    /// told to write. A task that is not done shows its description, which is what the agent
+    /// meant by it; a done task shows its subject alone.
+    module TaskText =
+
+        open Yession.Domain.Tasks
+
+        let private line (task: TaskItem) : string =
+            let number = TaskId.value task.Id
+            let detail =
+                match task.Stage, task.Description with
+                | TaskStage.Done, _
+                | _, None -> ""
+                | _, Some description -> "\n   " + description
+            let stage =
+                match task.Stage with
+                | TaskStage.Pending -> "pending"
+                | TaskStage.Active -> "active"
+                | TaskStage.Done -> "done"
+            sprintf "%d. [%s] %s%s" number stage task.Subject detail
+
+        let list (tasks: TaskList) : string =
+            match TaskList.items tasks with
+            | [] -> "The task list is empty."
+            | items ->
+                let progress = TaskList.progress tasks
+                sprintf
+                    "Your task list (%s), %d of %d done, in the order you intend to do the work:\n%s"
+                    ToolName.UpdateTasks
+                    progress.Done
+                    progress.Total
+                    (items |> List.map line |> String.concat "\n")
+
+        /// One operation as the tool takes it. `add`, `update` and `remove` say which it is,
+        /// and exactly one of them is there.
+        let private operation : Decoder<TaskOperation> =
+            let stage =
+                Decode.string
+                |> Decode.andThen (fun word ->
+                    match word with
+                    | "pending" -> Decode.succeed TaskStage.Pending
+                    | "active" -> Decode.succeed TaskStage.Active
+                    | "done" -> Decode.succeed TaskStage.Done
+                    | other -> Decode.fail (sprintf "status is \"%s\". Give \"pending\", \"active\" or \"done\"" other))
+            let place =
+                Decode.oneOf
+                    [ Decode.int |> Decode.map (TaskId >> TaskPlace.After)
+                      Decode.string
+                      |> Decode.andThen (fun word ->
+                          if word = "start" then Decode.succeed TaskPlace.First
+                          else Decode.fail (sprintf "after is \"%s\". Give a task number, or \"start\"" word)) ]
+            Decode.object (fun get ->
+                {| Add = get.Optional.Field "add" Decode.string
+                   Update = get.Optional.Field "update" Decode.int
+                   Remove = get.Optional.Field "remove" Decode.int
+                   Subject = get.Optional.Field "subject" Decode.string
+                   ActiveForm = get.Optional.Field "active_form" Decode.string
+                   Description = get.Optional.Field "description" Decode.string
+                   Stage = get.Optional.Field "status" stage
+                   Place = get.Optional.Field "after" place |})
+            |> Decode.andThen (fun fields ->
+                match fields.Add, fields.Update, fields.Remove with
+                | Some subject, None, None ->
+                    Decode.succeed (
+                        TaskOperation.Add
+                            { TaskAdded.Subject = subject
+                              TaskAdded.ActiveForm = fields.ActiveForm
+                              TaskAdded.Description = fields.Description
+                              TaskAdded.Stage = fields.Stage |> Option.defaultValue TaskStage.Pending
+                              TaskAdded.Place = fields.Place }
+                    )
+                | None, Some id, None ->
+                    Decode.succeed (
+                        TaskOperation.Update
+                            { TaskRevised.Id = TaskId id
+                              TaskRevised.Subject = fields.Subject
+                              TaskRevised.ActiveForm = fields.ActiveForm
+                              TaskRevised.Description = fields.Description
+                              TaskRevised.Stage = fields.Stage
+                              TaskRevised.Place = fields.Place }
+                    )
+                | None, None, Some id -> Decode.succeed (TaskOperation.Remove (TaskId id))
+                | _ -> Decode.fail "give exactly one of add, update or remove")
+
+        /// The operations of one call, or what was wrong with the first one that is not one.
+        let operations (texts: string list) : Result<TaskOperation list, string> =
+            texts
+            |> List.mapi (fun index text ->
+                Decode.fromString operation text |> Result.mapError (sprintf "operation %d: %s" (index + 1)))
+            |> List.fold
+                (fun result next ->
+                    match result, next with
+                    | Ok read, Ok operation -> Ok (read @ [ operation ])
+                    | Error reason, _
+                    | _, Error reason -> Error reason)
+                (Ok [])
+
+        let description : string =
+            $"""Keep your task list for the work in hand. The people here see it as a progress bar and a checklist. They cannot change it. Use it for work of three steps or more. Do not use it for one quick step. Give a batch of operations. The batch applies whole, or nothing changes. The session gives each task a number. The answer and the context of each turn show the list with the numbers. Use those numbers.
+- Exactly one task is active while you work. Mark a task active when you start it.
+- Mark a task done immediately when it is done. Mark it done only when you saw the result. A task whose test fails or whose step is blocked is not done.
+- The list order is the order in which you intend to do the work. When the plan changes, move tasks with `after`, add tasks, and remove tasks that no longer apply.
+- A subject is a short imperative of {TaskList.SubjectLimit} characters or fewer, e.g. "Run the tests". An active_form says the same thing while the task runs, e.g. "Running the tests".
+- A description is one to three plain sentences for a person who did not follow the work: what the task covers and what done looks like. Do not put paths, commands or jargon in it.
+- When a person says that the list is out of date, update it. For new work, remove the old tasks in the batch that adds the new ones.
+Operations: {{"add": "Run the tests", "active_form": "Running the tests", "description": "...", "status": "pending", "after": 2}}, {{"update": 3, "status": "done"}}, {{"update": 5, "after": "start"}}, {{"remove": 4}}. A new task goes at the end unless you give `after`. In an update, give only the fields that change. An empty active_form or description removes it. Only a pending task moves. The list holds {TaskList.TaskLimit} tasks or fewer."""
 
     /// What a command's `description` is, said once. The `description` parameter of
     /// execute_command reads it, and the tool's own description and the system prompt point
@@ -1284,6 +1395,25 @@ module AgentTools =
                           match! capabilities.Planning.Set false with
                           | Ok () -> return Ok (ToolAnswer.text "Plan mode is off. You can change files and pull requests again. Do the work that the plan says.")
                           | Error reason -> return Ok (ToolAnswer.text (sprintf "could not end plan mode: %s" reason))
+                  })
+
+          // The agent's own list, like plan mode: it changes nothing but what the people here
+          // read about the work, so it is not gated. A refusal is `Ok`, as plan mode's is: the
+          // model reads it, with the list as it stands, and corrects the batch.
+          tool
+              ToolName.UpdateTasks
+              TaskText.description
+              (ToolArgs.objects "operations" "the operations, in order. Each is one object with add, update or remove, as the description shows")
+              (fun texts ->
+                  async {
+                      match TaskText.operations texts with
+                      | Error reason ->
+                          return Ok (ToolAnswer.text (sprintf "REFUSED: %s. Nothing changed." reason))
+                      | Ok operations ->
+                          match! capabilities.Tasks.Update operations with
+                          | Ok tasks -> return Ok (ToolAnswer.text (TaskText.list tasks))
+                          | Error (reason, tasks) ->
+                              return Ok (ToolAnswer.text (sprintf "REFUSED: %s. Nothing changed.\n%s" reason (TaskText.list tasks)))
                   })
 
           // The record behind the account (`ConversationRecord`). A turn is sent a summary

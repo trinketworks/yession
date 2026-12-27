@@ -1393,6 +1393,83 @@ let private planningRegistry (initially: bool) =
 
 let private writeCall = call "yession" "write_file" """{"path":"a.txt","content":"x"}"""
 
+/// A registry whose task list starts empty and keeps every batch it accepts, as the session's
+/// log does.
+let private tasksRegistry () =
+    let tasks = ref Yession.Domain.Tasks.TaskList.empty
+    let registry =
+        AgentTools.registry
+            { AgentCapabilities.none with
+                Tasks =
+                  { TaskCapabilities.Update =
+                      fun operations ->
+                          async {
+                              match Yession.Domain.Tasks.TaskList.apply operations tasks.Value with
+                              | Ok next ->
+                                  tasks.Value <- next
+                                  return Ok next
+                              | Error reason -> return Error (reason, tasks.Value)
+                          } } }
+    registry, tasks
+
+let private updateTasks (registry: ToolRegistry) (operations: string) =
+    async {
+        match! registry.Invoke (call "yession" "mcp__yession__update_tasks" (sprintf """{"operations":%s}""" operations)) with
+        | Ok answer -> return answer.Text
+        | Error e -> return failwith e
+    }
+
+let private taskTests =
+    testList "the task list tool" [
+
+        testCaseAsync "a batch adds, starts and finishes tasks, and the answer numbers them" <|
+            async {
+                let registry, tasks = tasksRegistry ()
+                let! _ =
+                    updateTasks
+                        registry
+                        """[{"add":"Read the code","status":"active"},{"add":"Run the tests","active_form":"Running the tests","description":"The whole suite passes."}]"""
+                let! answer = updateTasks registry """[{"update":1,"status":"done"},{"update":2,"status":"active"}]"""
+                let progress = Yession.Domain.Tasks.TaskList.progress tasks.Value
+                Expect.equal (progress.Done, progress.Total) (1, 2) "one of two done"
+                Expect.stringContains answer "2. [active] Run the tests" "the answer names the task in hand by its number"
+                Expect.stringContains answer "The whole suite passes." "and says what it covers"
+            }
+
+        testCaseAsync "a refused batch changes nothing and shows the list as it stands" <|
+            async {
+                let registry, tasks = tasksRegistry ()
+                let! _ = updateTasks registry """[{"add":"Read the code"}]"""
+                let! answer = updateTasks registry """[{"update":1,"status":"done"},{"remove":9}]"""
+                Expect.stringContains answer "REFUSED" "it says it was refused"
+                Expect.stringContains answer "1. [pending] Read the code" "and shows the list it would have changed"
+                Expect.equal (Yession.Domain.Tasks.TaskList.progress tasks.Value).Done 0 "task 1 is not done"
+            }
+
+        testCaseAsync "an operation that names no verb, or two, is refused before the list is read" <|
+            async {
+                let registry, _ = tasksRegistry ()
+                let! answer = updateTasks registry """[{"add":"a","remove":1}]"""
+                Expect.stringContains answer "exactly one of add, update or remove" "it says what an operation is"
+            }
+
+        test "the turn context and the answer show the list in one form" {
+            let tasks =
+                Yession.Domain.Tasks.TaskList.empty
+                |> Yession.Domain.Tasks.TaskList.apply
+                    [ Yession.Domain.Tasks.TaskOperation.Add
+                        { Yession.Domain.Tasks.TaskAdded.Subject = "Ship it"
+                          Yession.Domain.Tasks.TaskAdded.ActiveForm = None
+                          Yession.Domain.Tasks.TaskAdded.Description = Some "It is on master."
+                          Yession.Domain.Tasks.TaskAdded.Stage = Yession.Domain.Tasks.TaskStage.Done
+                          Yession.Domain.Tasks.TaskAdded.Place = None } ]
+                |> Result.defaultValue Yession.Domain.Tasks.TaskList.empty
+            let text = AgentTools.TaskText.list tasks
+            Expect.stringContains text "1. [done] Ship it" "a done task by its subject"
+            Expect.isFalse (text.Contains "It is on master.") "and without its description"
+        }
+    ]
+
 let private planTests =
     testList "plan mode" [
 
@@ -1644,4 +1721,4 @@ let private conversationTests =
             }
     ]
 
-let tests = testList "Tools" [ registryTests; sessionTests; fileTests; artifactReadTests; editTests; planTests; conversationTests; searchTests; auditTests ]
+let tests = testList "Tools" [ registryTests; sessionTests; fileTests; artifactReadTests; editTests; planTests; taskTests; conversationTests; searchTests; auditTests ]

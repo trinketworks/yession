@@ -810,6 +810,7 @@ let startFull
               // Bound where the log is (`Commands.bindFor`), like the artifacts beside it.
               Tabs = AgentCapabilities.none.Tabs
               Planning = PlanMode.capabilities log
+              Tasks = TaskLists.capabilities log
               Conversation = ConversationRecords.capabilities log
               Tools =
                 { Record = toolUseLogFor turnId

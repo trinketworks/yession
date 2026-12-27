@@ -1748,6 +1748,90 @@ module Events =
         { Encode = fun (p: PlanningChanged) -> Encode.object [ "planning", Encode.bool p.Planning ]
           Decode = Decode.object (fun get -> { PlanningChanged.Planning = get.Required.Field "planning" Decode.bool }) }
 
+    /// A batch as the agent gave it. A place is `"first"` or the id of the task it follows.
+    let private tasksChanged : Codec<Tasks.TasksChanged> =
+        let stage : Codec<Tasks.TaskStage> =
+            { Encode =
+                fun stage ->
+                    Encode.string (
+                        match stage with
+                        | Tasks.TaskStage.Pending -> "pending"
+                        | Tasks.TaskStage.Active -> "active"
+                        | Tasks.TaskStage.Done -> "done"
+                    )
+              Decode =
+                Decode.string
+                |> Decode.andThen (fun word ->
+                    match word with
+                    | "pending" -> Decode.succeed Tasks.TaskStage.Pending
+                    | "active" -> Decode.succeed Tasks.TaskStage.Active
+                    | "done" -> Decode.succeed Tasks.TaskStage.Done
+                    | other -> Decode.fail (sprintf "unknown task stage '%s'" other)) }
+        let taskId : Codec<Tasks.TaskId> =
+            { Encode = fun (Tasks.TaskId id) -> Encode.int id
+              Decode = Decode.int |> Decode.map Tasks.TaskId }
+        let place : Codec<Tasks.TaskPlace> =
+            { Encode =
+                fun place ->
+                    match place with
+                    | Tasks.TaskPlace.First -> Encode.string "first"
+                    | Tasks.TaskPlace.After id -> taskId.Encode id
+              Decode =
+                Decode.oneOf
+                    [ taskId.Decode |> Decode.map Tasks.TaskPlace.After
+                      Decode.string
+                      |> Decode.andThen (fun word ->
+                          if word = "first" then Decode.succeed Tasks.TaskPlace.First
+                          else Decode.fail (sprintf "unknown task place '%s'" word)) ] }
+        let operation : Codec<Tasks.TaskOperation> =
+            { Encode =
+                fun operation ->
+                    match operation with
+                    | Tasks.TaskOperation.Add added ->
+                        Encode.object
+                            [ "op", Encode.string "add"
+                              "subject", Encode.string added.Subject
+                              "activeForm", Encode.option Encode.string added.ActiveForm
+                              "description", Encode.option Encode.string added.Description
+                              "stage", stage.Encode added.Stage
+                              "place", Encode.option place.Encode added.Place ]
+                    | Tasks.TaskOperation.Update revised ->
+                        Encode.object
+                            [ "op", Encode.string "update"
+                              "id", taskId.Encode revised.Id
+                              "subject", Encode.option Encode.string revised.Subject
+                              "activeForm", Encode.option Encode.string revised.ActiveForm
+                              "description", Encode.option Encode.string revised.Description
+                              "stage", Encode.option stage.Encode revised.Stage
+                              "place", Encode.option place.Encode revised.Place ]
+                    | Tasks.TaskOperation.Remove id -> Encode.object [ "op", Encode.string "remove"; "id", taskId.Encode id ]
+              Decode =
+                Decode.field "op" Decode.string
+                |> Decode.andThen (fun op ->
+                    match op with
+                    | "add" ->
+                        Decode.object (fun get ->
+                            Tasks.TaskOperation.Add
+                                { Tasks.TaskAdded.Subject = get.Required.Field "subject" Decode.string
+                                  Tasks.TaskAdded.ActiveForm = get.Optional.Field "activeForm" Decode.string
+                                  Tasks.TaskAdded.Description = get.Optional.Field "description" Decode.string
+                                  Tasks.TaskAdded.Stage = get.Required.Field "stage" stage.Decode
+                                  Tasks.TaskAdded.Place = get.Optional.Field "place" place.Decode })
+                    | "update" ->
+                        Decode.object (fun get ->
+                            Tasks.TaskOperation.Update
+                                { Tasks.TaskRevised.Id = get.Required.Field "id" taskId.Decode
+                                  Tasks.TaskRevised.Subject = get.Optional.Field "subject" Decode.string
+                                  Tasks.TaskRevised.ActiveForm = get.Optional.Field "activeForm" Decode.string
+                                  Tasks.TaskRevised.Description = get.Optional.Field "description" Decode.string
+                                  Tasks.TaskRevised.Stage = get.Optional.Field "stage" stage.Decode
+                                  Tasks.TaskRevised.Place = get.Optional.Field "place" place.Decode })
+                    | "remove" -> Decode.field "id" taskId.Decode |> Decode.map Tasks.TaskOperation.Remove
+                    | other -> Decode.fail (sprintf "unknown task operation '%s'" other)) }
+        { Encode = fun (changed: Tasks.TasksChanged) -> Encode.object [ "operations", changed.Operations |> List.map operation.Encode |> Encode.list ]
+          Decode =
+            Decode.object (fun get -> { Tasks.TasksChanged.Operations = get.Required.Field "operations" (Decode.list operation.Decode) }) }
+
     let private tabClosed : Codec<TabClosed> =
         { Encode = fun (t: TabClosed) -> Encode.object [ "ref", Codec.viewRef.Encode t.Ref ]
           Decode = Decode.object (fun get -> { TabClosed.Ref = get.Required.Field "ref" Codec.viewRef.Decode }) }
@@ -2169,6 +2253,8 @@ module Events =
                     Encode.object [ "type", Encode.string "tabClosed"; "payload", tabClosed.Encode p ]
                 | SessionEvent.PlanningChanged p ->
                     Encode.object [ "type", Encode.string "planningChanged"; "payload", planningChanged.Encode p ]
+                | SessionEvent.TasksChanged p ->
+                    Encode.object [ "type", Encode.string "tasksChanged"; "payload", tasksChanged.Encode p ]
                 | SessionEvent.SurfaceActionTaken p ->
                     Encode.object [ "type", Encode.string "surfaceActionTaken"; "payload", surfaceActionTaken.Encode p ]
                 | SessionEvent.SurfaceDismissed p ->
@@ -2296,6 +2382,7 @@ module Events =
                 | "tabClosed" -> Decode.field "payload" tabClosed.Decode |> Decode.map SessionEvent.TabClosed
                 | "planningChanged" ->
                     Decode.field "payload" planningChanged.Decode |> Decode.map SessionEvent.PlanningChanged
+                | "tasksChanged" -> Decode.field "payload" tasksChanged.Decode |> Decode.map SessionEvent.TasksChanged
                 | "artifactShared" ->
                     Decode.field "payload" artifactShared.Decode |> Decode.map SessionEvent.ArtifactShared
                 | "surfaceActionTaken" ->

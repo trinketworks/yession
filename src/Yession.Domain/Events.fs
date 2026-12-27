@@ -63,6 +63,9 @@ type SessionEvent =
     // Plan mode: the agent's own switch between planning and changing things. It outlives a
     // turn, so a plan discussed over several turns stays a plan until the agent leaves it.
     | PlanningChanged of PlanningChanged
+    // The agent's task list: one batch of operations it made, applied whole (`TaskList`).
+    // Appended only as the agent.
+    | TasksChanged of Tasks.TasksChanged
     // Environment lifecycle (Step 12): environments start lazily — a need is identified
     // (usually by the agent), then the Session starts one through its scoped
     // capability. Every transition is a durable fact.
