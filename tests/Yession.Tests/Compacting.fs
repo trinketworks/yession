@@ -1422,7 +1422,7 @@ let private promptTests =
               History = SessionHistory.none
               People = Attribution.empty
               OwnConnections = []
-              Planning = false }).Turn
+              Planning = false; Tasks = Yession.Domain.Tasks.TaskList.empty }).Turn
     let first : EarlierConversation = { Summary = "ada asked for the migration"; After = None; Through = offset 2L; Kind = SealKind.Final }
     let second : EarlierConversation = { Summary = "the migration ran"; After = Some (offset 2L); Through = offset 4L; Kind = SealKind.Final }
     let alone (account: EarlierConversation) : EarlierPart =

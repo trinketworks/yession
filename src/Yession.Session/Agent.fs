@@ -26,6 +26,32 @@ module PlanMode =
                     return page.Events |> List.map (fun envelope -> envelope.Event) |> Planning.ofEvents
                 } }
 
+/// The task list over the session's log: a batch is applied to the list as the log folds it
+/// at the call, and appended as the agent only when the list accepts it.
+///
+/// The answer is the list folded again after the append, not the list the check made. Two
+/// calls in one turn can be checked against the same list; the fold drops the second if it
+/// no longer applies, and the answer then shows the ids that the log really holds.
+module TaskLists =
+
+    let capabilities (log: EventLog<SessionEvent>) : TaskCapabilities =
+        let read () =
+            async {
+                let! page = log.Read None System.Int32.MaxValue
+                return page.Events |> List.map (fun envelope -> envelope.Event) |> TaskLog.ofEvents
+            }
+        { TaskCapabilities.Update =
+            fun operations ->
+                async {
+                    let! current = read ()
+                    match Tasks.TaskList.apply operations current with
+                    | Error reason -> return Error (reason, current)
+                    | Ok _ ->
+                        let! _ = log.Append ActorRef.Agent (TasksChanged { Tasks.TasksChanged.Operations = operations })
+                        let! folded = read ()
+                        return Ok folded
+                } }
+
 /// The record of the conversation over the session's log: the items as the log has them at
 /// the call, and who is who. Folded at the call, so a turn reads what was said during it too.
 module ConversationRecords =
@@ -126,6 +152,8 @@ module AgentTurn =
         (ownConnectionsOf: Principal -> OwnConnection list)
         // Whether the agent is in plan mode, folded by the caller from the same page.
         (planning: bool)
+        // The agent's task list, folded by the caller from the same page.
+        (tasks: Tasks.TaskList)
         (trigger: TurnTrigger)
         : Async<unit> =
         async {
@@ -193,7 +221,8 @@ module AgentTurn =
                       History = history
                       People = people
                       OwnConnections = ownConnectionsOf turnActor
-                      Planning = planning }
+                      Planning = planning
+                      Tasks = tasks }
                 do!
                     append (
                         AgentContextBuilt

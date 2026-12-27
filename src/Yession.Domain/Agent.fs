@@ -11,6 +11,7 @@ open Yession.Domain.Terminals
 open Yession.Domain.Tools
 open Yession.Domain.Access
 open Yession.Domain.Repos
+open Yession.Domain.Tasks
 
 /// The agent-turn capability vocabulary (Step 08). The Session runs an agent
 /// turn against the *projection-derived* conversation — never Yjs/draft state — and the
@@ -128,7 +129,11 @@ type AgentContextPack =
       OwnConnections : OwnConnection list
       /// Whether the agent is in plan mode (`Planning.ofEvents`), folded from the same page
       /// as `Conversation`, so the turn that runs in plan mode is told so on every turn.
-      Planning       : bool }
+      Planning       : bool
+      /// The agent's task list (`TaskLog.ofEvents`), folded from the same page as
+      /// `Conversation`. Every turn is shown it with its ids, so a summary of the
+      /// conversation cannot lose what the agent meant to do.
+      Tasks          : TaskList }
 
 /// What a runner streams, in the order it arrives. `Text` is the model speaking. A
 /// `MessageBoundary` is the model having begun its next message — after a tool call, in
@@ -1045,6 +1050,24 @@ module Planning =
                 | _ -> planning)
             false
 
+/// The agent's task list, folded from the log.
+module TaskLog =
+
+    /// One event onto the list. Only an accepted batch is written (`TaskCapabilities`), so
+    /// a batch the list refuses here is one this list never had, and it changes nothing.
+    let applyEvent (list: TaskList) (event: SessionEvent) : TaskList =
+        match event with
+        | SessionEvent.TasksChanged changed -> TaskList.apply changed.Operations list |> Result.defaultValue list
+        | _ -> list
+
+    let ofEvents (events: SessionEvent list) : TaskList = events |> List.fold applyEvent TaskList.empty
+
+/// What a turn may do to its task list: apply a batch. The answer is the list after it, or
+/// why the batch was refused and the list as it stands. It reads the log at the call, so a
+/// change earlier in the same turn holds for the next.
+[<RequireQualifiedAccess>]
+type TaskCapabilities = { Update : TaskOperation list -> Async<Result<TaskList, string * TaskList>> }
+
 /// What a turn may do about plan mode: switch it, and ask whether it is on. Not gated: it
 /// changes nothing but what the agent itself may do next, and the agent alone switches it.
 /// The ask reads the log at the call, so a switch earlier in the same turn holds for the call.
@@ -1104,6 +1127,7 @@ type AgentCapabilities =
       Artifacts : ArtifactCapabilities
       Tabs : TabCapabilities
       Planning : PlanningCapabilities
+      Tasks : TaskCapabilities
       Conversation : ConversationCapabilities
       Queries : QueryCapabilities
       Tools : ToolCapabilities
@@ -1162,6 +1186,7 @@ module AgentCapabilities =
           Planning =
             { PlanningCapabilities.Set = fun _ -> async { return Error "no planning capability" }
               PlanningCapabilities.IsOn = fun () -> async { return false } }
+          Tasks = { TaskCapabilities.Update = fun _ -> async { return Error ("no task capability", TaskList.empty) } }
           Conversation = { ConversationCapabilities.Read = fun () -> async { return Attribution.empty, [] } }
           Queries =
             { Declared = []

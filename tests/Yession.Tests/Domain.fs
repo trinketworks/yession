@@ -632,7 +632,30 @@ let private frameSerializationTests =
                           Content.ContentRef.create "artifacts/b.png/0001-ab12cd" |> expect ]
                       GalleryEdited.Removed = [ Content.ContentRef.create "artifacts/c.png" |> expect ] }
                   SessionEvent.PlanningChanged { Planning = true }
-                  SessionEvent.PlanningChanged { Planning = false } ]
+                  SessionEvent.PlanningChanged { Planning = false }
+                  // Every operation, every stage, and both kinds of place.
+                  SessionEvent.TasksChanged
+                    { Tasks.TasksChanged.Operations =
+                        [ Tasks.TaskOperation.Add
+                            { Tasks.TaskAdded.Subject = "Run the tests"
+                              Tasks.TaskAdded.ActiveForm = Some "Running the tests"
+                              Tasks.TaskAdded.Description = Some "The whole suite passes."
+                              Tasks.TaskAdded.Stage = Tasks.TaskStage.Active
+                              Tasks.TaskAdded.Place = Some Tasks.TaskPlace.First }
+                          Tasks.TaskOperation.Add
+                            { Tasks.TaskAdded.Subject = "Open the pull request"
+                              Tasks.TaskAdded.ActiveForm = None
+                              Tasks.TaskAdded.Description = None
+                              Tasks.TaskAdded.Stage = Tasks.TaskStage.Pending
+                              Tasks.TaskAdded.Place = None }
+                          Tasks.TaskOperation.Update
+                            { Tasks.TaskRevised.Id = Tasks.TaskId 1
+                              Tasks.TaskRevised.Subject = None
+                              Tasks.TaskRevised.ActiveForm = Some ""
+                              Tasks.TaskRevised.Description = None
+                              Tasks.TaskRevised.Stage = Some Tasks.TaskStage.Done
+                              Tasks.TaskRevised.Place = Some (Tasks.TaskPlace.After (Tasks.TaskId 2)) }
+                          Tasks.TaskOperation.Remove (Tasks.TaskId 2) ] } ]
             for event in everyCase do
                 let env = { sampleEnvelope with Event = event }
                 let roundTripped =
@@ -640,6 +663,85 @@ let private frameSerializationTests =
                     |> Codec.fromString Events.sessionEventEnvelope
                     |> expect
                 Expect.equal roundTripped env "event round-trip"
+
+        testList "the task list" [
+            let add (subject: string) (place: Tasks.TaskPlace option) =
+                Tasks.TaskOperation.Add
+                    { Tasks.TaskAdded.Subject = subject
+                      Tasks.TaskAdded.ActiveForm = None
+                      Tasks.TaskAdded.Description = None
+                      Tasks.TaskAdded.Stage = Tasks.TaskStage.Pending
+                      Tasks.TaskAdded.Place = place }
+            let revise (id: int) =
+                { Tasks.TaskRevised.Id = Tasks.TaskId id
+                  Tasks.TaskRevised.Subject = None
+                  Tasks.TaskRevised.ActiveForm = None
+                  Tasks.TaskRevised.Description = None
+                  Tasks.TaskRevised.Stage = None
+                  Tasks.TaskRevised.Place = None }
+            let stage (id: int) (stage: Tasks.TaskStage) = Tasks.TaskOperation.Update { revise id with Stage = Some stage }
+            let move (id: int) (place: Tasks.TaskPlace) = Tasks.TaskOperation.Update { revise id with Place = Some place }
+            let applied operations list = Tasks.TaskList.apply operations list |> expect
+            let subjects list = Tasks.TaskList.items list |> List.map (fun (task: Tasks.TaskItem) -> task.Subject)
+            let three = Tasks.TaskList.empty |> applied [ add "a" None; add "b" None; add "c" None ]
+
+            testCase "tasks are numbered from 1 in the order they are added, and never again" <| fun () ->
+                let next = three |> applied [ Tasks.TaskOperation.Remove (Tasks.TaskId 3) ] |> applied [ add "d" None ]
+                let ids = Tasks.TaskList.items next |> List.map (fun task -> task.Id)
+                Expect.equal ids [ Tasks.TaskId 1; Tasks.TaskId 2; Tasks.TaskId 4 ] "a removed number is not given again"
+
+            testCase "a place puts a task at the front or after another, and a move keeps its number" <| fun () ->
+                let placed = three |> applied [ add "first" (Some Tasks.TaskPlace.First); move 3 (Tasks.TaskPlace.After (Tasks.TaskId 1)) ]
+                Expect.equal (subjects placed) [ "first"; "a"; "c"; "b" ] "the front, then after task 1"
+                let moved = Tasks.TaskList.items placed |> List.find (fun task -> task.Subject = "c")
+                Expect.equal moved.Id (Tasks.TaskId 3) "moving did not renumber it"
+
+            testCase "a batch applies whole or not at all" <| fun () ->
+                let refused = Tasks.TaskList.apply [ stage 1 Tasks.TaskStage.Done; Tasks.TaskOperation.Remove (Tasks.TaskId 9) ] three
+                Expect.isError refused "an unknown task refuses the batch"
+                Expect.equal (Tasks.TaskList.progress three).Done 0 "and the list it was given is unchanged"
+
+            testCase "one task is active, read after the whole batch" <| fun () ->
+                let started = three |> applied [ stage 1 Tasks.TaskStage.Active ]
+                Expect.isError (Tasks.TaskList.apply [ stage 2 Tasks.TaskStage.Active ] started) "two active tasks are refused"
+                let handedOn = started |> applied [ stage 2 Tasks.TaskStage.Active; stage 1 Tasks.TaskStage.Done ]
+                let progress = Tasks.TaskList.progress handedOn
+                Expect.equal (progress.Done, progress.Total) (1, 3) "one of three done"
+                Expect.equal (progress.Current |> Option.map (fun task -> task.Subject)) (Some "b") "and task 2 in hand"
+
+            testCase "a task that is done or active does not move" <| fun () ->
+                let started = three |> applied [ stage 1 Tasks.TaskStage.Active; stage 2 Tasks.TaskStage.Done ]
+                Expect.isError (Tasks.TaskList.apply [ move 1 Tasks.TaskPlace.First ] started) "the active task stays"
+                Expect.isError (Tasks.TaskList.apply [ move 2 Tasks.TaskPlace.First ] started) "a done task stays"
+                Expect.isError (Tasks.TaskList.apply [ move 3 (Tasks.TaskPlace.After (Tasks.TaskId 3)) ] started) "not after itself"
+
+            testCase "a subject is short, and the list holds twenty tasks" <| fun () ->
+                Expect.isError (Tasks.TaskList.apply [ add "   " None ] Tasks.TaskList.empty) "a blank subject"
+                Expect.isError (Tasks.TaskList.apply [ add (String.replicate 61 "x") None ] Tasks.TaskList.empty) "a long subject"
+                let twenty = Tasks.TaskList.empty |> applied [ for n in 1..20 -> add (string n) None ]
+                Expect.isError (Tasks.TaskList.apply [ add "21" None ] twenty) "a twenty-first task"
+
+            testCase "an update keeps what it does not name, and an empty text takes one away" <| fun () ->
+                let described =
+                    three
+                    |> applied [ Tasks.TaskOperation.Update { revise 1 with Description = Some "  What it covers.  "; ActiveForm = Some "Doing a" } ]
+                let task = Tasks.TaskList.items described |> List.head
+                Expect.equal (task.Subject, task.Description) ("a", Some "What it covers.") "the subject kept, the description trimmed"
+                let cleared = described |> applied [ Tasks.TaskOperation.Update { revise 1 with Description = Some "" } ]
+                let task = Tasks.TaskList.items cleared |> List.head
+                Expect.equal (task.Description, task.ActiveForm) (None, Some "Doing a") "only the description went"
+
+            testCase "the log folds only the batches it holds, and a batch it would refuse changes nothing" <| fun () ->
+                let changed operations = SessionEvent.TasksChanged { Tasks.TasksChanged.Operations = operations }
+                let folded =
+                    TaskLog.ofEvents
+                        [ changed [ add "a" None; add "b" None ]
+                          SessionEvent.PlanningChanged { Planning = true }
+                          changed [ Tasks.TaskOperation.Remove (Tasks.TaskId 7) ]
+                          changed [ stage 2 Tasks.TaskStage.Done ] ]
+                Expect.equal (subjects folded) [ "a"; "b" ] "both tasks"
+                Expect.equal (Tasks.TaskList.progress folded).Done 1 "and task 2 done"
+        ]
 
         testCase "a gallery keeps its items in the order they went in, once each" <| fun () ->
             let item (name: string) = Content.ContentRef.create ("artifacts/" + name) |> expect
