@@ -109,7 +109,7 @@
   --spacing-band-phone: calc(var(--spacing-band) + var(--spacing-band-foot));  /* the band on a phone: the row, the foot and the hairline */
   --spacing-rail: 2rem;        /* the rail every line of text in a column starts on; marks hang in the gutter to its left */
   --spacing-id-drop: calc(0.25rem + var(--text-code-sm--line-height) / 2 - 1px);  /* the session id's ink centre under the title's line box, on a phone, where the id hangs under the title: `Style.titleId`'s mt-1, half its line, and the 1px the id's capitals and digits centre above the line's middle (measured) — `Style.navReopenMark` lands on it */
-  --spacing-side: 280px;    /* the sidebar column */
+  --spacing-side: 320px;    /* the sidebar column: room for a task's subject of 60 characters in two lines */
   --spacing-term: 420px;    /* the terminals column: 80 columns of mono */
   --spacing-touch: 44px;    /* the touch target: what a control grows to on a phone */
   --spacing-bar: 48px;      /* the degraded bar's height on a phone, which the content clears */
@@ -143,4 +143,5 @@
   --animate-line-unfold: line-unfold 200ms ease-out 1;  /* Motion.pace, as a keyframe */
   --animate-arrive: rise 200ms ease-out 1 backwards;  /* the pace again, on `rise`'s distance; a lane waits clear */
   --animate-bar-unfold: bar-unfold 200ms ease-out 1;  /* the pace, as the chat makes room at the same pace */
+  --animate-segment-grow: segment-grow 200ms ease-out 1 backwards;  /* the pace: a task's segment arriving in the bar */
 }

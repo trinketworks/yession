@@ -1377,6 +1377,11 @@ type FoldKey =
     /// A `RowGroup`, folded to one line. Keyed by its kind, because each kind is at most one
     /// per session (the startup), so it needs no id.
     | Group of RowGroup
+    /// One task's description, in the sidebar's checklist. Open is the reader having flipped
+    /// it from how it rests: the task in hand rests open, every other task shut.
+    | TaskDetail of Yession.Domain.Tasks.TaskId
+    /// The finished tasks of the checklist, folded to one "n done" line.
+    | TasksDone
 
 module FoldKey =
 
@@ -1390,6 +1395,8 @@ module FoldKey =
         | FoldKey.Commands (terminal, leader) -> "commands-" + TerminalId.value terminal + "-" + BlockId.value leader
         | FoldKey.Output (terminal, block) -> "output-" + TerminalId.value terminal + "-" + BlockId.value block
         | FoldKey.Group StartupGroup -> "startup"
+        | FoldKey.TaskDetail (Yession.Domain.Tasks.TaskId id) -> sprintf "task-detail-%d" id
+        | FoldKey.TasksDone -> "tasks-done"
 
     /// The fold a drawn row keeps its members under, if it is one: a run by its first member,
     /// which it keeps while members join it, and a card by its turn. A block can sit in
@@ -1802,7 +1809,7 @@ module PaneSplit =
     let chatReadable = 608 + 2 * 32
 
     /// The sidebar's width on a desktop (`--spacing-side`), while it is beside the chat.
-    let side = 280
+    let side = 320
 
     /// What the separator says before the browser has measured anything — a server rendering
     /// the shell, or the first paint: the design token's width, and a ceiling the browser's
@@ -2162,6 +2169,16 @@ type ClientModel =
       /// history included: unlike a tab, a gallery is what the log says it is, not a thing
       /// that happened once to a screen.
       Galleries     : Galleries
+      /// The agent's task list (`mcp__yession__update_tasks`), folded from every page,
+      /// history included, as a gallery is.
+      Tasks         : Yession.Domain.Tasks.TaskList
+      /// The tasks a page off the network added after this client had folded its first page:
+      /// the ones that arrived while somebody watched. Only these play an arrival, so a page
+      /// load, a replay or the history under a late joiner draws the list still.
+      TasksArrived  : Set<Yession.Domain.Tasks.TaskId>
+      /// The tasks a page off the network finished, by the same rule: only these spring their
+      /// mark in.
+      TasksFinished : Set<Yession.Domain.Tasks.TaskId>
       /// How many terminals this client has ASKED for and not yet been shown.
       ///
       /// Pressing "new terminal" is a REQUEST, and the only record of it. `OpenTerminal`
@@ -3601,6 +3618,9 @@ module ClientModel =
           Tabs = []
           FileTabs = []
           Galleries = Galleries.empty
+          Tasks = Yession.Domain.Tasks.TaskList.empty
+          TasksArrived = Set.empty
+          TasksFinished = Set.empty
           Opening = 0
           KillPending = None
           Pane = None
@@ -6077,6 +6097,25 @@ module ClientModel =
                 match pane |> Option.bind PaneMode.preview with
                 | Some preview -> filesFor preview.Subject fileTabs
                 | None -> fileTabs
+            let tasks = freshEvents |> List.fold (fun list e -> TaskLog.applyEvent list e.Event) model.Tasks
+            // The tasks this page added and finished, when it is news. Having folded nothing yet
+            // is what tells a page of history from a page of news, as the focus above reads it.
+            let liveTasks =
+                if model.EventConsumer.LastProcessedOffset.IsNone then Set.empty, Set.empty
+                else
+                    let stages list =
+                        Yession.Domain.Tasks.TaskList.items list |> List.map (fun (task: Yession.Domain.Tasks.TaskItem) -> task.Id, task.Stage) |> Map.ofList
+                    let before = stages model.Tasks
+                    let after = stages tasks
+                    let ids (kept: Map<Yession.Domain.Tasks.TaskId, Yession.Domain.Tasks.TaskStage>) = kept |> Map.toList |> List.map fst |> Set.ofList
+                    let added = after |> Map.filter (fun id _ -> not (Map.containsKey id before)) |> ids
+                    let finished =
+                        after
+                        |> Map.filter (fun id stage ->
+                            stage = Yession.Domain.Tasks.TaskStage.Done
+                            && Map.tryFind id before <> Some Yession.Domain.Tasks.TaskStage.Done)
+                        |> ids
+                    added, finished
             { model with
                 Conversation = conversation
                 Launch = launch
@@ -6100,6 +6139,9 @@ module ClientModel =
                             | SessionEvent.GalleryEdited edit -> Galleries.apply edit galleries
                             | _ -> galleries)
                         model.Galleries
+                Tasks = tasks
+                TasksArrived = Set.union model.TasksArrived (fst liveTasks)
+                TasksFinished = Set.union model.TasksFinished (snd liveTasks)
                 Pane = pane
                 Opening = opening
                 // Spent by the close that answers it, in the page that carries it.

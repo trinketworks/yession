@@ -1938,6 +1938,125 @@ module View =
                   <div class="{Style.chapterEntries}">{chapters |> List.map entry}</div>
                 </section>"""
 
+    let private taskKey (Tasks.TaskId id) : string = string id
+
+    let private stageWord (stage: Tasks.TaskStage) : string =
+        match stage with
+        | Tasks.TaskStage.Pending -> "pending"
+        | Tasks.TaskStage.Active -> "active"
+        | Tasks.TaskStage.Done -> "done"
+
+    /// The agent's task list as a bar: one segment per task, in list order, each kept by its
+    /// task's id, so a change is a property of a kept element and its transition runs once.
+    /// A picture of the count beside it, so it is hidden from a screen reader, which hears
+    /// the count.
+    let private taskBar (shape: string) (model: ClientModel) : TemplateResult =
+        let segment (task: Tasks.TaskItem) =
+            let arrived = if Set.contains task.Id model.TasksArrived then Style.taskSegmentArrived else ""
+            html $"""<span class="{Style.cls [ Style.taskSegment task.Stage; arrived ]}" data-task-segment="{stageWord task.Stage}"><span class="{Style.taskSegmentFill task.Stage}"></span></span>"""
+        let segments =
+            Tasks.TaskList.items model.Tasks
+            |> List.map (fun task -> taskKey task.Id, segment task)
+            |> Lit.mapUnique fst snd
+        html $"""<span class="{shape}" aria-hidden="true">{segments}</span>"""
+
+    /// What the agent means to do for the work in hand, and how far it has got: the count,
+    /// the bar, and the checklist. Read-only: the agent keeps it, and a person who finds it
+    /// stale tells the agent. The only presses unfold what a task covers, and the finished
+    /// tasks, which fold to one "n done" line.
+    ///
+    /// The task in hand reads in its active form, and what it covers rests open under it.
+    /// A finished task folds shut into the "n done" line as it finishes, and stays in its
+    /// place in the list, so unfolding the line shows the list in the order it was worked.
+    ///
+    /// Under the status block, which says what the agent is doing now. Absent until the list
+    /// has a task; a finished list stays as the record until the agent starts another.
+    let private tasksSection (dispatch: ClientMsg -> unit) (model: ClientModel) : TemplateResult =
+        match Tasks.TaskList.items model.Tasks with
+        | [] -> Lit.nothing
+        | items ->
+            let progress = Tasks.TaskList.progress model.Tasks
+            let turnRunning = Option.isSome model.Agent.ActiveTurn
+            let doneOpen = Set.contains FoldKey.TasksDone model.OpenFolds
+            let seat (mark: TemplateResult) = html $"""<span class="{Style.taskMarkSeat}">{mark}</span>"""
+            let dot (task: Tasks.TaskItem) =
+                let finished = if Set.contains task.Id model.TasksFinished then Style.taskDotFinished else ""
+                html $"""<span class="{Style.cls [ Style.taskDot task.Stage; finished ]}"></span>"""
+            let mark (task: Tasks.TaskItem) =
+                match task.Stage with
+                | Tasks.TaskStage.Active when turnRunning -> Icon.spin
+                | _ -> dot task
+            let row (task: Tasks.TaskItem) =
+                let key = FoldKey.TaskDetail task.Id
+                let words =
+                    match task.Stage, task.ActiveForm with
+                    | Tasks.TaskStage.Active, Some active -> active
+                    | _ -> task.Subject
+                let line = [ seat (mark task); html $"""<span class="{Style.taskWords}">{words}</span>""" ]
+                match task.Description with
+                | None ->
+                    html $"""<div class="{Style.taskRowStill task.Stage}" data-task="{taskKey task.Id}" data-task-stage="{stageWord task.Stage}" ?data-arrive={Set.contains task.Id model.TasksArrived}>{line}</div>"""
+                | Some description ->
+                    let opened = (task.Stage = Tasks.TaskStage.Active) <> Set.contains key model.OpenFolds
+                    let fold = if opened then Style.Motion.unfolded else Style.Motion.folded
+                    html $"""
+                        <div ?data-arrive={Set.contains task.Id model.TasksArrived}>
+                          <button type="button" class="{Style.taskRow task.Stage}" data-task="{taskKey task.Id}" data-task-stage="{stageWord task.Stage}"
+                                  aria-expanded="{if opened then "true" else "false"}" aria-controls="fold-{FoldKey.value key}"
+                                  @click={Ev(fun _ -> dispatch (ToggleFoldMsg key))}>{line}</button>
+                          <div id="fold-{FoldKey.value key}" class="{Style.cls [ Style.Motion.unfold; fold ]}">
+                            <div class="{Style.Motion.unfoldInner}"><p class="{Style.taskDetail}">{description}</p></div>
+                          </div>
+                        </div>"""
+            let placed (task: Tasks.TaskItem) =
+                match task.Stage with
+                | Tasks.TaskStage.Done ->
+                    let fold = if doneOpen then Style.Motion.unfolded else Style.Motion.folded
+                    html $"""<div class="{Style.cls [ Style.Motion.unfold; fold ]}"><div class="{Style.Motion.unfoldInner}">{row task}</div></div>"""
+                | Tasks.TaskStage.Active
+                | Tasks.TaskStage.Pending -> row task
+            let doneLine =
+                match progress.Done with
+                | 0 -> Lit.nothing
+                | finished ->
+                    let turned = if doneOpen then Style.Motion.turned else ""
+                    let doneDot = seat (html $"""<span class="{Style.taskDot Tasks.TaskStage.Done}"></span>""")
+                    html $"""
+                        <button type="button" class="{Style.taskRow Tasks.TaskStage.Done}" data-tasks-done
+                                aria-expanded="{if doneOpen then "true" else "false"}"
+                                @click={Ev(fun _ -> dispatch (ToggleFoldMsg FoldKey.TasksDone))}>
+                          {doneDot}<span>{sprintf "%d done" finished}</span><span class="{Style.cls [ Style.standingRowGo; Style.Motion.turn; turned ]}">{Icon.right}</span>
+                        </button>"""
+            let rows = items |> List.map (fun task -> taskKey task.Id, placed task) |> Lit.mapUnique fst snd
+            html $"""
+                <section class="{Style.cls [ Style.sideSection; Style.navLane1 ]}" data-tasks>
+                  <div class="{Style.tasksHead}">
+                    <span class="{Style.label}">tasks</span>
+                    <span class="{Style.tasksCount}" data-tasks-count>{sprintf "%d of %d" progress.Done progress.Total}</span>
+                  </div>
+                  {taskBar Style.taskBar model}
+                  <div class="{Style.taskRows}">{doneLine}{rows}</div>
+                </section>"""
+
+    /// The task list's summary in the header, where the sidebar is not: the bar, and on a wide
+    /// screen how far the list has got and what is in hand. It opens the sidebar. It says
+    /// nothing once the list is finished and the agent is idle (`TaskList.owed`).
+    let private taskSummary (dispatch: ClientMsg -> unit) (model: ClientModel) : TemplateResult =
+        if not (Tasks.TaskList.owed (Option.isSome model.Agent.ActiveTurn) model.Tasks) then Lit.nothing
+        else
+            let progress = Tasks.TaskList.progress model.Tasks
+            let count = sprintf "%d/%d" progress.Done progress.Total
+            let words =
+                match progress.Current with
+                | Some task -> sprintf "%s · %s" count (task.ActiveForm |> Option.defaultValue task.Subject)
+                | None -> count
+            html $"""
+                <button type="button" class="{Style.taskSummary}" data-task-summary
+                        aria-label="{sprintf "Show sidebar, tasks %d of %d done" progress.Done progress.Total}"
+                        @click={Ev(fun _ -> dispatch ToggleNavMsg)}>
+                  {taskBar Style.taskBarCompact model}<span class="{Style.taskSummaryWords}">{words}</span>
+                </button>"""
+
     /// The workspace face of the column: identity, sync health, membership, environment, log.
     let private navPane (actions: ViewActions) (dispatch: ClientMsg -> unit) (model: ClientModel) : TemplateResult =
         html $"""
@@ -1948,6 +2067,7 @@ module View =
               </div>
               {connectionSection dispatch model}
               {standingsSection dispatch model}
+              {tasksSection dispatch model}
               {peopleSection actions dispatch model}
               {chaptersSection dispatch model}
               {environmentSection dispatch model}
@@ -2240,6 +2360,7 @@ module View =
                 </div>
                 <span class="{Style.titleId}" data-session-id>{sessionIdText}</span>
               </div>
+              {taskSummary dispatch model}
               <div class="{Style.headerAside}">
                 {contentReopen dispatch model}
               </div>

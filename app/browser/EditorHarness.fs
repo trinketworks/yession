@@ -1369,6 +1369,42 @@ let private shellModelOf (filler: Filler) (fillerItems: int) : ClientModel =
 
 let private shellModel : ClientModel = shellModelOf Lines 16
 
+/// The agent's task list three of seven through the work: three done, one in hand, three to
+/// come, the way a session's list stands in the middle of a change.
+let private tasksModel : ClientModel =
+    let add (subject: string) (activeForm: string) (description: string) =
+        Tasks.TaskOperation.Add
+            { Tasks.TaskAdded.Subject = subject
+              Tasks.TaskAdded.ActiveForm = Some activeForm
+              Tasks.TaskAdded.Description = Some description
+              Tasks.TaskAdded.Stage = Tasks.TaskStage.Pending
+              Tasks.TaskAdded.Place = None }
+    let stage (id: int) (stage: Tasks.TaskStage) =
+        Tasks.TaskOperation.Update
+            { Tasks.TaskRevised.Id = Tasks.TaskId id
+              Tasks.TaskRevised.Subject = None
+              Tasks.TaskRevised.ActiveForm = None
+              Tasks.TaskRevised.Description = None
+              Tasks.TaskRevised.Stage = Some stage
+              Tasks.TaskRevised.Place = None }
+    let tasks =
+        Tasks.TaskList.apply
+            [ add "Read how plan mode reaches the prompt" "Reading how plan mode reaches the prompt" "Find the pattern the task list can copy, from the tool to what each turn is told."
+              add "Add the task list to the domain" "Adding the task list to the domain" "The list, its numbers and its rules, with tests that pin them."
+              add "Give the agent its tool" "Giving the agent its tool" "One call that adds, finishes or moves tasks, and answers with the list."
+              add "Draw the list in the sidebar" "Drawing the list in the sidebar" "A bar and a checklist under the status block. Done when a screenshot at each width reads well."
+              add "Show the bar in the header" "Showing the bar in the header" "Only while the sidebar is shut, and it opens the sidebar."
+              add "Put the bar on the Manager's roster" "Putting the bar on the roster" "Each session's row shows how far its list has got."
+              add "Open the pull requests" "Opening the pull requests" "Three pieces, each green on its own."
+              stage 1 Tasks.TaskStage.Done
+              stage 2 Tasks.TaskStage.Done
+              stage 3 Tasks.TaskStage.Done
+              stage 4 Tasks.TaskStage.Active ]
+            Tasks.TaskList.empty
+    match tasks with
+    | Ok tasks -> { shellModel with Tasks = tasks }
+    | Error reason -> failwith reason
+
 /// The shell with an act whose sentence points at things — a sandbox, a connection — so
 /// the page holds a reference drawn INSIDE a line of words. What a rendered string cannot
 /// say about one is where it sits: a reference is part of the sentence, and only a browser
@@ -2517,6 +2553,18 @@ do
                       Link = SessionLink.Refused ("invalid peer token", Phase.ReadThrough)
                       Manager = Some "https://yession.example" })
           "no-agent", (fun () -> show noAgentModel)
+          // The task list with a turn running over it, so the task in hand turns its mark.
+          "tasks",
+          (fun () ->
+              show tasksModel
+              liveTurn [ 40L; 41L ])
+          // The same with the sidebar toggled: shut on a wide screen, so the header carries the
+          // bar, and open on a phone, where the drawer holds the checklist.
+          "tasks-toggled",
+          (fun () ->
+              show tasksModel
+              liveTurn [ 40L; 41L ]
+              dispatch ToggleNavMsg)
           "agent-thinking",
           (fun () ->
               show shellModel
