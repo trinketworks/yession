@@ -68,13 +68,37 @@ module ControlWire =
                              | Some attention -> Decode.succeed attention
                              | None -> Decode.fail (sprintf "Unknown attention: %s" raw))) }) }
 
+    let private taskGauge : Codec<TaskGauge> =
+        { Encode =
+            fun (g: TaskGauge) ->
+                Encode.object
+                    [ "done", Encode.int g.Done
+                      "total", Encode.int g.Total
+                      "current", Encode.option Encode.string g.Current ]
+          Decode =
+            Decode.object (fun get ->
+                { TaskGauge.Done = get.Required.Field "done" Decode.int
+                  TaskGauge.Total = get.Required.Field "total" Decode.int
+                  TaskGauge.Current = get.Optional.Field "current" Decode.string }) }
+
     /// What a session says about ITSELF, reported child→Manager so the roster can show it:
     /// every standing it holds, the whole set each time, so an empty list clears them.
     /// Metadata like the name and the activity beat. The Manager learns what a status IS —
     /// a word and how loudly to say it — and never what it is about (`Standing`).
-    let sessionStatusReport : Codec<Standing list> =
-        { Encode = fun standings -> Encode.object [ "standings", standings |> List.map standing.Encode |> Encode.list ]
-          Decode = Decode.field "standings" (Decode.list standing.Decode) }
+    ///
+    /// `tasks` is how far the session's task list has got (`TaskGauge`). Optional both ways:
+    /// absent is a session with no gauge to show, and a session from before the field sends
+    /// none, which reads the same.
+    let sessionStatusReport : Codec<StatusReport> =
+        { Encode =
+            fun report ->
+                Encode.object
+                    [ "standings", report.Standings |> List.map standing.Encode |> Encode.list
+                      "tasks", Encode.option taskGauge.Encode report.Tasks ]
+          Decode =
+            Decode.object (fun get ->
+                { StatusReport.Standings = get.Required.Field "standings" (Decode.list standing.Decode)
+                  StatusReport.Tasks = get.Optional.Field "tasks" taskGauge.Decode }) }
 
     /// A JSON object, and nothing else. The decoder refuses an array, a bare value and a `null`.
     let private anObject : Decoder<JsonValue> = Decode.keys |> Decode.andThen (fun _ -> Decode.value)

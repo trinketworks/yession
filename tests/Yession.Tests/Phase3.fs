@@ -652,7 +652,7 @@ let private agentStandingTests =
                 let report : Host.AgentReport =
                     { SignInRequired = fun () -> false
                       Report =
-                        fun standing ->
+                        fun standing _ ->
                             reports.Add standing.Word
                             onReport standing.Word }
                 let runner, release = heldAgent ()

@@ -50,6 +50,9 @@ type SessionView =
       /// standing is about, and it is launch-scoped, so a stopped session never shows a claim
       /// about work it is no longer doing. Empty when there is nothing to say.
       Standings : Standing list
+      /// How far the session's task list has got, as it last said, while it has anything to
+      /// say (`TaskGauge`). Launch-scoped, as the standings are.
+      Tasks : TaskGauge option
       /// What the session last told the hosts of the deployment. The Manager stores the set
       /// and relays it in the registry stream, and does not read the data. Launch-scoped, as
       /// the standings are.
@@ -828,7 +831,7 @@ let createWithUi
     // What each RUNNING launch last said about itself, for the roster. Runtime-only and
     // launch-scoped like `activity`, and for the same reason: a standing describes work in
     // flight, so a session that has stopped must not go on claiming it.
-    let mutable standings : Map<string, Standing list> = Map.empty
+    let mutable standings : Map<string, StatusReport> = Map.empty
     // What each running session announces, by session id. Launch-scoped like the standings.
     let mutable announcements : Map<string, Announcement list> = Map.empty
     // Reaps in flight, so the exit that follows can say why it happened. Cleared on that
@@ -873,7 +876,11 @@ let createWithUi
     let viewOf (record: SessionRecord) : SessionView =
         { Record = record
           Status = statusOf record
-          Standings = Map.tryFind (SessionId.value record.SessionId) standings |> Option.defaultValue []
+          Standings =
+            Map.tryFind (SessionId.value record.SessionId) standings
+            |> Option.map (fun report -> report.Standings)
+            |> Option.defaultValue []
+          Tasks = Map.tryFind (SessionId.value record.SessionId) standings |> Option.bind (fun report -> report.Tasks)
           Announcements = Map.tryFind (SessionId.value record.SessionId) announcements |> Option.defaultValue [] }
 
     let viewsNow () : SessionView list = state.Sessions |> List.map viewOf
@@ -972,16 +979,17 @@ let createWithUi
     // exactly like the two above. Published only when the standings CHANGED — a session
     // repeats itself on every poll tick, and a roster that re-rendered every fifteen seconds
     // per session would be a stream of frames saying nothing.
-    let reportStatus (secret: string) (said: Standing list) : Async<Result<unit, string>> =
+    let reportStatus (secret: string) (said: StatusReport) : Async<Result<unit, string>> =
         async {
             match Map.tryFind secret secretSessions with
             | Some sessionId ->
                 let key = SessionId.value sessionId
-                let next = said |> List.filter (fun s -> s.Word.Trim () <> "")
-                if (Map.tryFind key standings |> Option.defaultValue []) <> next then
+                let next = { said with Standings = said.Standings |> List.filter (fun s -> s.Word.Trim () <> "") }
+                let held = Map.tryFind key standings |> Option.defaultValue { Standings = []; Tasks = None }
+                if held <> next then
                     standings <-
                         match next with
-                        | [] -> Map.remove key standings
+                        | { Standings = []; Tasks = None } -> Map.remove key standings
                         | some -> Map.add key some standings
                     publishSessions ()
                 return Ok ()

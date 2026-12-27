@@ -802,6 +802,10 @@ module Style =
     let recordDetailLines = "grid grid-cols-[2rem_minmax(0,1fr)] items-center gap-y-2 pt-2"
     /// A line's word: the sidebar status block's voice (`person`), in its attention's ink.
     let recordDetailWord = "font-light text-small leading-5 truncate"
+    /// A roster row's name and its task gauge (`taskBarCompact`) on the row's one line: the
+    /// name gives way, the gauge never, so a row keeps its height whatever it says.
+    let recordNameRow = "flex items-center gap-3 min-w-0"
+    let recordNameGrow = "min-w-0"
     /// The verbs, on the name's rail under what the row said: Stop, Start, Archive. Bare
     /// words, the hierarchy's quietest act, in a row a thumb can tell apart. Pulled back by a
     /// verb's own 4px padding, so the first verb's WORD is on the name's rail, and each grown
