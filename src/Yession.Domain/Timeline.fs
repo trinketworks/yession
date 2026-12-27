@@ -256,31 +256,32 @@ module ToolUse =
             | Some ToolCallOk, Some NothingQueued -> Some (CommandDidNotStart use'.Result)
             | Some ToolCallOk, None -> None
 
-/// One DRAWN row of the chat. A row is usually one item; a run of consecutive WORK from one
-/// turn — its tool calls, and the acts it did between them — is one row holding several, so
-/// the chat costs a line per turn rather than a line per call. A burst of commands from one
-/// turn groups the same way, into a task card.
+/// One DRAWN row of the chat. A row is one item, or a group: a stretch of the chat that
+/// reads as one thing, drawn under one fold of its own, so the chat costs a line per turn
+/// rather than a line per call.
 type TimelineRow =
     | RowItem of TimelineItem
-    /// A turn's work, in the order it happened: `TimelineToolUse`s of the turn and the
-    /// agent's act notes among them. Two or more, always — one item is a row of its own.
-    | RowWorkRun of AgentTurnId * TimelineItem list
-    /// One agent burst: consecutive blocks the same turn started, across whichever of the
-    /// agent's terminals they ran in (Plan 20, stage 4). Never one block — a card around a
-    /// single chip is a disclosure over nothing — and never a human's, because grouping is
-    /// for work nobody is hand-driving.
-    | RowTaskCard of AgentTurnId * TimelineItem list
-    /// Rows drawn together under one fold of their own: a stretch of the chat that reads as
-    /// one thing. It holds finished rows, groups included, in order, so the rule that makes
-    /// a group lives in `rows` and nothing at draw time has to rediscover it.
+    /// Rows drawn together under one fold. It holds finished rows, groups included, in
+    /// order, so the rule that makes a group lives in `rows` and nothing at draw time has to
+    /// rediscover it.
     | RowGroup of RowGroup * TimelineRow list
 
 /// What a `RowGroup` is a group OF. One case per kind of stretch; each is a rule in
 /// `TimelineProjection.rows`.
 and RowGroup =
     /// Everything before the first message a person or peer wrote: the session starting, a
-    /// repo added and trusted, the sandbox up. Setup, read once and then skipped.
+    /// repo added and trusted, the sandbox up. Setup, read once and then skipped. Holds any
+    /// rows.
     | StartupGroup
+    /// A turn's work, in the order it happened: `TimelineToolUse`s of the turn, its
+    /// commands, and the agent's act notes among them. Holds items only, two or more,
+    /// always — one item is a row of its own.
+    | WorkRunGroup of AgentTurnId
+    /// One agent burst: consecutive blocks the same turn started, across whichever of the
+    /// agent's terminals they ran in (Plan 20, stage 4). Holds items only. Never one block —
+    /// a card around a single chip is a disclosure over nothing — and never a human's,
+    /// because grouping is for work nobody is hand-driving.
+    | TaskCardGroup of AgentTurnId
 
 /// A run of work, said in one line: "used 2 tools, edited 1 file, wrote 1 file".
 module WorkRun =
@@ -322,36 +323,30 @@ module TimelineRow =
         function
         | RowItem item -> TimelineItem.key item
         | RowGroup (kind, rows) ->
-            "group:" + (match kind with StartupGroup -> "startup") + ":" + (rows |> List.tryHead |> Option.map key |> Option.defaultValue "")
-        | RowWorkRun (turn, items) ->
-            "run:" + (items |> List.tryHead |> Option.map TimelineItem.key |> Option.defaultValue (AgentTurnId.value turn))
-        | RowTaskCard (turn, items) ->
-            "card:" + (items |> List.tryHead |> Option.map TimelineItem.key |> Option.defaultValue (AgentTurnId.value turn))
+            let first fallback = rows |> List.tryHead |> Option.map key |> Option.defaultValue fallback
+            match kind with
+            | StartupGroup -> "group:startup:" + first ""
+            | WorkRunGroup turn -> "run:" + first (AgentTurnId.value turn)
+            | TaskCardGroup turn -> "card:" + first (AgentTurnId.value turn)
 
     let rec offset =
         function
         | RowItem item -> TimelineItem.offset item
         | RowGroup (_, rows) -> rows |> List.tryHead |> Option.map offset |> Option.defaultValue EventOffset.zero
-        | RowWorkRun (_, items)
-        | RowTaskCard (_, items) ->
-            items |> List.tryHead |> Option.map TimelineItem.offset |> Option.defaultValue EventOffset.zero
 
     /// Every item the row draws, in order, through any groups.
     let rec items =
         function
         | RowItem item -> [ item ]
         | RowGroup (_, rows) -> rows |> List.collect items
-        | RowWorkRun (_, members)
-        | RowTaskCard (_, members) -> members
 
     /// The rows from the outermost group down to the row that directly holds an item
     /// `holds` accepts: the folds a reader opens to see it. `None` when no row holds one.
+    /// The last row is the item's own, which has no fold; the groups before it do.
     let rec pathTo (holds: TimelineItem -> bool) (row: TimelineRow) : TimelineRow list option =
         match row with
         | RowGroup (_, rows) -> rows |> List.tryPick (pathTo holds) |> Option.map (fun path -> row :: path)
-        | RowItem _
-        | RowWorkRun _
-        | RowTaskCard _ -> if items row |> List.exists holds then Some [ row ] else None
+        | RowItem item -> if holds item then Some [ row ] else None
 
 /// The terminal side of the timeline, folded from the log. Conversation items are not
 /// folded again here — they are merged in by `items`, from the projection that already has
@@ -716,35 +711,33 @@ module TimelineProjection =
         |> List.fold
             (fun rows item ->
                 match turnOf item, burstOf item, rows with
-                | Some turn, _, RowWorkRun (previous, later) :: rest when previous = turn ->
-                    RowWorkRun (turn, item :: later) :: rest
+                | Some turn, _, RowGroup (WorkRunGroup previous, later) :: rest when previous = turn ->
+                    RowGroup (WorkRunGroup turn, RowItem item :: later) :: rest
                 // The run forms on the SECOND item, like the card: one call from a turn is
                 // its own row, and a run around it would be a fold over a fold.
                 | Some turn, _, RowItem (TimelineToolUse _ as first) :: rest when turnOf first = Some turn ->
-                    RowWorkRun (turn, [ item; first ]) :: rest
+                    RowGroup (WorkRunGroup turn, [ RowItem item; RowItem first ]) :: rest
                 | Some _, _, _ -> RowItem item :: rows
-                | None, _, RowWorkRun (turn, later) :: rest when agentAct item ->
-                    RowWorkRun (turn, item :: later) :: rest
+                | None, _, RowGroup (WorkRunGroup turn, later) :: rest when agentAct item ->
+                    RowGroup (WorkRunGroup turn, RowItem item :: later) :: rest
                 | None, _, RowItem (TimelineToolUse _ as first) :: rest when agentAct item ->
                     match turnOf first with
-                    | Some turn -> RowWorkRun (turn, [ item; first ]) :: rest
+                    | Some turn -> RowGroup (WorkRunGroup turn, [ RowItem item; RowItem first ]) :: rest
                     | None -> RowItem item :: rows
-                | _, Some turn, RowTaskCard (previous, later) :: rest when previous = turn ->
-                    RowTaskCard (turn, item :: later) :: rest
+                | _, Some turn, RowGroup (TaskCardGroup previous, later) :: rest when previous = turn ->
+                    RowGroup (TaskCardGroup turn, RowItem item :: later) :: rest
                 // The card forms on the SECOND command, not the first: one command from a
                 // turn is a chip, and wrapping it in a disclosure would hide the only thing
                 // the row has to say behind a click.
                 | _, Some turn, RowItem first :: rest when burstOf first = Some turn ->
-                    RowTaskCard (turn, [ item; first ]) :: rest
+                    RowGroup (TaskCardGroup turn, [ RowItem item; RowItem first ]) :: rest
                 | _, _, _ -> RowItem item :: rows)
             []
         |> List.rev
         |> List.map (fun row ->
             match row with
-            | RowWorkRun (turn, members) -> RowWorkRun (turn, List.rev members)
-            | RowTaskCard (turn, members) -> RowTaskCard (turn, List.rev members)
-            | RowItem _
-            | RowGroup _ -> row)
+            | RowGroup (kind, members) -> RowGroup (kind, List.rev members)
+            | RowItem _ -> row)
         |> fun built ->
             let membersOf = TimelineRow.items
             // The turn a row is work of, and whether it holds tools and commands. An agent's
@@ -767,7 +760,7 @@ module TimelineProjection =
                 | Some (turn, tool, command), previous :: rest ->
                     match workOf previous with
                     | Some (before, previousTool, previousCommand) when before = turn && (tool || previousTool) && (command || previousCommand) ->
-                        RowWorkRun (turn, membersOf previous @ membersOf row) :: rest
+                        RowGroup (WorkRunGroup turn, (membersOf previous @ membersOf row) |> List.map RowItem) :: rest
                     | _ -> row :: done'
                 | _ -> row :: done'
             built |> List.fold merge [] |> List.rev

@@ -4584,7 +4584,7 @@ module View =
                         blockIn p terminalId blockId |> Option.map (blockChip Style.chatChipCarded terminalId)
                     | TimelineMessage ({ Content = ItemContent.Act act } as note) -> Some (actNoteItem act note)
                     | _ -> None)
-            let key = FoldKey.ofRow (RowWorkRun (turn, items)) |> Option.get
+            let key = FoldKey.ofRow (RowGroup (WorkRunGroup turn, items |> List.map RowItem)) |> Option.get
             let isCommandCall id =
                 toolUseIn p id |> Option.exists (ToolUse.commandCall >> Option.isSome)
             // A failed command stays on the collapsed line, as it does on a task card: the
@@ -4746,10 +4746,11 @@ module View =
                 // somebody decides a screen should show it.
                 | RowItem (TimelineThought _) -> None
                 // Drawn by `chat`, around the rows it holds, each of which is drawn from its own
-                // props: a group has no props of its own to read.
-                | RowGroup _ -> None
-                | RowWorkRun (turn, items) -> Some (Some ActorRef.Agent, fun () -> workRun turn items)
-                | RowTaskCard (turn, items) ->
+                // props: a group of rows has no props of its own to read.
+                | RowGroup (StartupGroup, _) -> None
+                | RowGroup (WorkRunGroup turn, _) -> Some (Some ActorRef.Agent, fun () -> workRun turn (TimelineRow.items p.Row))
+                | RowGroup (TaskCardGroup turn, _) ->
+                    let items = TimelineRow.items p.Row
                     let lines =
                         items
                         |> List.choose (function
@@ -4936,13 +4937,13 @@ module View =
             rows
             |> List.collect (fun row ->
                 match row with
-                | RowGroup (kind, inner) ->
+                | RowGroup (StartupGroup, inner) ->
                     match entriesOf inner with
                     | [] -> []
-                    | drawnInside -> [ None, TimelineRow.key row, groupFold kind drawnInside ]
+                    | drawnInside -> [ None, TimelineRow.key row, startupFold drawnInside ]
+                // A group of items draws itself, from its own props (`timelineEntry`).
                 | RowItem _
-                | RowWorkRun _
-                | RowTaskCard _ ->
+                | RowGroup _ ->
                     let rule =
                         match row with
                         | RowItem (TimelineMessage item) when Set.contains item.MessageId chapterOpenings ->
@@ -4952,15 +4953,13 @@ module View =
                     @ (entryOf row
                        |> Option.map (fun (actor, rendered) -> actor, TimelineRow.key row, rendered)
                        |> Option.toList))
-        and groupFold (kind: RowGroup) (inside: (ActorRef option * string * TemplateResult) list) : TemplateResult =
+        and startupFold (inside: (ActorRef option * string * TemplateResult) list) : TemplateResult =
             let actors = inside |> List.choose (fun (actor, _, _) -> actor) |> List.distinct
-            let key = FoldKey.Group kind
+            let key = FoldKey.Startup
             let opened = Set.contains key model.OpenFolds
             let faces = actors |> List.map (Entity.actorPicture people Style.avatarSm)
             let names = actors |> List.map (Entity.actorName people) |> String.concat ", "
-            let said =
-                match kind with
-                | StartupGroup -> Dom.Text.startedSession
+            let said = Dom.Text.startedSession
             let header =
                 foldClickRowAt dispatch key (fun _ -> true)
                     [ foldArrowAt opened key Icon.rights Dom.Text.details
