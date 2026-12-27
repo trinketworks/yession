@@ -439,7 +439,9 @@ let private answerTests =
             Expect.isTrue (ClientModel.launchOffered failed) "still offered over its own failure"
             let html = render failed
             Expect.stringContains html "data-repo-picker=\"choosing\"" "drawn"
-            Expect.stringContains (Support.readable html) "could not clone repo" "beside the timeline's own account of it"
+            // The timeline's account sits in the startup fold, which draws shut: its header
+            // carries the failure.
+            Expect.stringContains (Support.readable html) "failed" "beside the timeline, on the startup's header"
     ]
 
 /// What one message asks of the session, on a client in the given state.

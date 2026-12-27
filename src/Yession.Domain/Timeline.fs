@@ -766,18 +766,19 @@ module TimelineProjection =
             built |> List.fold merge [] |> List.rev
         // The startup: whatever happened before a person or peer first spoke. It is setup,
         // read once and then skipped, so it is one group rather than a screenful above the
-        // conversation. With nobody having spoken yet there is no "before", so nothing
-        // groups: a session still starting up shows its news until someone speaks.
+        // conversation. With nobody having spoken, the whole timeline is the startup so far:
+        // it is grouped from its first row, so it does not collapse under a reader when the
+        // first message lands. The group's key is its first row's, which does not change.
         |> fun drawn ->
             let spoken =
                 function
                 | RowItem (TimelineMessage { Content = ItemContent.Message _; Author = (UserRef _ | PeerRef _) }) -> true
                 | _ -> false
-            match List.tryFindIndex spoken drawn with
-            | Some at when at > 0 ->
+            let at = List.tryFindIndex spoken drawn |> Option.defaultValue (List.length drawn)
+            if at = 0 then drawn
+            else
                 let before, after = List.splitAt at drawn
                 RowGroup (StartupGroup, before) :: after
-            | _ -> drawn
 
     /// The one place that answers "is this timeline item a task the session is doing RIGHT
     /// NOW, and how is it going" — so a task view (a live queue, a running count) is a FILTER

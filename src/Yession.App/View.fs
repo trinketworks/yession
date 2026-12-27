@@ -3828,6 +3828,31 @@ module View =
     let private toolUseIn (p: EntryProps) (id: ToolUseId) : ToolUse option =
         p.Uses |> List.tryFind (fun u -> u.ToolUseId = id)
 
+    let private isCommandCallIn (p: EntryProps) (id: ToolUseId) : bool =
+        toolUseIn p id |> Option.exists (ToolUse.commandCall >> Option.isSome)
+
+    /// How many of these items are commands that failed: a block that ended failed, or a
+    /// call that never started. A shut fold hides rows, never the red, so a header shows it.
+    let private failedIn (p: EntryProps) (items: TimelineItem list) : int =
+        items
+        |> List.sumBy (fun item ->
+            match item with
+            | TimelineBlock (_, terminalId, blockId) ->
+                match blockIn p terminalId blockId with
+                | Some block when TaskCard.stateOf block.Status = TaskFailed -> 1
+                | _ -> 0
+            | TimelineToolUse (_, id) ->
+                match toolUseIn p id |> Option.bind ToolUse.commandCall with
+                | Some (CommandDidNotStart _) -> 1
+                | _ -> 0
+            | TimelineMessage { Content = ItemContent.Act _; Status = Failed } -> 1
+            | _ -> 0)
+
+    let private failedMark (count: int) =
+        if count = 0 then Lit.nothing
+        else
+            html $"""<span class="{Style.chatTaskCounts}"><span class="{Style.statusErr}">{Icon.crossSm} {count}<span class="{Style.srOnly}"> {Dom.Text.failed}</span></span></span>"""
+
     /// The props of one row, read off the model (`EntryProps`).
     let private entryProps
         (model: ClientModel)
@@ -4706,27 +4731,9 @@ module View =
                     | TimelineMessage ({ Content = ItemContent.Act act } as note) -> Some (actNoteItem act note)
                     | _ -> None)
             let key = FoldKey.ofRow (RowGroup (WorkRunGroup turn, items |> List.map RowItem)) |> Option.get
-            let isCommandCall id =
-                toolUseIn p id |> Option.exists (ToolUse.commandCall >> Option.isSome)
-            // A failed command stays on the collapsed line, as it does on a task card: the
-            // fold hides the rows, never the red.
-            let failedCount =
-                items
-                |> List.sumBy (fun item ->
-                    match item with
-                    | TimelineBlock (_, terminalId, blockId) ->
-                        match blockIn p terminalId blockId with
-                        | Some block when TaskCard.stateOf block.Status = TaskFailed -> 1
-                        | _ -> 0
-                    | TimelineToolUse (_, id) ->
-                        match toolUseIn p id |> Option.bind ToolUse.commandCall with
-                        | Some (CommandDidNotStart _) -> 1
-                        | _ -> 0
-                    | _ -> 0)
-            let failed =
-                if failedCount = 0 then Lit.nothing
-                else
-                    html $"""<span class="{Style.chatTaskCounts}"><span class="{Style.statusErr}">{Icon.crossSm} {failedCount}<span class="{Style.srOnly}"> {Dom.Text.failed}</span></span></span>"""
+            let isCommandCall = isCommandCallIn p
+            // A failed command stays on the collapsed line, as it does on a task card.
+            let failed = failedMark (failedIn p items)
             let arrow = foldArrow key Icon.rights Dom.Text.details
             let body = foldBodyWide key Style.chatToolRunInner entries
             let header =
@@ -5061,7 +5068,7 @@ module View =
                 | RowGroup (StartupGroup, inner) ->
                     match entriesOf inner with
                     | [] -> []
-                    | drawnInside -> [ None, TimelineRow.key row, startupFold drawnInside ]
+                    | drawnInside -> [ None, TimelineRow.key row, startupFold inner drawnInside ]
                 // A group of items draws itself, from its own props (`timelineEntry`).
                 | RowItem _
                 | RowGroup _ ->
@@ -5074,13 +5081,20 @@ module View =
                     @ (entryOf row
                        |> Option.map (fun (actor, rendered) -> actor, TimelineRow.key row, rendered)
                        |> Option.toList))
-        and startupFold (inside: (ActorRef option * string * TemplateResult) list) : TemplateResult =
+        and startupFold (rows: TimelineRow list) (inside: (ActorRef option * string * TemplateResult) list) : TemplateResult =
             let actors = inside |> List.choose (fun (actor, _, _) -> actor) |> List.distinct
             let key = FoldKey.Startup
             let opened = Set.contains key model.OpenFolds
             let faces = actors |> List.map (Entity.actorPicture people Style.avatarSm)
             let names = actors |> List.map (Entity.actorName people) |> String.concat ", "
-            let said = Dom.Text.startedSession
+            // What the stretch held, counted like a work run, so a reader watching a session
+            // start sees "ran 2 commands" grow on a line that stays shut, and a failure in it
+            // stays red on that line.
+            let items = rows |> List.collect TimelineRow.items
+            let p = entryProps model people drawing chapterOpenings pendingActs (RowGroup (StartupGroup, rows))
+            let held = WorkRun.summary (isCommandCallIn p) items
+            let said = if held = "" then Dom.Text.startedSession else Dom.Text.startedSession + ", " + held
+            let failed = failedMark (failedIn p items)
             let header =
                 foldClickRowAt dispatch key (fun _ -> true)
                     [ foldArrowAt opened key Icon.rights Dom.Text.details
@@ -5089,6 +5103,7 @@ module View =
                           <span class="{Style.startupMarks}">{faces}</span>
                           <span class="{Style.startupNames}">{names}</span>
                           <span class="{Style.startupEvent}">{said}</span>
+                          {failed}
                         </span>""" ]
             let body = foldBodyAt (fun o -> if o then Style.foldBodyWideOpen else Style.foldBodyWideShut) opened key Style.chatToolRunInner (grouped inside |> List.map (fun (_, group) -> group))
             html $"""
