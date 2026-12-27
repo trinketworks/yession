@@ -81,6 +81,7 @@ type TaskOperation =
 type TasksChanged = { Operations : TaskOperation list }
 
 /// How far the list has got, which is all a summary of it shows.
+[<RequireQualifiedAccess>]
 type TaskProgress =
     { Done : int
       Total : int
@@ -113,7 +114,7 @@ module TaskList =
     let isEmpty (list: TaskList) : bool = List.isEmpty list.Items
 
     let progress (list: TaskList) : TaskProgress =
-        { Done = list.Items |> List.filter (fun task -> task.Stage = TaskStage.Done) |> List.length
+        { TaskProgress.Done = list.Items |> List.filter (fun task -> task.Stage = TaskStage.Done) |> List.length
           Total = List.length list.Items
           Current = list.Items |> List.tryFind (fun task -> task.Stage = TaskStage.Active) }
 

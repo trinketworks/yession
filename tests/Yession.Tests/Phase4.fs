@@ -891,7 +891,7 @@ let private uiRenderTests =
         testCase "a session's standings cross the control channel as they were said" <| fun () ->
             let said : Yession.Domain.Standings.StatusReport =
                 { Standings = [ stalled; working ]
-                  Tasks = Some { Done = 3; Total = 7; Current = Some "Running the tests" } }
+                  Tasks = Some { Yession.Domain.Standings.TaskGauge.Done = 3; Total = 7; Current = Some "Running the tests" } }
             Expect.equal
                 (ControlWire.toString ControlWire.sessionStatusReport said
                  |> ControlWire.fromString ControlWire.sessionStatusReport)
@@ -915,7 +915,7 @@ let private uiRenderTests =
         // A gauge describes work in flight, as a standing does: a stopped session's row draws
         // none, whatever it last said.
         testCase "a running session's row shows how far its task list has got, and a stopped one's does not" <| fun () ->
-            let gauge : Yession.Domain.Standings.TaskGauge = { Done = 3; Total = 7; Current = Some "Running the tests" }
+            let gauge : Yession.Domain.Standings.TaskGauge = { Yession.Domain.Standings.TaskGauge.Done = 3; Total = 7; Current = Some "Running the tests" }
             let row status =
                 ManagerUi.sessionRow { Record = uiRecord; Status = status; Standings = []; Tasks = Some gauge; Announcements = [] }
             let running = row (ProcessManager.Running (8199, 42, None))

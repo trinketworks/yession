@@ -91,6 +91,7 @@ module Standing =
 /// and the words of the task in hand. Not a `Standing`, because progress does not rank how
 /// much a session wants a person. The listener learns to draw progress and never what the
 /// work is.
+[<RequireQualifiedAccess>]
 type TaskGauge =
     { Done : int
       Total : int
@@ -105,7 +106,7 @@ module TaskGauge =
         if Yession.Domain.Tasks.TaskList.owed turnRunning list then
             let progress = Yession.Domain.Tasks.TaskList.progress list
             Some
-                { Done = progress.Done
+                { TaskGauge.Done = progress.Done
                   Total = progress.Total
                   Current = progress.Current |> Option.map (fun task -> task.ActiveForm |> Option.defaultValue task.Subject) }
         else None
