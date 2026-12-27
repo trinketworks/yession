@@ -1237,7 +1237,7 @@ let private trayRunningTests =
                          at 7L 6.0 (started terminalA "2" agentForAda "make test" 1)
                          at 8L 7.0 (sent "3" "hello") ])
             let revealed = model |> Support.step (MoveMsg (DomMove.RevealCommand (terminalA, block "2")))
-            Expect.isTrue (Set.contains (FoldKey.Group StartupGroup) revealed.OpenFolds) "the startup opens"
+            Expect.isTrue (Set.contains (FoldKey.Startup) revealed.OpenFolds) "the startup opens"
             Expect.isTrue (Set.contains (FoldKey.Task turnId) revealed.OpenFolds) "and the card inside it"
     ]
 
@@ -2757,9 +2757,9 @@ let private drawn (events: EventEnvelope<SessionEvent> list) : string list =
     let rec show =
         function
         | RowItem item -> [ List.head (shapes [ item ]) ]
-        | RowWorkRun (t, items) -> [ sprintf "run:%s:%d" (AgentTurnId.value t) (List.length items) ]
-        | RowTaskCard (t, items) -> [ sprintf "card:%s:%d" (AgentTurnId.value t) (List.length items) ]
-        | RowGroup (_, rows) -> List.collect show rows
+        | RowGroup (WorkRunGroup t, items) -> [ sprintf "run:%s:%d" (AgentTurnId.value t) (List.length items) ]
+        | RowGroup (TaskCardGroup t, items) -> [ sprintf "card:%s:%d" (AgentTurnId.value t) (List.length items) ]
+        | RowGroup (StartupGroup, rows) -> List.collect show rows
     TimelineProjection.rows conversation timeline |> List.collect show
 
 let private startupTests =
@@ -2801,7 +2801,7 @@ let private startupTests =
                      @ [ at 5L 4.0 (AgentTurnStarted { AgentTurnId = turn "a"; Cause = TurnCause.TriggeredBy (message "1") })
                          at 6L 5.0 (started terminalA "1" agentForAda "make" 1)
                          at 7L 6.0 (sent "3" "hello") ])
-            let key = FoldKey.Group StartupGroup
+            let key = FoldKey.Startup
             Expect.stringContains (Support.render model) "data-chat-startup" "the startup is drawn"
             Expect.isFalse (Set.contains key model.OpenFolds) "and it starts shut"
             Expect.stringContains (Support.behindFold key model) "make" "opened, it draws the command it holds"
@@ -2992,7 +2992,8 @@ let private toolTests =
             let conversation, _ = ConversationProjection.applyEvents None events ConversationProjection.empty
             let timeline, _ = TimelineProjection.applyEvents None events TimelineProjection.empty
             match TimelineProjection.rows conversation timeline with
-            | [ RowWorkRun (_, items) ] ->
+            | [ RowGroup (WorkRunGroup _, _) as run ] ->
+                let items = TimelineRow.items run
                 Expect.equal (WorkRun.summary (fun _ -> false) items) "used 3 tools, wrote 1 file, edited 1 file" "counted by kind, each where it first appeared"
                 Expect.equal (WorkRun.summary (fun _ -> false) (List.truncate 2 items)) "used 1 tool, wrote 1 file" "and singular when it is one"
             | rows -> failwithf "expected one run, got %A" rows
@@ -5149,7 +5150,8 @@ let private cardTests =
             let conversation, _ = ConversationProjection.applyEvents None events ConversationProjection.empty
             let timeline, _ = TimelineProjection.applyEvents None events TimelineProjection.empty
             match TimelineProjection.rows conversation timeline with
-            | [ RowWorkRun (_, items) ] ->
+            | [ RowGroup (WorkRunGroup _, _) as run ] ->
+                let items = TimelineRow.items run
                 Expect.equal (WorkRun.summary (fun _ -> false) items) "used 4 tools, ran 1 command" "the command is counted as one"
             | rows -> failwithf "expected one run, got %A" rows
 
@@ -5235,7 +5237,7 @@ let private cardTests =
             let conversation, _ = ConversationProjection.applyEvents None events ConversationProjection.empty
             let timeline, _ = TimelineProjection.applyEvents None events TimelineProjection.empty
             match TimelineProjection.rows conversation timeline with
-            | RowGroup (StartupGroup, (RowTaskCard _ as card) :: _) :: _ ->
+            | RowGroup (StartupGroup, (RowGroup (TaskCardGroup _, _) as card) :: _) :: _ ->
                 Expect.equal (EventOffset.value (TimelineRow.offset card)) 3L "the offset of the first command"
             | other -> failwithf "expected the card first, got %A" other
 

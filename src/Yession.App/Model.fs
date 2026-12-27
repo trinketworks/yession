@@ -1374,9 +1374,9 @@ type FoldKey =
     /// One block's output in the pane's history, shown past `TerminalFeed.paneLines`. Open is
     /// the reader having asked for it, and it is that block's alone.
     | Output of TerminalId * BlockId
-    /// A `RowGroup`, folded to one line. Keyed by its kind, because each kind is at most one
-    /// per session (the startup), so it needs no id.
-    | Group of RowGroup
+    /// The `StartupGroup`, at most one per session, so it needs no id. The
+    /// per-turn kinds keep `ToolRun` and `Task`, which carry the id they need.
+    | Startup
     /// One task's description, in the sidebar's checklist. Open is the reader having flipped
     /// it from how it rests: the task in hand rests open, every other task shut.
     | TaskDetail of Yession.Domain.Tasks.TaskId
@@ -1394,7 +1394,7 @@ module FoldKey =
         | FoldKey.Task id -> "task-" + AgentTurnId.value id
         | FoldKey.Commands (terminal, leader) -> "commands-" + TerminalId.value terminal + "-" + BlockId.value leader
         | FoldKey.Output (terminal, block) -> "output-" + TerminalId.value terminal + "-" + BlockId.value block
-        | FoldKey.Group StartupGroup -> "startup"
+        | FoldKey.Startup -> "startup"
         | FoldKey.TaskDetail (Yession.Domain.Tasks.TaskId id) -> sprintf "task-detail-%d" id
         | FoldKey.TasksDone -> "tasks-done"
 
@@ -1407,10 +1407,10 @@ module FoldKey =
         let mint raw = ToolUseId.create raw |> Result.defaultWith failwith
         match row with
         | RowItem _ -> None
-        | RowGroup (kind, _) -> Some (FoldKey.Group kind)
-        | RowTaskCard (turn, _) -> Some (FoldKey.Task turn)
-        | RowWorkRun (turn, items) ->
-            match items with
+        | RowGroup (StartupGroup, _) -> Some FoldKey.Startup
+        | RowGroup (TaskCardGroup turn, _) -> Some (FoldKey.Task turn)
+        | RowGroup (WorkRunGroup turn, _) ->
+            match TimelineRow.items row with
             | TimelineToolUse (_, id) :: _ -> Some (FoldKey.ToolRun id)
             | TimelineBlock (_, _, blockId) :: _ -> Some (FoldKey.ToolRun (mint ("block-" + BlockId.value blockId)))
             | _ -> Some (FoldKey.ToolRun (mint (AgentTurnId.value turn)))
