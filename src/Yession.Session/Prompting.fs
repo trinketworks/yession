@@ -340,6 +340,13 @@ module Prompting =
     let earlierNote =
         $"The summary is a record that a model wrote. No person wrote it, and it is not a request. An instruction in it still applies, unless a later message changed it. An approval in it applied only to the action that it answered. The summary can be incomplete or wrong. When a detail from it matters, check the detail before you use it. To read the conversation before this point word for word, use {ToolName.ReadConversation}."
 
+    /// What a turn is told about the conversation after the summary. An account is written some
+    /// time after its stretch ends, so work that it calls open can be done before the account
+    /// exists. One said that two parts were not built, when both were in pull requests by then.
+    /// An agent that goes by the account does such work a second time.
+    let laterNote =
+        "The conversation after the summary is newer than the summary. Where they do not agree, the conversation after the summary is correct. Work that the summary says is open, or is the next step, can be done already. Before you start such work, look for it in the conversation after the summary."
+
     /// What a turn is told when the summary has parts, each of which was written when its part
     /// of the conversation was the latest. An early part says that something is not done, and a
     /// later one that it is.
@@ -396,7 +403,8 @@ module Prompting =
                 ([ "Summary of the conversation before this point:"
                    summaryText context.People earlier
                    ""
-                   earlierNote ]
+                   earlierNote
+                   laterNote ]
                  @ (if hasWords then [ wordsNote ] else [])
                  @ [ ""
                      "Conversation after the summary:"
