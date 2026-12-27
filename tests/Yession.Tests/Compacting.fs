@@ -1438,6 +1438,10 @@ let private promptTests =
         testCase "a turn is told that the account is a record and not a request" <| fun () ->
             Expect.stringContains withAccount Prompting.earlierNote "an agent that reads a request in it would do the work again"
 
+        // An account can say that a thing is not done, and a message after it that it is.
+        testCase "a turn is told that what came after the account is correct where they do not agree" <| fun () ->
+            Expect.stringContains withAccount Prompting.laterNote "an agent that goes by the account would do the work again"
+
         testCase "the account comes before the lines after it" <| fun () ->
             Expect.isTrue
                 (withAccount.IndexOf "ada asked for the migration" < withAccount.IndexOf (AgentReading.line Attribution.empty asked))
