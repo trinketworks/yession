@@ -731,6 +731,13 @@ let private frameSerializationTests =
                 let task = Tasks.TaskList.items cleared |> List.head
                 Expect.equal (task.Description, task.ActiveForm) (None, Some "Doing a") "only the description went"
 
+            testCase "a summary is owed while a task is unfinished or a turn runs, and not for a finished list at rest" <| fun () ->
+                Expect.isFalse (Tasks.TaskList.owed true Tasks.TaskList.empty) "an empty list says nothing"
+                Expect.isTrue (Tasks.TaskList.owed false three) "an unfinished list is owed"
+                let finished = three |> applied [ stage 1 Tasks.TaskStage.Done; stage 2 Tasks.TaskStage.Done; stage 3 Tasks.TaskStage.Done ]
+                Expect.isTrue (Tasks.TaskList.owed true finished) "a finished list under a running turn is owed"
+                Expect.isFalse (Tasks.TaskList.owed false finished) "a finished list at rest is a record"
+
             testCase "the log folds only the batches it holds, and a batch it would refuse changes nothing" <| fun () ->
                 let changed operations = SessionEvent.TasksChanged { Tasks.TasksChanged.Operations = operations }
                 let folded =

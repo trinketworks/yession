@@ -1430,7 +1430,7 @@ module Style =
     /// transition it cancels (as `draftCommitBase` does, for the same reason).
     let private reduceColumnMotion = "wide:motion-reduce:transition-none phone:motion-reduce:transition-none"
 
-    /// The 280px column. It holds TWO faces — the workspace nav and settings (`navPane` /
+    /// The 320px column. It holds TWO faces — the workspace nav and settings (`navPane` /
     /// `settingsPane`) — because settings is a place you go, not a thing that covers what you
     /// were reading. Collapsing on desktop animates the column's width shut; on mobile the
     /// column is an off-canvas drawer that slides over the conversation.
@@ -1607,6 +1607,72 @@ module Style =
     /// Its mark, the same dot the rule in the timeline wears, so one chapter looks like one
     /// thing in both places.
     let chapterEntryDot = "w-1.5 h-1.5 rounded-full bg-ink-faint shrink-0 self-center"
+
+    // --- The agent's task list (`View.tasksSection`, `View.taskSummary`) ----------------
+    // One segment per task, in list order, so a segment never moves. Sharp rectangles in ink
+    // alone, so the order survives greyscale: done is solid `ink`, the task in hand hollow in
+    // an `ink` outline, a pending one solid `edge`. A change plays once and rests, on the
+    // pace: a finished segment fills from its left edge, and the next one's outline draws a
+    // beat after, so progress reads as passing rightwards. Only geometry and the outline move;
+    // a segment's ink holds at every frame. Every element here is kept by its task's id
+    // (`View.taskBar`), so a transition runs on a change and the first paint is still.
+
+    /// The bar: the segments in a row, 2px apart.
+    let taskBar = "flex gap-0.5 h-1.5 w-full"
+    /// The header's bar is a fixed width, so it reads as a gauge beside the title.
+    let taskBarCompact = "flex gap-0.5 h-1.5 w-14 shrink-0"
+    /// One segment. A segment that arrived while somebody watched grows in from nothing
+    /// (`taskSegmentArrived`); the others share the width at once.
+    let taskSegment (stage: Yession.Domain.Tasks.TaskStage) : string =
+        let face =
+            match stage with
+            | Yession.Domain.Tasks.TaskStage.Done -> "bg-edge outline-transparent"
+            | Yession.Domain.Tasks.TaskStage.Active -> "bg-transparent outline-ink delay-100"
+            | Yession.Domain.Tasks.TaskStage.Pending -> "bg-edge outline-transparent"
+        cls [ "relative flex-1 min-w-0 outline outline-1 -outline-offset-1 transition-[outline-color,background-color]"
+              Motion.pace; face ]
+    /// The fill of a finished segment, scaled along from its left edge.
+    let taskSegmentFill (stage: Yession.Domain.Tasks.TaskStage) : string =
+        let scale = if stage = Yession.Domain.Tasks.TaskStage.Done then "scale-x-100" else "scale-x-0"
+        cls [ "absolute inset-0 bg-ink origin-left transition-[scale]"; Motion.pace; scale ]
+    let taskSegmentArrived = "animate-segment-grow motion-reduce:animate-none"
+
+    /// The section's head: its label, and how far the list has got at the trailing edge.
+    let tasksHead = "flex items-baseline justify-between gap-2"
+    let tasksCount = cls [ small; "tabular-nums" ]
+    /// The checklist under the bar, as one stack, for the reason `chapterEntries` gives.
+    let taskRows = "flex flex-col pt-1"
+    /// One task, or the "n done" line: the contents' entry, because the column holds one
+    /// kind of list. A press unfolds what it covers. Its words wrap rather than truncate: a
+    /// subject is short by rule, and a cut one would hide what the task is.
+    let taskRow (stage: Yession.Domain.Tasks.TaskStage) : string =
+        let ink = if stage = Yession.Domain.Tasks.TaskStage.Active then "text-ink" else ""
+        cls [ person; "w-[calc(100%+1.5rem)] text-left px-3 -mx-3 py-1.5 phone:py-3 hover:text-ink hover:bg-surface"
+              "transition-colors cursor-pointer"; ink; focusRing ]
+    /// A task with nothing to unfold: the row's shape and voice, and nothing to press.
+    let taskRowStill (stage: Yession.Domain.Tasks.TaskStage) : string =
+        let ink = if stage = Yession.Domain.Tasks.TaskStage.Active then "text-ink" else ""
+        cls [ person; "py-1.5 phone:py-3"; ink ]
+    let taskWords = "min-w-0 [overflow-wrap:anywhere]"
+    /// The task's mark, in the avatars' column as a standing's is (`standingMarkSeat`).
+    let taskMarkSeat = standingMarkSeat
+    /// Pending's faint point and done's ink one. A task finished while somebody watched
+    /// springs its point in once (`taskDotFinished`), the attention mark's own pop.
+    let taskDot (stage: Yession.Domain.Tasks.TaskStage) : string =
+        let ink = if stage = Yession.Domain.Tasks.TaskStage.Pending then "bg-ink-faint" else "bg-ink"
+        cls [ "block w-1.5 h-1.5 rounded-full shrink-0"; ink ]
+    let taskDotFinished = "animate-mark-pop motion-reduce:animate-none"
+    /// What a task covers, unfolding under its words (`Motion.unfold`), on the words' rail.
+    let taskDetail = cls [ "font-light text-small text-ink-dim pl-[30px] pr-3 pb-1.5 [overflow-wrap:anywhere]" ]
+
+    /// The header's summary: the bar, and on a wide screen how far and what is in hand. Shown
+    /// where the sidebar is not, with the chevron's own rule (`navReopen`), and it opens the
+    /// sidebar, where the checklist is.
+    let taskSummary =
+        cls [ "hidden wide:[.nav-alt_&]:flex phone:flex phone:[.nav-alt_&]:hidden items-center gap-2 min-w-0 shrink"
+              "h-touch px-2 -mx-2 bg-transparent border-0 cursor-pointer text-ink-dim hover:text-ink"
+              "transition-colors duration-150 ease-out motion-reduce:transition-none"; focusRing ]
+    let taskSummaryWords = cls [ small; "phone:hidden min-w-0 truncate" ]
 
     /// One terminal under the environment: the contents' entry, because the column holds one
     /// kind of list. Its name truncates and its state mark (`View.terminalMark`) follows it,

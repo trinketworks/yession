@@ -228,6 +228,9 @@ let private representativeModel : ClientModel =
       Tabs = [ terminalId ]
       FileTabs = []
       Galleries = Galleries.empty
+      Tasks = Yession.Domain.Tasks.TaskList.empty
+      TasksArrived = Set.empty
+      TasksFinished = Set.empty
       // Nothing pressed for and still owed: this client is looking, not mid-request.
       Opening = 0
       KillPending = None

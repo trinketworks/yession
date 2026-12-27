@@ -117,6 +117,13 @@ module TaskList =
           Total = List.length list.Items
           Current = list.Items |> List.tryFind (fun task -> task.Stage = TaskStage.Active) }
 
+    /// Whether a summary of the list (the header's bar, the Manager's) has anything to say:
+    /// while a task is unfinished, or while a turn runs and may add one. A finished list
+    /// under an idle agent is a record, and the sidebar keeps it until the next list.
+    let owed (turnRunning: bool) (list: TaskList) : bool =
+        not (List.isEmpty list.Items)
+        && (turnRunning || list.Items |> List.exists (fun task -> task.Stage <> TaskStage.Done))
+
     let private named (id: TaskId) = sprintf "task %d" (TaskId.value id)
 
     let private subject (raw: string) : Result<string, string> =
