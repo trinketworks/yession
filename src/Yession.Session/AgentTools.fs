@@ -73,7 +73,7 @@ module AgentTools =
         let ReadConversation = SessionTool.ReadConversation
         /// Named by the turn's context, which shows the list it keeps (`TaskText`).
         [<Literal>]
-        let UpdateTasks = "mcp__yession__update_tasks"
+        let UpdateTasks = "update_tasks"
         /// Contributed by `app/GitHubPrs.fs`, and named here because plan mode refuses them
         /// (`PlanGate`).
         [<Literal>]
