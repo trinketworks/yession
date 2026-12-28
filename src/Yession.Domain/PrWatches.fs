@@ -102,7 +102,8 @@ module PrStatus =
     /// base and an unreachable watch are all the agent's next piece of work or, when it
     /// cannot do it, a "waiting" on its own line. Red is kept for a broken session. What a
     /// word does tell is whether it waits on machines: its checks, or its way in, which is
-    /// what lets an idle agent's "waiting" rest (`AgentStatus.withWatched`).
+    /// what puts the spin mark on the summary's line and lets an idle agent's "waiting" rest
+    /// (`StatusReport.make`).
     let underWay (word: string) : bool =
         match word with
         | "checking"
@@ -170,17 +171,16 @@ module PrStatus =
     /// The facet a session's pull requests are reported under.
     let facet = "prs"
 
-    /// The summary as a standing, always at rest: a pull request never sets a session's mark,
-    /// not even an unreachable one, because the agent that cannot drive it says "waiting".
-    /// `None` exactly when the summary is silent.
-    let summary (standings: (string * string) list) : Standing option =
+    /// The summary as an output, under way while any live pull request waits on machines
+    /// (`underWay`). `None` exactly when the summary is silent.
+    let summary (standings: (string * string) list) : Output option =
         match summarize standings with
         | "" -> None
-        | line -> Some { Facet = facet; Word = line; Attention = Rest }
-
-    /// Whether any live pull request is waiting on machines (`underWay`).
-    let anyUnderWay (standings: (string * string) list) : bool =
-        standings |> List.exists (fun (_, word) -> live word && underWay word)
+        | line ->
+            Some
+                { Output.Facet = facet
+                  Output.Word = line
+                  Output.UnderWay = standings |> List.exists (fun (_, word) -> live word && underWay word) }
 
     /// How a pull request is named in a one-line summary: its number, because the surface
     /// showing it belongs to one session and a session's watches are rarely spread over

@@ -52,7 +52,7 @@ type SessionView =
       Activity : Standing option
       /// What the session's work has made and follows, as it last said (`StatusReport`).
       /// Launch-scoped, as the activity is.
-      Outputs : Standing list
+      Outputs : Output list
       /// How far the session's task list has got, as it last said, while it has anything to
       /// say (`TaskGauge`). Launch-scoped, as the activity is.
       Tasks : TaskGauge option
@@ -988,11 +988,11 @@ let createWithUi
             match Map.tryFind secret secretSessions with
             | Some sessionId ->
                 let key = SessionId.value sessionId
-                let spoken (s: Standing) = s.Word.Trim () <> ""
+                let spoken (word: string) = word.Trim () <> ""
                 let next =
                     { said with
-                        Activity = said.Activity |> Option.filter spoken
-                        Outputs = said.Outputs |> List.filter spoken }
+                        Activity = said.Activity |> Option.filter (fun s -> spoken s.Word)
+                        Outputs = said.Outputs |> List.filter (fun o -> spoken o.Word) }
                 let held = Map.tryFind key standings |> Option.defaultValue StatusReport.empty
                 if held <> next then
                     standings <-

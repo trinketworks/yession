@@ -5,8 +5,8 @@ namespace Yession.Domain.Standings
 /// an idle agent ("waiting") and a healthy pull request are both fine, and only the first
 /// is somebody's turn.
 type Attention =
-    /// Nothing to say: the session is stopped, or the line is one of its outputs, which
-    /// never set its mark.
+    /// Nothing to say: the session is stopped, or the line is an output no machine is
+    /// working on (`Output.attention`).
     | Rest
     /// Nobody is there to do anything, and the person chose that knowingly: no agent.
     | Absent
@@ -59,35 +59,6 @@ type Standing =
       Word : string
       Attention : Attention }
 
-module Standing =
-
-    /// Most first.
-    let private concern (attention: Attention) : int =
-        match attention with
-        | Wrong -> 0
-        | Wanted -> 1
-        | Working -> 2
-        | Pending -> 3
-        | Absent -> 4
-        | Rest -> 5
-
-    /// The one to show where there is room for one. Ties go to the earlier, so a list in a
-    /// fixed order gets a stable answer.
-    let worst (standings: Standing list) : Standing option =
-        // A fold rather than `List.minBy`, whose tie under Fable is the LAST.
-        standings
-        |> List.fold
-            (fun held s ->
-                match held with
-                | Some h when concern h.Attention <= concern s.Attention -> held
-                | _ -> Some s)
-            None
-
-    /// All of them, for a surface with room for all, worst first and otherwise in the
-    /// order given.
-    let byConcern (standings: Standing list) : Standing list =
-        standings |> List.sortBy (fun s -> concern s.Attention)
-
 /// How far a session's task list has got, as whoever lists the session draws it: two counts
 /// and the words of the task in hand. Not a `Standing`, because progress does not rank how
 /// much a session wants a person. The listener learns to draw progress and never what the
@@ -112,25 +83,57 @@ module TaskGauge =
                   Current = progress.Current |> Option.map (fun task -> task.ActiveForm |> Option.defaultValue task.Subject) }
         else None
 
+/// One thing the session's work has made and follows outside it: a pull request today, a
+/// deploy or a release tomorrow. Not a `Standing`, because an output never asks for a person
+/// and never sets the session's mark: red is for the session itself, and an output the agent
+/// cannot drive shows as the agent's "waiting". All it can say beside its words is whether a
+/// machine is still working on it, which its own line draws as the spin mark.
+[<RequireQualifiedAccess>]
+type Output =
+    { /// A key the listener dedupes by and never reads, as a standing's is.
+      Facet : string
+      Word : string
+      /// A machine is still working on it: checks running, a merge queue, a deploy rolling out.
+      UnderWay : bool }
+
+module Output =
+
+    /// The mark its own line wears, from the same ladder a standing's does, so every listener
+    /// draws an output with the shapes it already has: the spin mark while it is under way,
+    /// otherwise the point at rest.
+    let attention (output: Output) : Attention = if output.UnderWay then Pending else Rest
+
 /// What a session says about itself to whoever lists it, each line by its role: what it is
 /// doing now, what its work has made and follows outside it, and how far its task list has
-/// got. A role says where a line goes, and its attention says how loudly, so a listener
+/// got. A role says where a line goes, and only the activity says how loudly, so a listener
 /// places a line without learning what it is about, and a broken pull request cannot push
 /// what the session is doing out of its place.
 type StatusReport =
-    { /// What the session is doing right now ("working", "waiting"). At most one.
+    { /// What the session is doing right now ("working", "waiting"). At most one. It alone
+      /// sets the session's mark: the rail, the header and the tab title.
       Activity : Standing option
       /// What the work has made and follows outside the session: its pull requests today.
-      Outputs : Standing list
+      Outputs : Output list
       Tasks : TaskGauge option }
 
 module StatusReport =
 
     let empty : StatusReport = { Activity = None; Outputs = []; Tasks = None }
 
-    /// Every line of either role, the activity first, for a listener that ranks them all:
-    /// the rail mark and the tab title wear the worst of them, whatever its role.
-    let lines (report: StatusReport) : Standing list = Option.toList report.Activity @ report.Outputs
+    /// A report from its parts. The one way they are put together, so the Manager's roster
+    /// and the session page cannot disagree about it.
+    ///
+    /// An idle activity is a person's turn only while no output is under way. With a pull
+    /// request still checking, the agent is waiting on the checks, not on anybody, and a
+    /// green "waiting" sent a person to a session that had nothing for them. It still says
+    /// "waiting", at rest, so the sidebar still names what the agent is doing.
+    let make (activity: Standing option) (outputs: Output list) (tasks: TaskGauge option) : StatusReport =
+        let underWay = outputs |> List.exists (fun output -> output.UnderWay)
+        { Activity =
+            activity
+            |> Option.map (fun a -> if underWay && a.Attention = Wanted then { a with Attention = Rest } else a)
+          Outputs = outputs
+          Tasks = tasks }
 
 /// What the session knows about its agent right now — the same facts the host already reads
 /// to decide whether it is in use, put where a cheap test reaches the rule over them.
@@ -181,20 +184,3 @@ module AgentStatus =
         elif situation.NoAgent then say noAgent Absent
         elif List.isEmpty situation.BusyTerminals then say "waiting" Wanted
         else say "running" Pending
-
-    /// Where a session stands: its agent is its activity, and what it watches are its
-    /// outputs. The one way the two are put together, so the Manager's roster and the session
-    /// page cannot disagree about it.
-    ///
-    /// An idle agent is a person's turn only while nothing it watches is under way. With a
-    /// pull request still checking, the agent is waiting on the checks, not on anybody, and a
-    /// green "waiting" ranked over them sent a person to a session that had nothing for them.
-    /// It still says "waiting", at rest, so the sidebar still names what the agent is doing.
-    /// `underWay` is said beside the outputs rather than read off them, because an output's
-    /// line is always at rest: it never sets the session's mark.
-    let withWatched (underWay: bool) (watched: Standing list) (agent: Standing option) (tasks: TaskGauge option) : StatusReport =
-        { Activity =
-            agent
-            |> Option.map (fun a -> if underWay && a.Attention = Wanted then { a with Attention = Rest } else a)
-          Outputs = watched
-          Tasks = tasks }

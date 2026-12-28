@@ -643,7 +643,14 @@ let private stopLeavesNothingTests =
 // real child processes is verify tier.
 // -----------------------------------------------------------------------------
 
-let private stalled : Yession.Domain.Standings.Standing = { Facet = "prs"; Word = "3 PRs · 1 stalled"; Attention = Yession.Domain.Standings.Wrong }
+let private outputOf facet word underWay : Yession.Domain.Standings.Output =
+    { Yession.Domain.Standings.Output.Facet = facet
+      Yession.Domain.Standings.Output.Word = word
+      Yession.Domain.Standings.Output.UnderWay = underWay }
+
+let private stalled = outputOf "prs" "3 PRs · 1 stalled" false
+let private opened = outputOf "prs2" "#12 open" false
+let private queued = outputOf "prs" "#7 queued" true
 let private working : Yession.Domain.Standings.Standing = { Facet = "agent"; Word = "working"; Attention = Yession.Domain.Standings.Working }
 
 let private uiRecord : SessionRecord =
@@ -668,6 +675,11 @@ let private oneOfEach =
 /// value (`aria-label="Stop {name}"`), which is the hole the renderer once read as text: a `"`
 /// closed the attribute and the rest of the name was markup. One case per verb that names it.
 /// (Withdraw names an MCP server, whose name cannot hold a quote: `McpServerName.create`.)
+/// Whether markup paints anything in red at rest. The verbs' `hover:text-err` is a press
+/// affordance, not a state, so only the bare class counts.
+let private inRed (markup: string) =
+    System.Text.RegularExpressions.Regex.IsMatch (markup, sprintf "(?<![\\w:-])%s(?![\\w-])" Style.toneBad)
+
 let private hostileName = "x\" onanimationstart=\"a<b>&c"
 
 let private hostileNameEscaped = "x&quot; onanimationstart=&quot;a&lt;b&gt;&amp;c"
@@ -780,12 +792,13 @@ let private uiRenderTests =
                   "failed", row (ProcessManager.LaunchFailed "no sandbox") None [], Yession.Domain.Standings.Wrong
                   "exited", row (ProcessManager.Exited (Some 1)) None [], Yession.Domain.Standings.Wrong
                   "running and quiet", row (ProcessManager.Running (8199, 42, None)) None [], Yession.Domain.Standings.Rest
-                  "running and stalled", row (ProcessManager.Running (8199, 42, None)) (Some working) [ stalled ], Yession.Domain.Standings.Wrong ]
+                  "running with outputs and no activity", row (ProcessManager.Running (8199, 42, None)) None [ queued ], Yession.Domain.Standings.Rest
+                  "working with a stalled output", row (ProcessManager.Running (8199, 42, None)) (Some working) [ stalled ], Yession.Domain.Standings.Working ]
             for name, shown, attention in ranked do
                 Expect.equal (markOf shown) (Yession.Domain.Standings.Attention.name attention) (sprintf "a %s row is marked %A" name attention)
             let stalledChevron = chevronOf (row (ProcessManager.Running (8199, 42, None)) (Some working) [ stalled ])
-            Expect.isTrue (stalledChevron.Contains "aria-label=\"UI &lt;Render&gt;: 3 PRs · 1 stalled\"") "the chevron says the session and the worst thing it said"
-            Expect.isFalse (stalledChevron.Contains "working") "and only the worst"
+            Expect.isTrue (stalledChevron.Contains "aria-label=\"UI &lt;Render&gt;: working\"") "the chevron says the session and what it is doing"
+            Expect.isFalse (stalledChevron.Contains "stalled") "and never an output"
 
         // What the row unfolds to is in the markup, folded, and the mark is the control that
         // says so: an `aria-expanded` press pointing at the region it opens. Folded is the
@@ -811,7 +824,23 @@ let private uiRenderTests =
             Expect.isTrue (detail.IndexOf (Dom.attr Dom.Manager.stop "ui-render") > stalledAt) "then the verbs"
             Expect.isFalse (running.Contains (Dom.Manager.expanded + "=")) "and no row is rendered open"
             // An output's mark spells its level, so anchor on the mark, not the word.
-            Expect.isTrue (detail.IndexOf "data-attention=\"wrong\"" >= 0) "an output draws its own mark"
+            Expect.isTrue (detail.IndexOf "data-attention=\"rest\"" >= 0) "an output draws its own mark"
+
+        // An output says only whether a machine is still on it, and its own line is the one
+        // place that shows: the spin mark there, while the row's mark stays the activity's.
+        testCase "an output under way spins on its own line and leaves the row's mark alone" <| fun () ->
+            let waiting : Yession.Domain.Standings.Standing =
+                { Facet = "agent"; Word = "waiting"; Attention = Yession.Domain.Standings.Rest }
+            let running =
+                ManagerUi.sessionRow
+                    { Record = uiRecord; Status = ProcessManager.Running (8199, 42, None); Activity = Some waiting; Outputs = [ queued ]; Tasks = None; Announcements = [] }
+            let markAt = running.IndexOf "data-attention="
+            Expect.isTrue (running.Substring(markAt).StartsWith "data-attention=\"rest\"") "the row's mark is the activity's"
+            let queuedAt = running.IndexOf "#7 queued"
+            let spinAt = running.IndexOf "data-attention=\"pending\""
+            Expect.isTrue (spinAt > markAt) "the spin mark is the output's own"
+            Expect.isTrue (queuedAt > spinAt) "leading the output's words"
+            Expect.isFalse (inRed running) "and never in red"
 
         // The FLOOR. A row says its state in words, in every arm. Drop a word and four of the
         // six states are one solid dot — stopped, archived, failed to start and exited — and
@@ -875,12 +904,11 @@ let private uiRenderTests =
                       Activity = None; Outputs = [ stalled ]; Tasks = None; Announcements = [] }
             Expect.isTrue (running.Contains (sprintf "%s=\"prs\"" Dom.Manager.standing)) "the row carries the hook that marks it"
             Expect.isTrue (running.Contains "3 PRs · 1 stalled") "wearing the word the session reported"
-            Expect.isTrue (running.Contains Style.toneBad) "in the tone the session gave it"
+            Expect.isFalse (inRed running) "in plain ink, because an output has no colour to give"
 
-        // A line's place is its role, not its rank: an output that ranks worse than what the
-        // session is doing still cannot push the activity out from above the name. The mark
-        // still wears the worst, so a scan down the rail finds it.
-        testCase "a running session's activity stays above its name, whatever its outputs rank" <| fun () ->
+        // A line's place is its role: an output still cannot push the activity out from
+        // above the name, and the mark is the activity's.
+        testCase "a running session's activity stays above its name, whatever its outputs say" <| fun () ->
             let running =
                 ManagerUi.sessionRow
                     { Record = uiRecord
@@ -890,15 +918,14 @@ let private uiRenderTests =
             let busy = running.IndexOf "working"
             let bad = running.IndexOf "3 PRs · 1 stalled"
             Expect.isTrue (busy >= 0 && busy < nameAt) "the activity above the name"
-            Expect.isTrue (bad > nameAt) "the worse output after it"
+            Expect.isTrue (bad > nameAt) "the output after it"
             let markAt = running.IndexOf "data-attention="
-            Expect.isTrue (running.Substring(markAt).StartsWith "data-attention=\"wrong\"") "and the row's mark is the worst line's"
+            Expect.isTrue (running.Substring(markAt).StartsWith "data-attention=\"working\"") "and the row's mark is the activity's"
 
         testCase "a session's standings cross the control channel as they were said" <| fun () ->
-            let opened : Yession.Domain.Standings.Standing = { Facet = "prs2"; Word = "#12 open"; Attention = Yession.Domain.Standings.Rest }
             let said : Yession.Domain.Standings.StatusReport =
                 { Activity = Some working
-                  Outputs = [ stalled; opened ]
+                  Outputs = [ stalled; opened; queued ]
                   Tasks = Some { Yession.Domain.Standings.TaskGauge.Done = 3; Total = 7; Current = Some "Running the tests" } }
             let roundTrip report =
                 ControlWire.toString ControlWire.sessionStatusReport report
@@ -918,6 +945,16 @@ let private uiRenderTests =
                 (ControlWire.fromString ControlWire.sessionStatusReport """{"standings":[]}""")
                 (Ok Yession.Domain.Standings.StatusReport.empty)
                 "and one from before the gauge reads as having none"
+            Expect.equal
+                (ControlWire.fromString
+                    ControlWire.sessionStatusReport
+                    """{"outputs":[{"facet":"prs","word":"#7 queued","attention":"pending"},{"facet":"prs2","word":"#12 open","attention":"rest"}]}""")
+                (Ok { Yession.Domain.Standings.StatusReport.empty with Outputs = [ queued; opened ] })
+                "a session from before outputs had their own shape said under way as pending"
+            Expect.stringContains
+                (ControlWire.toString ControlWire.sessionStatusReport { Yession.Domain.Standings.StatusReport.empty with Outputs = [ queued ] })
+                "\"attention\":\"pending\""
+                "and a Manager from before reads an output's attention, so it is still said"
             Expect.isError
                 (ControlWire.fromString
                     ControlWire.sessionStatusReport
@@ -943,7 +980,6 @@ let private uiRenderTests =
         // A wide screen reads progress in a column of its own: the count, and what the session
         // said beyond its headline, folded to the first line and how many more.
         testCase "a running session's progress column counts its tasks and folds its other lines" <| fun () ->
-            let opened : Yession.Domain.Standings.Standing = { Facet = "prs2"; Word = "#12 open"; Attention = Yession.Domain.Standings.Rest }
             let running =
                 ManagerUi.sessionRow
                     { Record = uiRecord
@@ -954,7 +990,7 @@ let private uiRenderTests =
                       Announcements = [] }
             Expect.stringContains running ">3/7<" "the count beside the bar"
             Expect.stringContains running ">+1<" "the first other line, and one more"
-            Expect.isTrue (running.IndexOf "#12 open" > running.IndexOf "3 PRs · 1 stalled") "worst first, in the column as in the row"
+            Expect.isTrue (running.IndexOf "#12 open" > running.IndexOf "3 PRs · 1 stalled") "in the order said, in the column as in the row"
             let quiet =
                 ManagerUi.sessionRow
                     { Record = uiRecord; Status = ProcessManager.Running (8199, 42, None); Activity = Some working; Outputs = []; Tasks = None; Announcements = [] }

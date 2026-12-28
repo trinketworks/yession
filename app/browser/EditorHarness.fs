@@ -1420,12 +1420,12 @@ let private tasksFullModel : ClientModel =
     | Ok tasks -> { tasksModel with Tasks = tasks }
     | Error reason -> failwith reason
 
-/// The task list beside a pull request in trouble, so the status block shows how a conflict
-/// is said: in plain ink, with no mark of its own, under the agent's own word.
-let private prConflictedModel : ClientModel =
+/// The task list beside one pull request in the state `word`, so the status block shows how
+/// that pull request's line is said, under the agent's own word.
+let private prModel (word: string) : ClientModel =
     let row =
         [ Prs.PrStatus.Columns.pr, CellText "octo/hello#398"
-          Prs.PrStatus.Columns.state, CellStatus ("conflicted", ToneMuted)
+          Prs.PrStatus.Columns.state, CellStatus (word, ToneMuted)
           Prs.PrStatus.Columns.status, CellStatus ("ok", ToneMuted) ]
     { tasksModel with
         Queries =
@@ -2606,8 +2606,14 @@ do
           // second line, in ordinary ink. Toggled, so a phone shows the drawer.
           "pr-conflicted",
           (fun () ->
-              show (withClaude claudeConnected prConflictedModel)
+              show (withClaude claudeConnected (prModel "conflicted"))
               liveTurn [ 40L; 41L ]
+              dispatch ToggleNavMsg)
+          // A pull request in the merge queue under an idle agent: its own line spins, and
+          // the agent's "waiting" rests, because the machines are what it waits on.
+          "pr-queued",
+          (fun () ->
+              show (withClaude claudeConnected (prModel "queued"))
               dispatch ToggleNavMsg)
           "agent-thinking",
           (fun () ->

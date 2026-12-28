@@ -68,6 +68,28 @@ module ControlWire =
                              | Some attention -> Decode.succeed attention
                              | None -> Decode.fail (sprintf "Unknown attention: %s" raw))) }) }
 
+    /// An output, and its `attention` beside `underWay` for one release: a Manager from before
+    /// outputs had their own shape requires it, and a session from before sends only it, whose
+    /// `pending` was the one way it said under way. Both branches go once no such peer can run.
+    let private outputOfStanding (s: Standing) : Output =
+        { Output.Facet = s.Facet; Output.Word = s.Word; Output.UnderWay = s.Attention = Pending }
+
+    let private output : Codec<Output> =
+        { Encode =
+            fun (o: Output) ->
+                Encode.object
+                    [ "facet", Encode.string o.Facet
+                      "word", Encode.string o.Word
+                      "underWay", Encode.bool o.UnderWay
+                      "attention", Encode.string (Attention.name (Output.attention o)) ]
+          Decode =
+            Decode.oneOf
+                [ Decode.object (fun get ->
+                      { Output.Facet = get.Required.Field "facet" Decode.string
+                        Output.Word = get.Required.Field "word" Decode.string
+                        Output.UnderWay = get.Required.Field "underWay" Decode.bool })
+                  standing.Decode |> Decode.map outputOfStanding ] }
+
     let private taskGauge : Codec<TaskGauge> =
         { Encode =
             fun (g: TaskGauge) ->
@@ -99,15 +121,16 @@ module ControlWire =
             fun report ->
                 Encode.object
                     [ "activity", Encode.option standing.Encode report.Activity
-                      "outputs", report.Outputs |> List.map standing.Encode |> Encode.list
+                      "outputs", report.Outputs |> List.map output.Encode |> Encode.list
                       "tasks", Encode.option taskGauge.Encode report.Tasks ]
           Decode =
             Decode.object (fun get ->
                 let activity, outputs =
-                    match get.Optional.Field "outputs" (Decode.list standing.Decode),
+                    match get.Optional.Field "outputs" (Decode.list output.Decode),
                           get.Optional.Field "standings" (Decode.list standing.Decode) with
                     | Some outputs, _ -> get.Optional.Field "activity" standing.Decode, outputs
-                    | None, Some (first :: rest) -> Some first, rest
+                    | None, Some (first :: rest) ->
+                        Some first, rest |> List.map outputOfStanding
                     | None, _ -> None, []
                 { StatusReport.Activity = activity
                   StatusReport.Outputs = outputs

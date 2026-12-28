@@ -2714,9 +2714,9 @@ let private uiChecklistTests =
             Expect.stringContains (said noTurn) "no agent" "and a session nothing can answer says so"
 
         // The band is the title's room at every width. It says no standing in words; it
-        // wears the worst one's mark under the chevron that opens the block, and says its
+        // wears the activity's mark under the chevron that opens the block, and says its
         // word in the chevron's name.
-        testCase "the header wears only the worst standing, as a mark on the way to the rest" <| fun () ->
+        testCase "the header wears only the activity, as a mark on the way to the rest" <| fun () ->
             let noTurn =
                 { (withPullRequests [ prRow 377 "armed" (CellStatus ("ok", ToneMuted)) ]) with
                     Agent = { representativeModel.Agent with ActiveTurn = None } }

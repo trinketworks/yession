@@ -3354,13 +3354,12 @@ let private prPollTests =
                 let waiting : Standings.Standing =
                     { Facet = Standings.AgentStatus.facet; Word = "waiting"; Attention = Standings.Wanted }
                 let prs = PrWatches.standingsOf (poller.Rows ())
-                let report =
-                    Standings.AgentStatus.withWatched (PrStatus.anyUnderWay prs) (Option.toList (PrStatus.summary prs)) (Some waiting) None
+                let report = Standings.StatusReport.make (Some waiting) (Option.toList (PrStatus.summary prs)) None
                 Expect.equal (report.Activity |> Option.map (fun s -> s.Attention)) (Some Standings.Rest) "the checks are what it waits on"
                 Expect.equal
-                    (Standings.Standing.worst (Standings.StatusReport.lines report) |> Option.map (fun s -> s.Attention))
-                    (Some Standings.Rest)
-                    "and the pull request does not take the mark either"
+                    (report.Outputs |> List.map Standings.Output.attention)
+                    [ Standings.Pending ]
+                    "and the pull request's own line spins while they run"
             }
 
         testCaseAsync "the state cell says armed while auto merge holds it" <|
