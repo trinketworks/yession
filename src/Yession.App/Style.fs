@@ -806,6 +806,23 @@ module Style =
     /// name gives way, the gauge never, so a row keeps its height whatever it says.
     let recordNameRow = "flex items-center gap-3 min-w-0"
     let recordNameGrow = "min-w-0"
+    /// What the name cell's unfolding says that the progress column says on a wide screen:
+    /// no box of its own, so its lines stay the detail grid's lines on a phone.
+    let recordPhoneOnly = "contents wide:hidden"
+    /// The progress column's one line. On the baseline, so it sits on the name's line folded
+    /// and follows the name down when the row unfolds; the bar's squares stand on it.
+    let recordProgressLine = "flex items-baseline gap-2 min-w-0"
+    let recordProgressCount = "font-light text-small leading-5 tabular-nums text-ink-dim shrink-0"
+    /// The first other line and how many more, given up when the row unfolds and lists them.
+    let recordProgressRest = "flex items-baseline gap-1 min-w-0 [[data-expanded]_&]:hidden"
+    let recordProgressMore = "font-light text-small leading-5 tabular-nums text-ink-faint shrink-0"
+    /// The unfolding under it, pulled back by the marks' column as `recordDetailInner` is, so
+    /// the words stand on the bar's rail and the marks in the gutter before it.
+    let recordProgressInner = cls [ Motion.unfoldInner; "-ml-5" ]
+    /// Its lines, each with its mark, as the name cell's are.
+    let recordProgressLines = "grid grid-cols-[1.25rem_minmax(0,1fr)] items-center gap-y-2 pt-2"
+    /// An unfolded line's words, which wrap: the row is open to be read, as its name is.
+    let recordProgressWord = "font-light text-small leading-5 [overflow-wrap:anywhere]"
     /// The verbs, on the name's rail under what the row said: Stop, Start, Archive. Bare
     /// words, the hierarchy's quietest act, in a row a thumb can tell apart. Pulled back by a
     /// verb's own 4px padding, so the first verb's WORD is on the name's rail, and each grown
@@ -1627,6 +1644,9 @@ module Style =
     /// which holds 12 of them. Past that the squares narrow to fit, so the bar never pushes
     /// the title off.
     let taskBarCompact = "flex gap-0.5 h-1.5 max-w-24 shrink-0"
+    /// The roster's bar beside a session's name, on a phone only: a wide screen draws it in
+    /// the progress column (`ManagerUi.progressCell`).
+    let recordNameGauge = cls [ taskBarCompact; "wide:hidden" ]
     /// One segment: a 6px square, the bar's height, narrowing only once the bar is full. A
     /// width rather than a flex basis, because the compact bar takes its own width from its
     /// segments' and Chromium does not count a basis there. A

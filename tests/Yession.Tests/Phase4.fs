@@ -923,6 +923,25 @@ let private uiRenderTests =
             Expect.stringContains running "Running the tests" "and the task in hand, when the row unfolds"
             Expect.isFalse ((row ProcessManager.NotRunning).Contains "data-session-tasks") "a stopped session claims no work"
 
+        // A wide screen reads progress in a column of its own: the count, and what the session
+        // said beyond its headline, folded to the first line and how many more.
+        testCase "a running session's progress column counts its tasks and folds its other lines" <| fun () ->
+            let opened : Yession.Domain.Standings.Standing = { Facet = "prs2"; Word = "#12 open"; Attention = Yession.Domain.Standings.Rest }
+            let running =
+                ManagerUi.sessionRow
+                    { Record = uiRecord
+                      Status = ProcessManager.Running (8199, 42, None)
+                      Standings = [ working; stalled; opened ]
+                      Tasks = Some { Yession.Domain.Standings.TaskGauge.Done = 3; Total = 7; Current = Some "Running the tests" }
+                      Announcements = [] }
+            Expect.stringContains running ">3/7<" "the count beside the bar"
+            Expect.stringContains running ">+1<" "the first other line, and one more"
+            Expect.isTrue (running.IndexOf "#12 open" > running.IndexOf "3 PRs · 1 stalled") "worst first, in the column as in the row"
+            let quiet =
+                ManagerUi.sessionRow
+                    { Record = uiRecord; Status = ProcessManager.Running (8199, 42, None); Standings = [ working ]; Tasks = None; Announcements = [] }
+            Expect.isFalse (quiet.Contains Style.recordProgressLine) "a headline alone leaves the column empty"
+
         // A standing describes work in FLIGHT. A row that went on showing one after its
         // session stopped would be claiming something no process is doing.
         testCase "a session with nothing to say carries no standing at all" <| fun () ->
