@@ -131,8 +131,10 @@ let tests =
                     (Set.ofList
                         [ SeatbeltRule.Read (tree "/usr")
                           SeatbeltRule.Read (tree "/session/tmp")
-                          SeatbeltRule.Write (tree "/session/tmp") ]))
-                "the baseline, the runtime to read, the temporary directory to read and write"
+                          SeatbeltRule.Write (tree "/session/tmp")
+                          SeatbeltRule.UnixSockets
+                          SeatbeltRule.Socket "/session/tmp" ]))
+                "the baseline, the runtime to read, the temporary directory to read, to write and to hold sockets"
 
         check "two policies together hold what each holds, and nothing more" <| fun () ->
             property {
@@ -173,11 +175,11 @@ let tests =
                         List.contains path policy.ReadPaths || List.contains path policy.WritePaths
                     | SeatbeltRule.Write (SeatbeltPath.Tree path) -> List.contains path policy.WritePaths
                     | SeatbeltRule.Socket path -> List.contains path policy.Sockets
-                    | SeatbeltRule.UnixSockets -> not (List.isEmpty policy.Sockets)
                     | SeatbeltRule.Written rule -> List.contains rule policy.SeatbeltRules
                     | SeatbeltRule.Read (SeatbeltPath.Node _)
                     | SeatbeltRule.Write (SeatbeltPath.Node _)
                     | SeatbeltRule.DirectoryMetadata
+                    | SeatbeltRule.UnixSockets
                     | SeatbeltRule.LoopbackPort _ -> false
                 let unnamed =
                     Set.difference (rulesOf host policy) (rulesOf host emptyPolicy) |> Set.filter (named >> not)
@@ -286,6 +288,25 @@ let tests =
                 Expect.isFalse
                     (SeatbeltProfile.allows profile (SeatbeltAsk.Socket (socketAt (i + 1))))
                     "a socket is granted by its path, and one grant is one path"
+            }
+
+        check "a socket in the temporary directory is reached with no grant" <| fun () ->
+            property {
+                let! host = genHost
+                let! policy = genPolicy
+                Expect.isTrue
+                    (SeatbeltProfile.allows (profileOf host policy) (SeatbeltAsk.Socket (host.Tmp + "/devenv-1/native.sock")))
+                    "a daemon that a command starts has a place for its socket"
+            }
+
+        check "a path granted to write holds no socket" <| fun () ->
+            property {
+                let! host = genHost
+                let! i = Gen.int32 (Range.linear 0 7)
+                let profile = profileOf host { emptyPolicy with WritePaths = [ granted i ] }
+                Expect.isFalse
+                    (SeatbeltProfile.allows profile (SeatbeltAsk.Socket (granted i + "/daemon.sock")))
+                    "a host directory can hold the socket of a daemon that nothing confines"
             }
 
         check "a profile dials its proxy's port" <| fun () ->
