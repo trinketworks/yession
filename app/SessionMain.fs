@@ -840,8 +840,16 @@ let mutable private taskGauge : Standings.TaskGauge option = None
 let private publishStatus () =
     match reportStatus with
     | Some report ->
-        let prs = PrWatches.summaryOf (prWatchers.Rows ()) |> Option.toList
-        Async.StartImmediate (report (Standings.AgentStatus.withWatched prs agentStanding taskGauge))
+        let prs = PrWatches.standingsOf (prWatchers.Rows ())
+        Async.StartImmediate (
+            report (
+                Standings.AgentStatus.withWatched
+                    (PrStatus.anyUnderWay prs)
+                    (PrStatus.summary prs |> Option.toList)
+                    agentStanding
+                    taskGauge
+            )
+        )
     | None -> ()
 
 /// Whether every Claude credential this session knows of wants somebody to sign in again,

@@ -810,16 +810,16 @@ let word (row: PrWatchRow) : string option =
     |> Option.map (fun snapshot ->
         PrStatus.word row.Known.Mergeable row.Known.WayIn snapshot.Checks snapshot.Review snapshot.Behind snapshot.State)
 
-/// Where this session's pull requests stand, as the one standing the roster reads — the
+/// Where each of this session's pull requests stands, by label and word, for the one
+/// standing the roster reads (`PrStatus.summary`) and for whether any is under way — the
 /// only place the mapping from rows to words lives on this side.
 ///
 /// A watch that cannot be READ outranks whatever it last said: a dead credential means
 /// nobody is driving this one, which is worse news than any state it is stuck in. Which of
 /// those words wins, and whether there is anything to say at all, is `PrStatus.summary`.
-let summaryOf (rows: PrWatchRow list) : Standing option =
+let standingsOf (rows: PrWatchRow list) : (string * string) list =
     rows
     |> List.choose (fun row -> PrStatus.standing (PrStatus.label row.Pr) (word row) (Option.isNone row.Health))
-    |> PrStatus.summary
 
 /// Register the watched pull requests as a query. A GETTER for the `mcp_servers` reason:
 /// the query surface is composed before the Host is started, and the Host is what builds
@@ -838,13 +838,11 @@ let query (current: unit -> PrWatchers) : Queries.QueryRegistration =
                               (match row.Snapshot with
                                | Some s when s.Title <> "" -> CellText s.Title
                                | _ -> CellAbsent)
-                              // Toned, because a table of watches is SCANNED rather than
-                              // read: the one a person is looking for is the red suite, and
-                              // it should not take reading six rows to find it. The word is
-                              // still the word — the tone only says how loudly.
+                              // Plain, as on every surface that says it: a pull request's
+                              // word is the agent's work, never a colour (`PrStatus.underWay`).
                               PrStatus.Columns.state,
                               (match word row with
-                               | Some said -> CellStatus (said, PrStatus.tone said)
+                               | Some said -> CellStatus (said, ToneMuted)
                                // Watched, but not yet looked at — which is a different
                                // thing from a state, and says so rather than guessing one.
                                | None -> CellAbsent)
@@ -858,25 +856,17 @@ let query (current: unit -> PrWatchers) : Queries.QueryRegistration =
                               "checks",
                               (match row.Snapshot with
                                | Some s ->
-                                   CellStatus (
-                                       ChecksRollup.describe s.Checks,
-                                       match s.Checks with
-                                       | ChecksGreen -> ToneOk
-                                       | ChecksRed -> ToneBad
-                                       | ChecksPending -> ToneBusy
-                                       // No checks is not a verdict about anything.
-                                       | ChecksNone -> ToneMuted)
+                                   CellStatus (ChecksRollup.describe s.Checks, ToneMuted)
                                | None -> CellAbsent)
                               "watcher", CellText (Principal.token row.Watcher)
                               PrStatus.Columns.status,
                               (match row.Health, row.Pushed with
-                               // A watch that has stopped moving, and why. The one cell in
-                               // the row that is a problem rather than a state.
-                               | Some health, _ -> CellStatus (health, ToneBad)
+                               // A watch that has stopped moving, and why.
+                               | Some health, _ -> CellStatus (health, ToneMuted)
                                // The difference between a hook that is wired up and one
                                // that is not, which is otherwise only visible as latency.
-                               | None, true -> CellStatus ("ok (push)", ToneOk)
-                               | None, false -> CellStatus ("ok", ToneMuted))
+                               | None, true -> CellStatus (PrStatus.Health.okPushed, ToneMuted)
+                               | None, false -> CellStatus (PrStatus.Health.ok, ToneMuted))
                               // How long it has been THAT, which is what separates a
                               // suite still working from one that died — and the reader,
                               // human or agent, is who does the subtracting.

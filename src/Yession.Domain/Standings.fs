@@ -5,12 +5,13 @@ namespace Yession.Domain.Standings
 /// an idle agent ("waiting") and a healthy pull request are both fine, and only the first
 /// is somebody's turn.
 type Attention =
-    /// Nothing to say: the session is stopped, or what it watches is fine.
+    /// Nothing to say: the session is stopped, or the line is one of its outputs, which
+    /// never set its mark.
     | Rest
     /// Nobody is there to do anything, and the person chose that knowingly: no agent.
     | Absent
     /// Under way on a machine, and nobody is needed for it to finish: a command the agent
-    /// left running, a pull request's checks or its place in the queue.
+    /// left running.
     | Pending
     /// The agent itself at work: a turn is running.
     | Working
@@ -189,8 +190,9 @@ module AgentStatus =
     /// pull request still checking, the agent is waiting on the checks, not on anybody, and a
     /// green "waiting" ranked over them sent a person to a session that had nothing for them.
     /// It still says "waiting", at rest, so the sidebar still names what the agent is doing.
-    let withWatched (watched: Standing list) (agent: Standing option) (tasks: TaskGauge option) : StatusReport =
-        let underWay = watched |> List.exists (fun s -> s.Attention = Pending)
+    /// `underWay` is said beside the outputs rather than read off them, because an output's
+    /// line is always at rest: it never sets the session's mark.
+    let withWatched (underWay: bool) (watched: Standing list) (agent: Standing option) (tasks: TaskGauge option) : StatusReport =
         { Activity =
             agent
             |> Option.map (fun a -> if underWay && a.Attention = Wanted then { a with Attention = Rest } else a)
