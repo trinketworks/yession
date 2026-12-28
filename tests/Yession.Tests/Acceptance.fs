@@ -4744,7 +4744,7 @@ let private chromeTests =
                   Members = Set.empty
                   Wakes = [] }
             let view (r: Yession.Manager.SessionRecord) : Yession.Host.ProcessManager.SessionView =
-                { Record = r; Status = Yession.Host.ProcessManager.NotRunning; Standings = []; Tasks = None; Announcements = [] }
+                { Record = r; Status = Yession.Host.ProcessManager.NotRunning; Activity = None; Outputs = []; Tasks = None; Announcements = [] }
             Yession.Host.ManagerUi.page
                 "app.css"
                 "manager-page.js"

@@ -97,7 +97,7 @@ let private rowSays (view: ProcessManager.SessionView) : (Attention * string * s
     | Some _, _ -> [ Rest, "archived", None ]
     | None, ProcessManager.NotRunning -> [ Rest, "stopped", None ]
     | None, ProcessManager.Running _ ->
-        match Standing.byConcern view.Standings with
+        match Standing.byConcern (Option.toList view.Activity @ view.Outputs) with
         | [] -> [ Rest, "running", None ]
         | standings -> standings |> List.map (fun s -> s.Attention, s.Word, Some s.Facet)
     | None, ProcessManager.Launching -> [ Pending, "starting", None ]

@@ -2299,23 +2299,19 @@ let private prWatchTests =
             let armed = at "prs" "2 PRs · 1 armed" Standings.Pending
             let fine = at "prs" "#42 open" Standings.Rest
             let conflicted = at "prs" "#42 conflicted" Standings.Wrong
-            let settled = Standings.AgentStatus.withWatched [ armed ] (Some waiting)
-            Expect.equal settled [ { waiting with Attention = Standings.Rest }; armed ] "waiting on the checks, at rest, agent first"
-            Expect.equal (Standings.Standing.worst settled) (Some armed) "the one shown alone is the work under way"
-            Expect.equal
-                (Standings.AgentStatus.withWatched [ fine ] (Some waiting))
-                [ waiting; fine ]
-                "with nothing under way, idle is still their turn"
-            Expect.equal
-                (Standings.AgentStatus.withWatched [ conflicted ] (Some waiting))
-                [ waiting; conflicted ]
-                "a wrong thing settles nothing"
-            Expect.equal
-                (Standings.AgentStatus.withWatched [ armed ] (Some working))
-                [ working; armed ]
-                "an agent at work is left as it is"
+            let report watched agent = Standings.AgentStatus.withWatched watched agent None
+            let says (activity: Standings.Standing option) outputs : Standings.StatusReport =
+                { Standings.StatusReport.empty with Activity = activity; Outputs = outputs }
+            let settled = report [ armed ] (Some waiting)
+            Expect.equal settled (says (Some { waiting with Attention = Standings.Rest }) [ armed ]) "waiting on the checks, at rest, as the activity"
+            Expect.equal (Standings.Standing.worst (Standings.StatusReport.lines settled)) (Some armed) "the one shown alone is the work under way"
+            Expect.equal (report [ fine ] (Some waiting)) (says (Some waiting) [ fine ]) "with nothing under way, idle is still their turn"
+            Expect.equal (report [ conflicted ] (Some waiting)) (says (Some waiting) [ conflicted ]) "a wrong thing settles nothing"
+            Expect.equal (report [ armed ] (Some working)) (says (Some working) [ armed ]) "an agent at work is left as it is"
             Expect.equal (Standings.Standing.worst [ working; armed ]) (Some working) "and shown over the checks"
-            Expect.equal (Standings.AgentStatus.withWatched [ armed ] None) [ armed ] "no agent standing yet, none invented"
+            Expect.equal (report [ armed ] None) (says None [ armed ]) "no agent standing yet, none invented"
+            let gauge : Standings.TaskGauge = { Standings.TaskGauge.Done = 1; Total = 3; Current = None }
+            Expect.equal (Standings.AgentStatus.withWatched [] None (Some gauge)).Tasks (Some gauge) "the task gauge rides along"
 
         testCase "a watch cannot be built on the deployment's own credential" <| fun () ->
             // The rule lives on the event, where every construction goes through it: the

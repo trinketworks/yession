@@ -82,22 +82,35 @@ module ControlWire =
                   TaskGauge.Current = get.Optional.Field "current" Decode.string }) }
 
     /// What a session says about ITSELF, reported child→Manager so the roster can show it:
-    /// every standing it holds, the whole set each time, so an empty list clears them.
+    /// every line it holds, the whole set each time, so an empty report clears them.
     /// Metadata like the name and the activity beat. The Manager learns what a status IS —
-    /// a word and how loudly to say it — and never what it is about (`Standing`).
+    /// a word, how loudly to say it and which role it plays — and never what it is about
+    /// (`Standing`, `StatusReport`).
     ///
     /// `tasks` is how far the session's task list has got (`TaskGauge`). Optional both ways:
     /// absent is a session with no gauge to show, and a session from before the field sends
     /// none, which reads the same.
+    ///
+    /// A session from before roles sends one `standings` list, its agent first and then what
+    /// it watches, so its first line reads as the activity and the rest as outputs. That
+    /// branch goes once no such session can still run under a Manager that reads this.
     let sessionStatusReport : Codec<StatusReport> =
         { Encode =
             fun report ->
                 Encode.object
-                    [ "standings", report.Standings |> List.map standing.Encode |> Encode.list
+                    [ "activity", Encode.option standing.Encode report.Activity
+                      "outputs", report.Outputs |> List.map standing.Encode |> Encode.list
                       "tasks", Encode.option taskGauge.Encode report.Tasks ]
           Decode =
             Decode.object (fun get ->
-                { StatusReport.Standings = get.Required.Field "standings" (Decode.list standing.Decode)
+                let activity, outputs =
+                    match get.Optional.Field "outputs" (Decode.list standing.Decode),
+                          get.Optional.Field "standings" (Decode.list standing.Decode) with
+                    | Some outputs, _ -> get.Optional.Field "activity" standing.Decode, outputs
+                    | None, Some (first :: rest) -> Some first, rest
+                    | None, _ -> None, []
+                { StatusReport.Activity = activity
+                  StatusReport.Outputs = outputs
                   StatusReport.Tasks = get.Optional.Field "tasks" taskGauge.Decode }) }
 
     /// A JSON object, and nothing else. The decoder refuses an array, a bare value and a `null`.

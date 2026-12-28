@@ -5525,11 +5525,12 @@ module ClientModel =
             else
                 standing)
 
-    /// Where this session stands: its agent, then its pull requests — the order the session
-    /// reports them to the Manager in. The sidebar's status block says each of them, and the
-    /// reopen chevron wears the worst while the sidebar is shut.
-    let standings (model: ClientModel) : Standings.Standing list =
-        Standings.AgentStatus.withWatched (Option.toList (PrStatus.summary (prStandings model))) (agentStanding model)
+    /// Where this session stands: its agent as its activity, its pull requests as its
+    /// outputs, as the session reports them to the Manager. The sidebar's status block says
+    /// each of them, and the reopen chevron wears the worst while the sidebar is shut. No
+    /// task gauge: this page draws the task list itself.
+    let statusReport (model: ClientModel) : Standings.StatusReport =
+        Standings.AgentStatus.withWatched (Option.toList (PrStatus.summary (prStandings model))) (agentStanding model) None
 
     /// What a pull-request watch puts in front of the tab name, for somebody who is not
     /// looking at this tab at all — the only surface that reaches them there.
@@ -5558,8 +5559,7 @@ module ClientModel =
         let stopped =
             prs |> List.exists (fun (_, word) -> word = "stalled" || word = PrStatus.unreachable)
         let agentStuck =
-            standings model
-            |> List.exists (fun s -> s.Facet = Standings.AgentStatus.facet && s.Attention = Standings.Wrong)
+            (statusReport model).Activity |> Option.exists (fun s -> s.Attention = Standings.Wrong)
         if stopped || agentStuck then "⚠ "
         elif prs |> List.exists (fun (_, word) -> word = "merged") then "✓ "
         else ""
