@@ -49,7 +49,7 @@ why. A principle that the code no longer follows misleads the next reader.
 ### Fast feedback
 
 A change gets to a signal without a manual step. The cheapest signal that can catch a fault is
-the one that catches it. For example, `dev` runs the Manager under `fable watch`,
+the one that catches it. For example, `dev` rebuilds and restarts the Manager on each edit,
 `check --only "<text>"` runs only the cases whose name contains the text, and
 `frames --boot --still` takes a picture of a surface.
 
