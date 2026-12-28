@@ -800,18 +800,18 @@ let private uiRenderTests =
             let detailAt = running.IndexOf "id=\"row-detail-ui-render\""
             let detail = running.Substring (detailAt, running.IndexOf Dom.Manager.rowMark - detailAt)
             Expect.isTrue (detail.Contains Dom.Manager.rowDetail) "the region is the row's detail"
-            // The worst standing is the first line: said above the name, on the mark's own
-            // line, so the mark and its status stay put and the name steps down.
-            let stalledAt = running.IndexOf "3 PRs · 1 stalled"
+            // The activity is said above the name, on the mark's own line, so the name steps
+            // down; the outputs are under it.
+            let workingAt = running.IndexOf "working"
             let nameAt = running.IndexOf "data-open"
-            Expect.isTrue (stalledAt >= 0 && stalledAt < nameAt) "the first line is said above the name"
-            Expect.isFalse (detail.Contains "3 PRs · 1 stalled") "and not again below it"
-            let workingAt = detail.IndexOf "working"
-            Expect.isTrue (workingAt >= 0) "the rest are under the name"
-            Expect.isTrue (detail.IndexOf (Dom.attr Dom.Manager.stop "ui-render") > workingAt) "then the verbs"
+            Expect.isTrue (workingAt >= 0 && workingAt < nameAt) "the activity is said above the name"
+            Expect.isFalse (detail.Contains ">working<") "and not again below it"
+            let stalledAt = detail.IndexOf "3 PRs · 1 stalled"
+            Expect.isTrue (stalledAt >= 0) "the outputs are under the name"
+            Expect.isTrue (detail.IndexOf (Dom.attr Dom.Manager.stop "ui-render") > stalledAt) "then the verbs"
             Expect.isFalse (running.Contains (Dom.Manager.expanded + "=")) "and no row is rendered open"
-            // The later line's mark spells its level, so anchor on the mark, not the word.
-            Expect.isTrue (detail.IndexOf "data-attention=\"working\"" >= 0) "a later line draws its own mark"
+            // An output's mark spells its level, so anchor on the mark, not the word.
+            Expect.isTrue (detail.IndexOf "data-attention=\"wrong\"" >= 0) "an output draws its own mark"
 
         // The FLOOR. A row says its state in words, in every arm. Drop a word and four of the
         // six states are one solid dot — stopped, archived, failed to start and exited — and
@@ -877,17 +877,22 @@ let private uiRenderTests =
             Expect.isTrue (running.Contains "3 PRs · 1 stalled") "wearing the word the session reported"
             Expect.isTrue (running.Contains Style.toneBad) "in the tone the session gave it"
 
-        // The Manager cannot rank what it does not understand, but it can rank tones, and a
-        // line clipped at its end should lose the least urgent standing, not the most.
-        testCase "a running session's standings are said worst first" <| fun () ->
+        // A line's place is its role, not its rank: an output that ranks worse than what the
+        // session is doing still cannot push the activity out from above the name. The mark
+        // still wears the worst, so a scan down the rail finds it.
+        testCase "a running session's activity stays above its name, whatever its outputs rank" <| fun () ->
             let running =
                 ManagerUi.sessionRow
                     { Record = uiRecord
                       Status = ProcessManager.Running (8199, 42, None)
                       Activity = Some working; Outputs = [ stalled ]; Tasks = None; Announcements = [] }
-            let bad = running.IndexOf "3 PRs · 1 stalled"
+            let nameAt = running.IndexOf "data-open"
             let busy = running.IndexOf "working"
-            Expect.isTrue (bad >= 0 && busy > bad) "the bad standing before the busy one"
+            let bad = running.IndexOf "3 PRs · 1 stalled"
+            Expect.isTrue (busy >= 0 && busy < nameAt) "the activity above the name"
+            Expect.isTrue (bad > nameAt) "the worse output after it"
+            let markAt = running.IndexOf "data-attention="
+            Expect.isTrue (running.Substring(markAt).StartsWith "data-attention=\"wrong\"") "and the row's mark is the worst line's"
 
         testCase "a session's standings cross the control channel as they were said" <| fun () ->
             let opened : Yession.Domain.Standings.Standing = { Facet = "prs2"; Word = "#12 open"; Attention = Yession.Domain.Standings.Rest }
