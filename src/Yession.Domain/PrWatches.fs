@@ -56,16 +56,19 @@ module PrStatus =
     /// conflicted, and "conflicted" is the more useful of the two to show. Then a stall,
     /// then a review still required — which outranks the way in, because an armed pull
     /// request waiting on an approval is waiting on a PERSON, and "armed" would say it is
-    /// waiting on machines. Then the way in itself. A merged or closed pull request has
-    /// stopped caring about any of it.
+    /// waiting on machines. Then the way in itself. With no way in, checks still running are
+    /// what it waits on: whoever means to merge it once they pass waits on a machine, and
+    /// "open" would say it waits on nothing. A merged or closed pull request has stopped
+    /// caring about any of it.
     ///
     /// `mergeable` and `wayIn` are the BASELINE's — the last computed mergeability, so the
     /// word does not flicker off "conflicted" while a push is recomputed, and the way in,
-    /// because a stall is a fact about history. `review` and `behind` are the look's own:
+    /// because a stall is a fact about history. `checks`, `review` and `behind` are the look's own:
     /// the provider states them outright, and they are where it stands now.
     let word
         (mergeable: bool option)
         (wayIn: PrWayIn)
+        (checks: ChecksRollup)
         (review: PrReview option)
         (behind: bool)
         (state: PrState)
@@ -82,7 +85,12 @@ module PrStatus =
             | _, Some PrReview.Required, _, _ -> "review required"
             | _, _, _, PrWayIn.Armed -> "armed"
             | _, _, _, PrWayIn.Queued -> "queued"
-            | _, _, _, PrWayIn.Idle -> "open"
+            | _, _, _, PrWayIn.Idle ->
+                match checks with
+                | ChecksPending -> "checking"
+                | ChecksNone
+                | ChecksGreen
+                | ChecksRed -> "open"
 
     /// What a watch says when the session cannot currently read it — a dead credential, a
     /// pull request it cannot see, a rate-limit window. The panel's status column says
@@ -95,8 +103,8 @@ module PrStatus =
     /// in one and grey in the other. The word is still the word; this is only volume.
     ///
     /// Loud is anything waiting on somebody to ACT: a stall nobody is driving, and the
-    /// three that name their fix (conflicted, changes requested, behind). Busy is on its
-    /// way in, waiting on machines. Merged is the outcome somebody was waiting for. The
+    /// three that name their fix (conflicted, changes requested, behind). Busy is waiting
+    /// on machines: its checks, or its way in. Merged is the outcome somebody was waiting for. The
     /// rest — open, review required, closed — are ordinary, and colouring every row would
     /// be colouring none. A word this module has never heard of recedes.
     let tone (word: string) : QueryTone =
@@ -107,6 +115,7 @@ module PrStatus =
         | "changes requested"
         | "behind" -> ToneBad
         | said when said = unreachable -> ToneBad
+        | "checking"
         | "armed"
         | "queued" -> ToneBusy
         | _ -> ToneMuted
@@ -116,7 +125,7 @@ module PrStatus =
     /// conflicted one is blocked until somebody rebases — the agent can, so it ranks below a
     /// stall — and so is one with changes requested or one behind its base, for the same
     /// reason; one whose review is required is waiting on a person, an open one on
-    /// somebody, an armed one on its checks, a queued one on the queue, and merged or
+    /// somebody, a checking or an armed one on its checks, a queued one on the queue, and merged or
     /// closed is over.
     let order : string list =
         [ unreachable
@@ -126,6 +135,7 @@ module PrStatus =
           "behind"
           "review required"
           "open"
+          "checking"
           "armed"
           "queued"
           "merged"
@@ -171,7 +181,7 @@ module PrStatus =
     let facet = "prs"
 
     /// How much a status word wants a person, from its tone: a loud word wants somebody to
-    /// act, a busy one is on its way in, and the rest ask nothing. A pull request is never a
+    /// act, a busy one is waiting on machines, and the rest ask nothing. A pull request is never a
     /// person's TURN the way an idle agent is, so no word here is `Wanted`.
     let attention (word: string) : Attention =
         match tone word with

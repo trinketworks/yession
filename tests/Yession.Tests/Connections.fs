@@ -3343,6 +3343,22 @@ let private prPollTests =
                 | other -> failwithf "expected one row, got %A" other
             }
 
+        // The roster's sentence end to end: an agent that will merge by hand once the checks
+        // pass arms nothing, and its session read as a person's turn the whole time.
+        testCaseAsync "an idle agent is nobody's turn while a watched pull request's checks run" <|
+            async {
+                let script = scriptedFetch [ PrWatches.PrChanged (snapshotOf PrOpen ChecksPending, PrWatches.PrEtags.none) ]
+                let poller = pollerOver fixedNow script.Fetch (RecordedTransitions ()) (ResizeArray ())
+                poller.Apply [ watching { State = PrOpen; Checks = ChecksNone; WayIn = PrWayIn.Idle; Mergeable = None; Draft = false } ]
+                let! _ = poller.Poll ()
+                let waiting : Standings.Standing =
+                    { Facet = Standings.AgentStatus.facet; Word = "waiting"; Attention = Standings.Wanted }
+                let shown =
+                    Standings.AgentStatus.withWatched (Option.toList (PrWatches.summaryOf (poller.Rows ()))) (Some waiting)
+                    |> Standings.Standing.worst
+                Expect.equal (shown |> Option.map (fun s -> s.Attention)) (Some Standings.Pending) "the checks are what it waits on"
+            }
+
         testCaseAsync "the state cell says armed while auto merge holds it" <|
             async {
                 let script =

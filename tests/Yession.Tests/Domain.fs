@@ -2095,49 +2095,63 @@ let private prWatchTests =
                 [ PrTransition.Merged ] "the merge is the whole news"
 
         testCase "a status word is the last thing that happened, worst first" <| fun () ->
-            Expect.equal (PrStatus.word None PrWayIn.Armed None false PrOpen) "armed" "waiting on its checks"
-            Expect.equal (PrStatus.word None PrWayIn.Queued None false PrOpen) "queued" "waiting on the queue"
-            Expect.equal (PrStatus.word None PrWayIn.Stalled None false PrOpen) "stalled" "nobody driving"
-            Expect.equal (PrStatus.word None PrWayIn.Idle None false PrOpen) "open" "the ordinary state"
-            Expect.equal (PrStatus.word None PrWayIn.Queued None false PrMerged) "merged" "a merged PR has stopped caring what a queue thought"
-            Expect.equal (PrStatus.word None PrWayIn.Queued None false PrClosed) "closed" "and so has a closed one"
+            Expect.equal (PrStatus.word None PrWayIn.Armed ChecksNone None false PrOpen) "armed" "waiting on its checks"
+            Expect.equal (PrStatus.word None PrWayIn.Queued ChecksNone None false PrOpen) "queued" "waiting on the queue"
+            Expect.equal (PrStatus.word None PrWayIn.Stalled ChecksNone None false PrOpen) "stalled" "nobody driving"
+            Expect.equal (PrStatus.word None PrWayIn.Idle ChecksNone None false PrOpen) "open" "the ordinary state"
+            Expect.equal (PrStatus.word None PrWayIn.Queued ChecksNone None false PrMerged) "merged" "a merged PR has stopped caring what a queue thought"
+            Expect.equal (PrStatus.word None PrWayIn.Queued ChecksNone None false PrClosed) "closed" "and so has a closed one"
+
+        testCase "an open pull request with no way in says its checks are running" <| fun () ->
+            Expect.equal
+                (PrStatus.word None PrWayIn.Idle ChecksPending None false PrOpen)
+                "checking" "it is waiting on a machine, not on nothing"
+
+        testCase "settled checks leave an open pull request open" <| fun () ->
+            for checks in [ ChecksNone; ChecksGreen; ChecksRed ] do
+                Expect.equal (PrStatus.word None PrWayIn.Idle checks None false PrOpen) "open" (sprintf "%A is not under way" checks)
+
+        testCase "a review still required is the status word over running checks" <| fun () ->
+            Expect.equal
+                (PrStatus.word None PrWayIn.Idle ChecksPending (Some PrReview.Required) false PrOpen)
+                "review required" "a person over machines"
 
         testCase "a computed conflict is the status word, over queued or stalled" <| fun () ->
-            Expect.equal (PrStatus.word (Some false) PrWayIn.Idle None false PrOpen) "conflicted" "open and unmergeable"
-            Expect.equal (PrStatus.word (Some false) PrWayIn.Queued None false PrOpen) "conflicted" "a queued PR that went dirty is the conflict, not the queue"
-            Expect.equal (PrStatus.word (Some false) PrWayIn.Stalled None false PrOpen) "conflicted" "ejected FOR the conflict — name the fixable cause"
-            Expect.equal (PrStatus.word (Some true) PrWayIn.Queued None false PrOpen) "queued" "computed clean does not shout conflict"
-            Expect.equal (PrStatus.word None PrWayIn.Idle None false PrOpen) "open" "not-yet-computed is not a conflict"
-            Expect.equal (PrStatus.word (Some false) PrWayIn.Queued None false PrMerged) "merged" "a merged PR's mergeability is moot"
+            Expect.equal (PrStatus.word (Some false) PrWayIn.Idle ChecksNone None false PrOpen) "conflicted" "open and unmergeable"
+            Expect.equal (PrStatus.word (Some false) PrWayIn.Queued ChecksNone None false PrOpen) "conflicted" "a queued PR that went dirty is the conflict, not the queue"
+            Expect.equal (PrStatus.word (Some false) PrWayIn.Stalled ChecksNone None false PrOpen) "conflicted" "ejected FOR the conflict — name the fixable cause"
+            Expect.equal (PrStatus.word (Some true) PrWayIn.Queued ChecksNone None false PrOpen) "queued" "computed clean does not shout conflict"
+            Expect.equal (PrStatus.word None PrWayIn.Idle ChecksNone None false PrOpen) "open" "not-yet-computed is not a conflict"
+            Expect.equal (PrStatus.word (Some false) PrWayIn.Queued ChecksNone None false PrMerged) "merged" "a merged PR's mergeability is moot"
 
         testCase "changes requested is the status word over the way in" <| fun () ->
             Expect.equal
-                (PrStatus.word None PrWayIn.Armed (Some PrReview.ChangesRequested) false PrOpen)
+                (PrStatus.word None PrWayIn.Armed ChecksNone (Some PrReview.ChangesRequested) false PrOpen)
                 "changes requested" "auto merge will wait for ever on a review that asked for changes"
 
         testCase "a conflict outranks changes requested" <| fun () ->
             Expect.equal
-                (PrStatus.word (Some false) PrWayIn.Idle (Some PrReview.ChangesRequested) false PrOpen)
+                (PrStatus.word (Some false) PrWayIn.Idle ChecksNone (Some PrReview.ChangesRequested) false PrOpen)
                 "conflicted" "the rebase comes first, whatever the review said"
 
         testCase "behind is the status word over a stall" <| fun () ->
             Expect.equal
-                (PrStatus.word None PrWayIn.Stalled None true PrOpen)
+                (PrStatus.word None PrWayIn.Stalled ChecksNone None true PrOpen)
                 "behind" "the specific fix — update the branch — over the general symptom"
 
         testCase "an armed pull request waiting on an approval says review required" <| fun () ->
             Expect.equal
-                (PrStatus.word None PrWayIn.Armed (Some PrReview.Required) false PrOpen)
+                (PrStatus.word None PrWayIn.Armed ChecksNone (Some PrReview.Required) false PrOpen)
                 "review required" "it is waiting on a person, not on machines"
 
         testCase "an approval leaves the way in to say where it stands" <| fun () ->
             Expect.equal
-                (PrStatus.word None PrWayIn.Queued (Some PrReview.Approved) false PrOpen)
+                (PrStatus.word None PrWayIn.Queued ChecksNone (Some PrReview.Approved) false PrOpen)
                 "queued" "approved is not a blocker, so it is not the news"
 
         testCase "a merged pull request's review and base are moot" <| fun () ->
             Expect.equal
-                (PrStatus.word None PrWayIn.Idle (Some PrReview.ChangesRequested) true PrMerged)
+                (PrStatus.word None PrWayIn.Idle ChecksNone (Some PrReview.ChangesRequested) true PrMerged)
                 "merged" "it went in"
 
         testCase "every status word that wants somebody to act is said loudly" <| fun () ->

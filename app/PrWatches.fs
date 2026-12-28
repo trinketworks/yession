@@ -767,10 +767,11 @@ let private queryDef : QueryDef =
       Title = "Pull requests"
       Description =
         "The pull requests that this session watches. Each row gives the last thing that \
-         happened to it (open, armed, queued, stalled, conflicted, changes requested, \
+         happened to it (open, checking, armed, queued, stalled, conflicted, changes requested, \
          behind, review required, merged or closed). It also gives how the pull request \
          is on its way in, the rollup of its checks, and whose credential the session \
-         reads it with. `armed` means auto merge is armed and waits on what the base \
+         reads it with. `checking` means its checks still run and it is not on its way in. \
+         `armed` means auto merge is armed and waits on what the base \
          branch requires. `queued` means it is in the merge queue. `stalled` means it was \
          armed or queued, and then neither while it is still open: disarmed, or ejected \
          from the queue without a merge. `behind` means the base branch requires the head \
@@ -807,7 +808,7 @@ let word (row: PrWatchRow) : string option =
     // fact about history and a snapshot can only say what is true right now.
     row.Snapshot
     |> Option.map (fun snapshot ->
-        PrStatus.word row.Known.Mergeable row.Known.WayIn snapshot.Review snapshot.Behind snapshot.State)
+        PrStatus.word row.Known.Mergeable row.Known.WayIn snapshot.Checks snapshot.Review snapshot.Behind snapshot.State)
 
 /// Where this session's pull requests stand, as the one standing the roster reads — the
 /// only place the mapping from rows to words lives on this side.
