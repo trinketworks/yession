@@ -98,27 +98,17 @@ module PrStatus =
     /// one, and for a worse reason than a stall.
     let unreachable : string = "unreachable"
 
-    /// How loudly a status word is said, on every surface that says one — the
-    /// `pull_requests` table, the session's status block — so the same word is never red
-    /// in one and grey in the other. The word is still the word; this is only volume.
-    ///
-    /// Loud is anything waiting on somebody to ACT: a stall nobody is driving, and the
-    /// three that name their fix (conflicted, changes requested, behind). Busy is waiting
-    /// on machines: its checks, or its way in. Merged is the outcome somebody was waiting for. The
-    /// rest — open, review required, closed — are ordinary, and colouring every row would
-    /// be colouring none. A word this module has never heard of recedes.
-    let tone (word: string) : QueryTone =
+    /// No word has a colour: a stall, a conflict, changes requested, a branch behind its
+    /// base and an unreachable watch are all the agent's next piece of work or, when it
+    /// cannot do it, a "waiting" on its own line. Red is kept for a broken session. What a
+    /// word does tell is whether it waits on machines: its checks, or its way in, which is
+    /// what lets an idle agent's "waiting" rest (`AgentStatus.withWatched`).
+    let underWay (word: string) : bool =
         match word with
-        | "merged" -> ToneOk
-        | "stalled"
-        | "conflicted"
-        | "changes requested"
-        | "behind" -> ToneBad
-        | said when said = unreachable -> ToneBad
         | "checking"
         | "armed"
-        | "queued" -> ToneBusy
-        | _ -> ToneMuted
+        | "queued" -> true
+        | _ -> false
 
     /// Worst first. What "worst" means here is how much it wants a person: an unreachable
     /// watch is not being driven at all, a stalled pull request has nobody driving it, a
@@ -180,24 +170,17 @@ module PrStatus =
     /// The facet a session's pull requests are reported under.
     let facet = "prs"
 
-    /// How much a status word wants a person, from its tone: a loud word wants somebody to
-    /// act, a busy one is waiting on machines, and the rest ask nothing. A pull request is never a
-    /// person's TURN the way an idle agent is, so no word here is `Wanted`.
-    let attention (word: string) : Attention =
-        match tone word with
-        | ToneBad -> Wrong
-        | ToneBusy -> Pending
-        | ToneOk
-        | ToneMuted -> Rest
-
-    /// The summary as a standing: the line, at the attention of its worst live word. `None`
-    /// exactly when the summary is silent.
+    /// The summary as a standing, always at rest: a pull request never sets a session's mark,
+    /// not even an unreachable one, because the agent that cannot drive it says "waiting".
+    /// `None` exactly when the summary is silent.
     let summary (standings: (string * string) list) : Standing option =
         match summarize standings with
         | "" -> None
-        | line ->
-            let worst = standings |> List.map snd |> List.filter live |> List.reduce worse
-            Some { Facet = facet; Word = line; Attention = attention worst }
+        | line -> Some { Facet = facet; Word = line; Attention = Rest }
+
+    /// Whether any live pull request is waiting on machines (`underWay`).
+    let anyUnderWay (standings: (string * string) list) : bool =
+        standings |> List.exists (fun (_, word) -> live word && underWay word)
 
     /// How a pull request is named in a one-line summary: its number, because the surface
     /// showing it belongs to one session and a session's watches are rarely spread over
@@ -224,6 +207,15 @@ module PrStatus =
         let pr = "pr"
         let state = "state"
         let status = "status"
+
+    /// What the query's status column says of a watch the session can still read, so a
+    /// browser tells a broken watch from a healthy one by these words rather than by a
+    /// colour: every other word in that column is the provider's reason it cannot be read.
+    module Health =
+        let ok = "ok"
+        /// Healthy, and its forge pushes news rather than waiting to be polled.
+        let okPushed = "ok (push)"
+        let readable (said: string) : bool = said = ok || said = okPushed
 
     /// What one watch contributes to a summary, from the three facts every surface has in
     /// some shape: how it is named, the word for where it stands, and whether the session

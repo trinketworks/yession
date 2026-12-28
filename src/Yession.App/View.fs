@@ -527,9 +527,10 @@ module View =
                   <dl class="{Style.queryLegendEntries}">{rows}</dl>
                 </details>"""
 
-    /// Where this session stands — the standings the Manager's roster shows for it, worst
-    /// first (`ClientModel.standings`) — at the top of the column, where they are said at every
-    /// width. The header used to say them, which on a phone spent the title's band on a word
+    /// Where this session stands — the lines the Manager's roster shows for it
+    /// (`ClientModel.statusReport`), what it is doing first and then its outputs worst first,
+    /// so an output in trouble never takes the activity's place — at the top of the column,
+    /// where they are said at every width. The header used to say them, which on a phone spent the title's band on a word
     /// the conversation was already showing; the band now wears only the worst one's mark,
     /// under the chevron that opens this (`navReopenMark`).
     ///
@@ -539,7 +540,8 @@ module View =
     /// are one press away in settings. Nothing to say, no block: a heading over nothing is a
     /// thing to learn to skip.
     let private standingsSection (dispatch: ClientMsg -> unit) (model: ClientModel) : TemplateResult =
-        match ClientModel.standings model |> Standings.Standing.byConcern with
+        let report = ClientModel.statusReport model
+        match Option.toList report.Activity @ Standings.Standing.byConcern report.Outputs with
         | [] -> Lit.nothing
         | standings ->
             let row (standing: Standings.Standing) =
@@ -2324,7 +2326,7 @@ module View =
             |> List.map (fun (who, p) -> remoteCursor model who p)
         // The worst standing rides the way into the column that says them all, and its word
         // rides the control's name, so a screen reader hears what the mark shows.
-        let worst = Standings.Standing.worst (ClientModel.standings model)
+        let worst = Standings.Standing.worst (Standings.StatusReport.lines (ClientModel.statusReport model))
         let reopenLabel =
             match worst with
             | Some standing -> sprintf "Show sidebar, %s" standing.Word

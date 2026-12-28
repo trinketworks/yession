@@ -832,17 +832,23 @@ let mutable private agentStanding : Standings.Standing option = None
 /// How far the agent's task list has got, as the Host last said it, sent with the standings.
 let mutable private taskGauge : Standings.TaskGauge option = None
 
-/// Tell the Manager where this session stands: its agent, then its pull requests. Sent only
-/// where something MOVED — the agent's standing changed, a watch started or stopped, or a
-/// look found news — so an unchanged list is not re-posted every fifteen seconds, and the
-/// Manager's own "publish only when it changed" stays the one de-duplication rather than
-/// the second of two.
+/// Tell the Manager where this session stands: its agent as its activity, its pull requests
+/// as its outputs. Sent only where something MOVED — the agent's standing changed, a watch
+/// started or stopped, or a look found news — so an unchanged report is not re-posted every
+/// fifteen seconds, and the Manager's own "publish only when it changed" stays the one
+/// de-duplication rather than the second of two.
 let private publishStatus () =
     match reportStatus with
     | Some report ->
-        let prs = PrWatches.summaryOf (prWatchers.Rows ()) |> Option.toList
+        let prs = PrWatches.standingsOf (prWatchers.Rows ())
         Async.StartImmediate (
-            report ({ Standings = Standings.AgentStatus.withWatched prs agentStanding; Tasks = taskGauge } : Standings.StatusReport)
+            report (
+                Standings.AgentStatus.withWatched
+                    (PrStatus.anyUnderWay prs)
+                    (PrStatus.summary prs |> Option.toList)
+                    agentStanding
+                    taskGauge
+            )
         )
     | None -> ()
 

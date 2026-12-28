@@ -2154,11 +2154,19 @@ let private prWatchTests =
                 (PrStatus.word None PrWayIn.Idle ChecksNone (Some PrReview.ChangesRequested) true PrMerged)
                 "merged" "it went in"
 
-        testCase "every status word that wants somebody to act is said loudly" <| fun () ->
-            // One volume per word, read by the table and the status block alike: a word
-            // that is red in one and grey in the other is a surface understating it.
-            for word in [ "stalled"; "conflicted"; "changes requested"; "behind"; PrStatus.unreachable ] do
-                Expect.equal (PrStatus.tone word) ToneBad (sprintf "%s wants somebody" word)
+        testCase "only checks and a way in are a pull request's machine work" <| fun () ->
+            for word in [ "checking"; "armed"; "queued" ] do
+                Expect.isTrue (PrStatus.underWay word) (sprintf "%s waits on machines" word)
+            for word in [ "stalled"; "conflicted"; "changes requested"; "behind"; "open"; "merged"; PrStatus.unreachable ] do
+                Expect.isFalse (PrStatus.underWay word) (sprintf "%s does not" word)
+            let at word = "#1", word
+            Expect.isTrue (PrStatus.anyUnderWay [ at "conflicted"; at "queued" ]) "one under way is enough"
+            Expect.isFalse (PrStatus.anyUnderWay [ at "open"; at "merged" ]) "and none is none"
+
+        testCase "a watch's health is read by its healthy words, not a colour" <| fun () ->
+            Expect.isTrue (PrStatus.Health.readable PrStatus.Health.ok) "ok"
+            Expect.isTrue (PrStatus.Health.readable PrStatus.Health.okPushed) "ok, pushed"
+            Expect.isFalse (PrStatus.Health.readable "github rejected this credential") "the provider's reason is not"
 
         testCase "a review still required wants a person more than an armed pull request" <| fun () ->
             Expect.equal (PrStatus.worse "armed" "review required") "review required" "a person over machines"
@@ -2226,19 +2234,16 @@ let private prWatchTests =
                 (Some ("#12", PrStatus.unreachable))
                 "but one that cannot be read is, whether or not it was ever read"
 
-        // The summary as a standing is the line the roster already said, at the volume the
-        // strip already said it — one rule, so the two cannot drift.
+        // The summary as a standing is the line the roster already said, and it never sets
+        // the session's mark, whatever it says.
         testCase "a pull request summary is a standing only when it says something" <| fun () ->
             let at n word = PrStatus.label (PrRef.create repo n |> expect), word
             Expect.equal (PrStatus.summary [ at 1 "merged" ]) None "silence is no standing"
             let said = PrStatus.summary [ at 1 "queued"; at 2 "conflicted"; at 3 "merged" ] |> Option.get
             Expect.equal said.Word "2 PRs · 1 conflicted" "the summary's own line"
-            Expect.equal said.Attention Standings.Wrong "at its worst live word's attention"
             Expect.equal said.Facet PrStatus.facet "under the pull requests' facet"
-            let pending = PrStatus.summary [ at 1 "queued" ] |> Option.get
-            Expect.equal pending.Attention Standings.Pending "on its way in is a machine's work, and asks for nobody"
-            let opened = PrStatus.summary [ at 1 "open" ] |> Option.get
-            Expect.equal opened.Attention Standings.Rest "an ordinary word rests"
+            for words in [ [ at 1 "conflicted" ]; [ at 1 "queued" ]; [ at 1 PrStatus.unreachable ]; [ at 1 "stalled" ] ] do
+                Expect.equal (PrStatus.summary words |> Option.get).Attention Standings.Rest "a pull request always rests"
 
         testCase "the standing shown alone is the one that wants a person most" <| fun () ->
             let at facet attention : Standings.Standing = { Facet = facet; Word = facet; Attention = attention }
@@ -2296,26 +2301,18 @@ let private prWatchTests =
             let at facet word attention : Standings.Standing = { Facet = facet; Word = word; Attention = attention }
             let waiting = at Standings.AgentStatus.facet "waiting" Standings.Wanted
             let working = at Standings.AgentStatus.facet "working" Standings.Working
-            let armed = at "prs" "2 PRs · 1 armed" Standings.Pending
-            let fine = at "prs" "#42 open" Standings.Rest
-            let conflicted = at "prs" "#42 conflicted" Standings.Wrong
-            let settled = Standings.AgentStatus.withWatched [ armed ] (Some waiting)
-            Expect.equal settled [ { waiting with Attention = Standings.Rest }; armed ] "waiting on the checks, at rest, agent first"
-            Expect.equal (Standings.Standing.worst settled) (Some armed) "the one shown alone is the work under way"
-            Expect.equal
-                (Standings.AgentStatus.withWatched [ fine ] (Some waiting))
-                [ waiting; fine ]
-                "with nothing under way, idle is still their turn"
-            Expect.equal
-                (Standings.AgentStatus.withWatched [ conflicted ] (Some waiting))
-                [ waiting; conflicted ]
-                "a wrong thing settles nothing"
-            Expect.equal
-                (Standings.AgentStatus.withWatched [ armed ] (Some working))
-                [ working; armed ]
-                "an agent at work is left as it is"
-            Expect.equal (Standings.Standing.worst [ working; armed ]) (Some working) "and shown over the checks"
-            Expect.equal (Standings.AgentStatus.withWatched [ armed ] None) [ armed ] "no agent standing yet, none invented"
+            let armed = at "prs" "2 PRs · 1 armed" Standings.Rest
+            let conflicted = at "prs" "#42 conflicted" Standings.Rest
+            let report underWay watched agent = Standings.AgentStatus.withWatched underWay watched agent None
+            let says (activity: Standings.Standing option) outputs : Standings.StatusReport =
+                { Standings.StatusReport.empty with Activity = activity; Outputs = outputs }
+            let settled = report true [ armed ] (Some waiting)
+            Expect.equal settled (says (Some { waiting with Attention = Standings.Rest }) [ armed ]) "waiting on the checks, at rest, as the activity"
+            Expect.equal (report false [ conflicted ] (Some waiting)) (says (Some waiting) [ conflicted ]) "a conflict waits on the agent, so idle is still their turn"
+            Expect.equal (report true [ armed ] (Some working)) (says (Some working) [ armed ]) "an agent at work is left as it is"
+            Expect.equal (report true [ armed ] None) (says None [ armed ]) "no agent standing yet, none invented"
+            let gauge : Standings.TaskGauge = { Standings.TaskGauge.Done = 1; Total = 3; Current = None }
+            Expect.equal (Standings.AgentStatus.withWatched false [] None (Some gauge)).Tasks (Some gauge) "the task gauge rides along"
 
         testCase "a watch cannot be built on the deployment's own credential" <| fun () ->
             // The rule lives on the event, where every construction goes through it: the

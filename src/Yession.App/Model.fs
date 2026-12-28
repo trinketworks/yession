@@ -5460,12 +5460,12 @@ module ClientModel =
             | Some (CellStatus (said, _)) -> Some said
             | Some (CellText said) -> Some said
             | _ -> None
-        // The TONE and never the sentence: a health line's words are the provider's and
-        // change with it, while the tone is this repository's own verdict vocabulary.
+        // The healthy words and never the broken sentence: a health line's words are the
+        // provider's and change with it, while the healthy ones are this repository's own.
         let readable row =
-            match cell row PrStatus.Columns.status with
-            | Some (CellStatus (_, ToneBad)) -> false
-            | _ -> true
+            match text row PrStatus.Columns.status with
+            | Some said -> PrStatus.Health.readable said
+            | None -> true
         match model.Queries.Values |> Map.tryFind PrStatus.Columns.query with
         | Some (RowsOf rows) ->
             rows
@@ -5525,42 +5525,29 @@ module ClientModel =
             else
                 standing)
 
-    /// Where this session stands: its agent, then its pull requests — the order the session
-    /// reports them to the Manager in. The sidebar's status block says each of them, and the
-    /// reopen chevron wears the worst while the sidebar is shut.
-    let standings (model: ClientModel) : Standings.Standing list =
-        Standings.AgentStatus.withWatched (Option.toList (PrStatus.summary (prStandings model))) (agentStanding model)
+    /// Where this session stands: its agent as its activity, its pull requests as its
+    /// outputs, as the session reports them to the Manager. The sidebar's status block says
+    /// each of them, and the reopen chevron wears the worst while the sidebar is shut. No
+    /// task gauge: this page draws the task list itself.
+    let statusReport (model: ClientModel) : Standings.StatusReport =
+        let prs = prStandings model
+        Standings.AgentStatus.withWatched (PrStatus.anyUnderWay prs) (Option.toList (PrStatus.summary prs)) (agentStanding model) None
 
-    /// What a pull-request watch puts in front of the tab name, for somebody who is not
-    /// looking at this tab at all — the only surface that reaches them there.
+    /// What goes in front of the tab name, for somebody who is not looking at this tab at
+    /// all — the only surface that reaches them there.
     ///
-    /// Two signals and deliberately not three. A red suite is the AGENT's to fix and it is
-    /// already fixing it, so interrupting a person with one trains them to ignore the mark
-    /// by the time it means something. What reaches them is the two facts nobody else is
-    /// acting on:
-    ///
-    /// - `⚠` — a live watch stalled, or one nobody can read any more. Both mean the same
-    ///   thing to the person waiting: this pull request has stopped being on its way in and
-    ///   no machine is going to notice.
+    /// - `⚠` — the agent's standing at `Wrong`: a sign-in nobody but a person can give. A
+    ///   pull request's trouble never warns, stalled and unreachable included: it is the
+    ///   agent's to fix, and when it cannot, the agent says "waiting" for itself.
     /// - `✓` — something merged and the watch is still there. Stop waiting; the watch going
     ///   away is what clears it.
     ///
-    /// The warning wins, because a tab can only say one thing and the one that needs a
-    /// person is the one that has stopped moving.
-    ///
-    /// The agent adds one case to the warning and no other: its standing at `Wrong`, which
-    /// is a sign-in nobody but a person can give. Working, waiting and running a command are
-    /// the agent getting on with it, which is the red suite's reason again.
+    /// The warning wins, because a tab can only say one thing.
     let private tabSignal (model: ClientModel) : string =
         let prs = prStandings model
-        // No `live` filter on these two: a watch that stalled or cannot be read is by
-        // construction still owed, so asking would be asking a question with one answer.
-        let stopped =
-            prs |> List.exists (fun (_, word) -> word = "stalled" || word = PrStatus.unreachable)
         let agentStuck =
-            standings model
-            |> List.exists (fun s -> s.Facet = Standings.AgentStatus.facet && s.Attention = Standings.Wrong)
-        if stopped || agentStuck then "⚠ "
+            (statusReport model).Activity |> Option.exists (fun s -> s.Attention = Standings.Wrong)
+        if agentStuck then "⚠ "
         elif prs |> List.exists (fun (_, word) -> word = "merged") then "✓ "
         else ""
 
