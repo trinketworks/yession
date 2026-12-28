@@ -70,8 +70,8 @@ module Standing =
         | Absent -> 4
         | Rest -> 5
 
-    /// The one to show where there is room for one. Ties go to the earlier, so a producer
-    /// that lists its facets in a fixed order gets a stable answer.
+    /// The one to show where there is room for one. Ties go to the earlier, so a list in a
+    /// fixed order gets a stable answer.
     let worst (standings: Standing list) : Standing option =
         // A fold rather than `List.minBy`, whose tie under Fable is the LAST.
         standings
@@ -111,11 +111,25 @@ module TaskGauge =
                   Current = progress.Current |> Option.map (fun task -> task.ActiveForm |> Option.defaultValue task.Subject) }
         else None
 
-/// What a session says about itself to whoever lists it: its standings, and how far its task
-/// list has got.
+/// What a session says about itself to whoever lists it, each line by its role: what it is
+/// doing now, what its work has made and follows outside it, and how far its task list has
+/// got. A role says where a line goes, and its attention says how loudly, so a listener
+/// places a line without learning what it is about, and a broken pull request cannot push
+/// what the session is doing out of its place.
 type StatusReport =
-    { Standings : Standing list
+    { /// What the session is doing right now ("working", "waiting"). At most one.
+      Activity : Standing option
+      /// What the work has made and follows outside the session: its pull requests today.
+      Outputs : Standing list
       Tasks : TaskGauge option }
+
+module StatusReport =
+
+    let empty : StatusReport = { Activity = None; Outputs = []; Tasks = None }
+
+    /// Every line of either role, the activity first, for a listener that ranks them all:
+    /// the rail mark and the tab title wear the worst of them, whatever its role.
+    let lines (report: StatusReport) : Standing list = Option.toList report.Activity @ report.Outputs
 
 /// What the session knows about its agent right now — the same facts the host already reads
 /// to decide whether it is in use, put where a cheap test reaches the rule over them.
@@ -167,17 +181,18 @@ module AgentStatus =
         elif List.isEmpty situation.BusyTerminals then say "waiting" Wanted
         else say "running" Pending
 
-    /// Where a session stands, in the order it reports it: its agent, then what it watches.
-    /// The one way the two are put together, so the Manager's roster and the session page
-    /// cannot disagree about it.
+    /// Where a session stands: its agent is its activity, and what it watches are its
+    /// outputs. The one way the two are put together, so the Manager's roster and the session
+    /// page cannot disagree about it.
     ///
     /// An idle agent is a person's turn only while nothing it watches is under way. With a
     /// pull request still checking, the agent is waiting on the checks, not on anybody, and a
     /// green "waiting" ranked over them sent a person to a session that had nothing for them.
     /// It still says "waiting", at rest, so the sidebar still names what the agent is doing.
-    let withWatched (watched: Standing list) (agent: Standing option) : Standing list =
+    let withWatched (watched: Standing list) (agent: Standing option) (tasks: TaskGauge option) : StatusReport =
         let underWay = watched |> List.exists (fun s -> s.Attention = Pending)
-        let agent =
+        { Activity =
             agent
             |> Option.map (fun a -> if underWay && a.Attention = Wanted then { a with Attention = Rest } else a)
-        Option.toList agent @ watched
+          Outputs = watched
+          Tasks = tasks }

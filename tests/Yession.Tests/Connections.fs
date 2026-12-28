@@ -3354,7 +3354,8 @@ let private prPollTests =
                 let waiting : Standings.Standing =
                     { Facet = Standings.AgentStatus.facet; Word = "waiting"; Attention = Standings.Wanted }
                 let shown =
-                    Standings.AgentStatus.withWatched (Option.toList (PrWatches.summaryOf (poller.Rows ()))) (Some waiting)
+                    Standings.AgentStatus.withWatched (Option.toList (PrWatches.summaryOf (poller.Rows ()))) (Some waiting) None
+                    |> Standings.StatusReport.lines
                     |> Standings.Standing.worst
                 Expect.equal (shown |> Option.map (fun s -> s.Attention)) (Some Standings.Pending) "the checks are what it waits on"
             }

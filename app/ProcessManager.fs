@@ -48,10 +48,13 @@ type SessionView =
       /// What the session last said about itself, for a roster reader deciding which of six
       /// sessions wants them. The Manager stores what it was told and never learns what a
       /// standing is about, and it is launch-scoped, so a stopped session never shows a claim
-      /// about work it is no longer doing. Empty when there is nothing to say.
-      Standings : Standing list
+      /// about work it is no longer doing. None when there is nothing to say.
+      Activity : Standing option
+      /// What the session's work has made and follows, as it last said (`StatusReport`).
+      /// Launch-scoped, as the activity is.
+      Outputs : Standing list
       /// How far the session's task list has got, as it last said, while it has anything to
-      /// say (`TaskGauge`). Launch-scoped, as the standings are.
+      /// say (`TaskGauge`). Launch-scoped, as the activity is.
       Tasks : TaskGauge option
       /// What the session last told the hosts of the deployment. The Manager stores the set
       /// and relays it in the registry stream, and does not read the data. Launch-scoped, as
@@ -876,9 +879,10 @@ let createWithUi
     let viewOf (record: SessionRecord) : SessionView =
         { Record = record
           Status = statusOf record
-          Standings =
+          Activity = Map.tryFind (SessionId.value record.SessionId) standings |> Option.bind (fun report -> report.Activity)
+          Outputs =
             Map.tryFind (SessionId.value record.SessionId) standings
-            |> Option.map (fun report -> report.Standings)
+            |> Option.map (fun report -> report.Outputs)
             |> Option.defaultValue []
           Tasks = Map.tryFind (SessionId.value record.SessionId) standings |> Option.bind (fun report -> report.Tasks)
           Announcements = Map.tryFind (SessionId.value record.SessionId) announcements |> Option.defaultValue [] }
@@ -984,13 +988,16 @@ let createWithUi
             match Map.tryFind secret secretSessions with
             | Some sessionId ->
                 let key = SessionId.value sessionId
-                let next = { said with Standings = said.Standings |> List.filter (fun s -> s.Word.Trim () <> "") }
-                let held = Map.tryFind key standings |> Option.defaultValue { Standings = []; Tasks = None }
+                let spoken (s: Standing) = s.Word.Trim () <> ""
+                let next =
+                    { said with
+                        Activity = said.Activity |> Option.filter spoken
+                        Outputs = said.Outputs |> List.filter spoken }
+                let held = Map.tryFind key standings |> Option.defaultValue StatusReport.empty
                 if held <> next then
                     standings <-
-                        match next with
-                        | { Standings = []; Tasks = None } -> Map.remove key standings
-                        | some -> Map.add key some standings
+                        if next = StatusReport.empty then Map.remove key standings
+                        else Map.add key next standings
                     publishSessions ()
                 return Ok ()
             | None -> return Error "invalid control secret"
