@@ -529,7 +529,8 @@ let private projectionTests =
                 { model with
                     Link = SessionLink.Current
                     Session = Some (Yession.Domain.SessionId.create "demo-session" |> expect)
-                    Conversation = { model.Conversation with Recent = [ item ] } }
+                    // Somebody spoke first: before that, the whole timeline is the shut startup.
+                    Conversation = { model.Conversation with Recent = [ item; { item with MessageId = Yession.Domain.MessageId.create "msg-opening" |> expect; Author = Yession.Domain.Principal.toActor ada; Content = ItemContent.Message "go"; Offset = Yession.Domain.EventOffset.zero } ] } }
             let line = Support.render model
             Expect.stringContains line "with 2 answers" "the line counts them"
             Expect.isFalse (line.Contains "data-surface-responses") "and the list waits in the fold"

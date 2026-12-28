@@ -67,6 +67,19 @@ let private offeredModels =
     [ AgentModel.create pickedModel "Example Large"
       AgentModel.create (ModelId.create "example-model-small" |> expect) "Example Small" ]
 
+/// A transcript, newest first, in which someone has spoken before `items` happened. Before a
+/// person's first message the whole timeline is the startup, drawn shut under one header, so a
+/// case about how an ACT draws puts the act where acts really are: after the conversation began.
+let private afterSpeech (items: ConversationItem list) : ConversationItem list =
+    let opening : ConversationItem =
+        { MessageId = MessageId.create "msg-opening" |> expect
+          Author = PeerRef ada
+          Content = ItemContent.Message "go"
+          Status = Complete
+          Offset = EventOffset.zero
+          Woke = None; CausedBy = None }
+    List.rev (opening :: items)
+
 /// A model exercising every UI element at once: connected, mid catch-up, one draft
 /// (sendable), one queued message (editable/reorderable/deletable), a completed human
 /// message, a streaming agent response, and a running agent turn.
@@ -616,7 +629,7 @@ let private renderRunningBy (author: ActorRef) : string =
           Status = ConversationItemStatus.Running
           Offset = EventOffset.create 1L |> expect
           Woke = None; CausedBy = None }
-    Support.render { representativeModel with Conversation = { representativeModel.Conversation with Recent = List.rev ([ running ]) } }
+    Support.render { representativeModel with Conversation = { representativeModel.Conversation with Recent = afterSpeech [ running ] } }
 
 /// What the theme paints the fixtures' green (SGR 32) as: the classes a themed run wears, named
 /// through `Style` so that no case here knows their Tailwind string. A run the theme gave NO class
@@ -2035,7 +2048,7 @@ let private uiChecklistTests =
                   Woke = None; CausedBy = None }
             let model =
                 { representativeModel with
-                    Conversation = { representativeModel.Conversation with Recent = List.rev ([ richItem ]) } }
+                    Conversation = { representativeModel.Conversation with Recent = afterSpeech [ richItem ] } }
             let html = Support.render model
             let timeline =
                 let start = html.IndexOf Dom.Hooks.conversation
@@ -2065,7 +2078,7 @@ let private uiChecklistTests =
                   Woke = None; CausedBy = None }
             let model =
                 { representativeModel with
-                    Conversation = { representativeModel.Conversation with Recent = List.rev ([ note ]) } }
+                    Conversation = { representativeModel.Conversation with Recent = afterSpeech [ note ] } }
             let html = Support.render model
             Expect.isTrue (html.Contains "data-act-note") "the note hook renders"
             Expect.isTrue ((Support.readable html).Contains "removed repo ") "the act reads as its sentence"
@@ -2092,7 +2105,7 @@ let private uiChecklistTests =
                   Woke = None; CausedBy = None }
             let model =
                 { representativeModel with
-                    Conversation = { representativeModel.Conversation with Recent = List.rev ([ note ]) } }
+                    Conversation = { representativeModel.Conversation with Recent = afterSpeech [ note ] } }
             let html = Support.render model
             let noteStart = html.IndexOf "data-act-note"
             // To the article's own END, not a fixed number of characters: an article grows
@@ -2128,7 +2141,7 @@ let private uiChecklistTests =
                   Woke = None; CausedBy = None }
             let model =
                 { representativeModel with
-                    Conversation = { representativeModel.Conversation with Recent = List.rev ([ edited ]) } }
+                    Conversation = { representativeModel.Conversation with Recent = afterSpeech [ edited ] } }
             let html = Support.render model
             Expect.isTrue ((Support.readable html).Contains "edited src/A.fs") "the headline names the file"
             // Behind the disclosure, which is where a diff belongs: the line says what
@@ -2157,7 +2170,7 @@ let private uiChecklistTests =
                   Woke = None; CausedBy = None }
             let model =
                 { representativeModel with
-                    Conversation = { representativeModel.Conversation with Recent = List.rev ([ written ]) } }
+                    Conversation = { representativeModel.Conversation with Recent = afterSpeech [ written ] } }
             let html = Support.render model
             Expect.isTrue ((Support.readable html).Contains "wrote src/B.fs") "the headline says it was written"
             Expect.isFalse (html.Contains "data-act-fact=\"diff\"") "nothing pretends to be a diff"
@@ -2186,7 +2199,7 @@ let private uiChecklistTests =
                   Woke = None; CausedBy = None }
             let model =
                 { representativeModel with
-                    Conversation = { representativeModel.Conversation with Recent = List.rev ([ push ]) } }
+                    Conversation = { representativeModel.Conversation with Recent = afterSpeech [ push ] } }
             let html = Support.render model
             let start = html.IndexOf (Dom.attr "data-entity" (EntityRef.said (EntityRef.Repo hello)))
             Expect.isTrue (start >= 0) "the repository is its own element on the push"
@@ -2209,7 +2222,7 @@ let private uiChecklistTests =
                   Woke = None; CausedBy = None }
             let model =
                 { representativeModel with
-                    Conversation = { representativeModel.Conversation with Recent = List.rev ([ note ]) } }
+                    Conversation = { representativeModel.Conversation with Recent = afterSpeech [ note ] } }
             let behind = Support.behindFold (FoldKey.Act (MessageId.create "msg-said-note" |> expect)) model
             Expect.isTrue (behind.Contains "data-act-said") "every act offers what the agent was told"
             let element = behind.Substring (behind.IndexOf "data-act-said")
@@ -2250,7 +2263,7 @@ let private uiChecklistTests =
                   Woke = None; CausedBy = None }
             let model =
                 { representativeModel with
-                    Conversation = { representativeModel.Conversation with Recent = List.rev ([ note ]) } }
+                    Conversation = { representativeModel.Conversation with Recent = afterSpeech [ note ] } }
             let behind = Support.behindFold (FoldKey.Act noteId) model
             let element = behind.Substring (behind.IndexOf "data-act-account")
             Expect.equal (Support.readable (element.Substring (element.IndexOf ">" + 1))) account "the account, as the prompt holds it"
@@ -2268,7 +2281,7 @@ let private uiChecklistTests =
                   Woke = None; CausedBy = None }
             let model =
                 { representativeModel with
-                    Conversation = { representativeModel.Conversation with Recent = List.rev ([ note ]) } }
+                    Conversation = { representativeModel.Conversation with Recent = afterSpeech [ note ] } }
             Expect.isFalse
                 ((Support.render model).Contains (Dom.attr "data-fold" (FoldKey.value (FoldKey.Act noteId))))
                 "no arrow over an empty fold"
@@ -2288,7 +2301,7 @@ let private uiChecklistTests =
                   Woke = None; CausedBy = None }
             let folded =
                 { representativeModel with
-                    Conversation = { representativeModel.Conversation with Recent = List.rev ([ note ]) } }
+                    Conversation = { representativeModel.Conversation with Recent = afterSpeech [ note ] } }
             let control (html: string) =
                 let at = html.IndexOf (Dom.attr "data-fold" "act-msg-fold-note")
                 Expect.isTrue (at >= 0) "the act offers a fold"
@@ -2330,7 +2343,7 @@ let private uiChecklistTests =
                   Woke = None; CausedBy = None }
             let model =
                 { representativeModel with
-                    Conversation = { representativeModel.Conversation with Recent = List.rev ([ note ]) } }
+                    Conversation = { representativeModel.Conversation with Recent = afterSpeech [ note ] } }
             let shut = Support.render model
             // The wrapper stays, always: `aria-controls` names it, the control's state rides
             // it, and a fold that vanished when shut would be a control pointing at nothing.
@@ -2368,7 +2381,7 @@ let private uiChecklistTests =
             let html =
                 Support.render
                     { representativeModel with
-                        Conversation = { representativeModel.Conversation with Recent = List.rev ([ running ]) } }
+                        Conversation = { representativeModel.Conversation with Recent = afterSpeech [ running ] } }
             Expect.isFalse (html.Contains (Dom.attr "data-fold" "act-msg-running")) "no fold while it runs"
             Expect.isTrue (html.Contains "data-act-status=\"running\"") "the pulse has the gutter"
 
@@ -2409,7 +2422,7 @@ let private uiChecklistTests =
                   Woke = None; CausedBy = None }
             let model =
                 { representativeModel with
-                    Conversation = { representativeModel.Conversation with Recent = List.rev ([ start ]) } }
+                    Conversation = { representativeModel.Conversation with Recent = afterSpeech [ start ] } }
             let behind = Support.behindFold (FoldKey.Act (MessageId.create "msg-start" |> expect)) model
             let fact = behind.IndexOf (Dom.attr "data-act-fact" "forwarded")
             Expect.isTrue (fact >= 0) "the forwarding is on the start"
@@ -2437,7 +2450,7 @@ let private uiChecklistTests =
 
         let renderedAsk (granted: string list) =
             { representativeModel with
-                Conversation = { representativeModel.Conversation with Recent = [ capabilityAsk granted ] } }
+                Conversation = { representativeModel.Conversation with Recent = afterSpeech [ capabilityAsk granted ] } }
 
         // What a repo asks for is a list a person reads DOWN, deciding about each line. The
         // promise is that each grant is its own element in the fold — not that it is drawn
@@ -2489,7 +2502,7 @@ let private uiChecklistTests =
             let html =
                 Support.render
                     { representativeModel with
-                        Conversation = { representativeModel.Conversation with Recent = List.rev ([ forAda ]) } }
+                        Conversation = { representativeModel.Conversation with Recent = afterSpeech [ forAda ] } }
             let noteStart = html.IndexOf "data-act-note"
             let note = html.Substring (noteStart, html.IndexOf ("</article>", noteStart) - noteStart)
             Expect.isTrue
@@ -2512,7 +2525,7 @@ let private uiChecklistTests =
             let html =
                 Support.render
                     { representativeModel with
-                        Conversation = { representativeModel.Conversation with Recent = List.rev ([ sandboxStartBy by ]) } }
+                        Conversation = { representativeModel.Conversation with Recent = afterSpeech [ sandboxStartBy by ] } }
             Expect.equal (sandboxNameOn html) "dev" "the scope is the author's, so the name drops it"
 
         // Under any other author the scope stays: the agent starting `octo/hello:dev` beside
@@ -2521,7 +2534,7 @@ let private uiChecklistTests =
             let html =
                 Support.render
                     { representativeModel with
-                        Conversation = { representativeModel.Conversation with Recent = List.rev ([ sandboxStartBy ActorRef.Agent ]) } }
+                        Conversation = { representativeModel.Conversation with Recent = afterSpeech [ sandboxStartBy ActorRef.Agent ] } }
             Expect.equal (sandboxNameOn html) "octo/hello:dev" "nothing over it says which repo, so the name does"
 
         // The one disclosure on a start still carries what the agent read, to the character
@@ -2533,7 +2546,7 @@ let private uiChecklistTests =
                 Support.behindFold
                     (FoldKey.Act (MessageId.create "msg-dev" |> expect))
                     { representativeModel with
-                        Conversation = { representativeModel.Conversation with Recent = List.rev ([ item ]) } }
+                        Conversation = { representativeModel.Conversation with Recent = afterSpeech [ item ] } }
             Expect.isTrue (behind.Contains "data-act-said") "the sentence is offered"
             let element = behind.Substring (behind.IndexOf "data-act-said")
             let text = Support.readable (element.Substring (element.IndexOf ">" + 1))
@@ -2554,7 +2567,7 @@ let private uiChecklistTests =
             let html =
                 Support.render
                     { representativeModel with
-                        Conversation = { representativeModel.Conversation with Recent = List.rev ([ note ]) } }
+                        Conversation = { representativeModel.Conversation with Recent = afterSpeech [ note ] } }
             let start = html.IndexOf (Dom.attr "data-entity" (EntityRef.said (EntityRef.Pr pr)))
             Expect.isTrue (start >= 0) "the pull request is its own element on the note"
             let opened = html.LastIndexOf ("<a ", start)
@@ -2574,7 +2587,7 @@ let private uiChecklistTests =
                   Woke = None; CausedBy = None }
             let model =
                 { representativeModel with
-                    Conversation = { representativeModel.Conversation with Recent = List.rev ([ note ]) } }
+                    Conversation = { representativeModel.Conversation with Recent = afterSpeech [ note ] } }
             let html = Support.render model
             Expect.isTrue ((Support.readable html).Contains "removed repo ") "the act reads as its sentence"
             Expect.isFalse (html.Contains "data-act-detail") "and no second line under it"
@@ -2597,7 +2610,7 @@ let private uiChecklistTests =
                 { representativeModel with
                     Conversation =
                         { representativeModel.Conversation with
-                            Recent = List.rev [ agentItem asked None; agentItem woken (Some CommandFinished) ] } }
+                            Recent = afterSpeech [ agentItem asked None; agentItem woken (Some CommandFinished) ] } }
             let html = Support.render model
             // Scoped to each article, because a whole-page render contains both and a bare
             // `Contains` would pass with the mark on the wrong one.
@@ -3012,7 +3025,7 @@ let private uiChecklistTests =
                   Woke = None; CausedBy = None }
             let model =
                 { representativeModel with
-                    Conversation = { representativeModel.Conversation with Recent = List.rev [ merged ] } }
+                    Conversation = { representativeModel.Conversation with Recent = afterSpeech [ merged ] } }
             Expect.isTrue
                 ((ruleOf "msg-1" (Support.render model)).Contains "Merged PR #12 Add feature")
                 "nobody will ever name this chapter, so its only name had better be on the rule"
@@ -3401,7 +3414,7 @@ let private contentListTests =
               Woke = None; CausedBy = None }
         let withShare (name: string) =
             { representativeModel with
-                Conversation = { representativeModel.Conversation with Recent = List.rev ([ shareOf name ]) } }
+                Conversation = { representativeModel.Conversation with Recent = afterSpeech [ shareOf name ] } }
 
         testCase "an artifact the session holds has a row that opens it in the pane" <| fun () ->
             let html = listed (withShare "chart.png")
@@ -3455,7 +3468,7 @@ let private paneNewTests =
         { representativeModel with
             // `Recent` is the write order (newest first) and `Items` is the read view over
             // it, so a fixture sets the field. One item, so the order says nothing here.
-            Conversation = { representativeModel.Conversation with Recent = [ started ] } }
+            Conversation = { representativeModel.Conversation with Recent = afterSpeech [ started ] } }
 
     let sheet (model: ClientModel) = model |> Support.step OpenAllMsg
 

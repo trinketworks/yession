@@ -2514,6 +2514,12 @@ do
     let failing (reason: string) (count: int) : Effort = { Slow = true; Failed = Some { Reason = reason; Count = count } }
     let states : (string * (unit -> unit)) list =
         [ "rest", (fun () -> show shellModel)
+          // Acts and nobody speaking yet: the startup, shut, with what it holds on its header.
+          "startup",
+          (fun () ->
+              show
+                  { shellModel with
+                      Conversation = { shellModel.Conversation with Recent = launchOverModel.Conversation.Recent } })
           // Slow, because that is the connecting a person SEES: an attempt that lands inside
           // the quiet window says nothing, and a picture of it would be a picture of `rest`.
           "connecting", connection (SessionLink.Connecting { Effort.fresh with Slow = true })

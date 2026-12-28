@@ -3828,6 +3828,31 @@ module View =
     let private toolUseIn (p: EntryProps) (id: ToolUseId) : ToolUse option =
         p.Uses |> List.tryFind (fun u -> u.ToolUseId = id)
 
+    let private isCommandCallIn (p: EntryProps) (id: ToolUseId) : bool =
+        toolUseIn p id |> Option.exists (ToolUse.commandCall >> Option.isSome)
+
+    /// How many of these items are commands that failed: a block that ended failed, or a
+    /// call that never started. A shut fold hides rows, never the red, so a header shows it.
+    let private failedIn (p: EntryProps) (items: TimelineItem list) : int =
+        items
+        |> List.sumBy (fun item ->
+            match item with
+            | TimelineBlock (_, terminalId, blockId) ->
+                match blockIn p terminalId blockId with
+                | Some block when TaskCard.stateOf block.Status = TaskFailed -> 1
+                | _ -> 0
+            | TimelineToolUse (_, id) ->
+                match toolUseIn p id |> Option.bind ToolUse.commandCall with
+                | Some (CommandDidNotStart _) -> 1
+                | _ -> 0
+            | TimelineMessage { Content = ItemContent.Act _; Status = Failed } -> 1
+            | _ -> 0)
+
+    let private failedMark (count: int) =
+        if count = 0 then Lit.nothing
+        else
+            html $"""<span class="{Style.chatTaskCounts}"><span class="{Style.statusErr}">{Icon.crossSm} {count}<span class="{Style.srOnly}"> {Dom.Text.failed}</span></span></span>"""
+
     /// The props of one row, read off the model (`EntryProps`).
     let private entryProps
         (model: ClientModel)
@@ -4705,28 +4730,10 @@ module View =
                         blockIn p terminalId blockId |> Option.map (blockChip Style.chatChipCarded terminalId)
                     | TimelineMessage ({ Content = ItemContent.Act act } as note) -> Some (actNoteItem act note)
                     | _ -> None)
-            let key = FoldKey.ofRow (RowWorkRun (turn, items)) |> Option.get
-            let isCommandCall id =
-                toolUseIn p id |> Option.exists (ToolUse.commandCall >> Option.isSome)
-            // A failed command stays on the collapsed line, as it does on a task card: the
-            // fold hides the rows, never the red.
-            let failedCount =
-                items
-                |> List.sumBy (fun item ->
-                    match item with
-                    | TimelineBlock (_, terminalId, blockId) ->
-                        match blockIn p terminalId blockId with
-                        | Some block when TaskCard.stateOf block.Status = TaskFailed -> 1
-                        | _ -> 0
-                    | TimelineToolUse (_, id) ->
-                        match toolUseIn p id |> Option.bind ToolUse.commandCall with
-                        | Some (CommandDidNotStart _) -> 1
-                        | _ -> 0
-                    | _ -> 0)
-            let failed =
-                if failedCount = 0 then Lit.nothing
-                else
-                    html $"""<span class="{Style.chatTaskCounts}"><span class="{Style.statusErr}">{Icon.crossSm} {failedCount}<span class="{Style.srOnly}"> {Dom.Text.failed}</span></span></span>"""
+            let key = FoldKey.ofRow (RowGroup (WorkRunGroup turn, items |> List.map RowItem)) |> Option.get
+            let isCommandCall = isCommandCallIn p
+            // A failed command stays on the collapsed line, as it does on a task card.
+            let failed = failedMark (failedIn p items)
             let arrow = foldArrow key Icon.rights Dom.Text.details
             let body = foldBodyWide key Style.chatToolRunInner entries
             let header =
@@ -4867,10 +4874,11 @@ module View =
                 // somebody decides a screen should show it.
                 | RowItem (TimelineThought _) -> None
                 // Drawn by `chat`, around the rows it holds, each of which is drawn from its own
-                // props: a group has no props of its own to read.
-                | RowGroup _ -> None
-                | RowWorkRun (turn, items) -> Some (Some ActorRef.Agent, fun () -> workRun turn items)
-                | RowTaskCard (turn, items) ->
+                // props: a group of rows has no props of its own to read.
+                | RowGroup (StartupGroup, _) -> None
+                | RowGroup (WorkRunGroup turn, _) -> Some (Some ActorRef.Agent, fun () -> workRun turn (TimelineRow.items p.Row))
+                | RowGroup (TaskCardGroup turn, _) ->
+                    let items = TimelineRow.items p.Row
                     let lines =
                         items
                         |> List.choose (function
@@ -5057,13 +5065,13 @@ module View =
             rows
             |> List.collect (fun row ->
                 match row with
-                | RowGroup (kind, inner) ->
+                | RowGroup (StartupGroup, inner) ->
                     match entriesOf inner with
                     | [] -> []
-                    | drawnInside -> [ None, TimelineRow.key row, groupFold kind drawnInside ]
+                    | drawnInside -> [ None, TimelineRow.key row, startupFold inner drawnInside ]
+                // A group of items draws itself, from its own props (`timelineEntry`).
                 | RowItem _
-                | RowWorkRun _
-                | RowTaskCard _ ->
+                | RowGroup _ ->
                     let rule =
                         match row with
                         | RowItem (TimelineMessage item) when Set.contains item.MessageId chapterOpenings ->
@@ -5073,23 +5081,33 @@ module View =
                     @ (entryOf row
                        |> Option.map (fun (actor, rendered) -> actor, TimelineRow.key row, rendered)
                        |> Option.toList))
-        and groupFold (kind: RowGroup) (inside: (ActorRef option * string * TemplateResult) list) : TemplateResult =
+        and startupFold (rows: TimelineRow list) (inside: (ActorRef option * string * TemplateResult) list) : TemplateResult =
             let actors = inside |> List.choose (fun (actor, _, _) -> actor) |> List.distinct
-            let key = FoldKey.Group kind
+            let key = FoldKey.Startup
             let opened = Set.contains key model.OpenFolds
             let faces = actors |> List.map (Entity.actorPicture people Style.avatarSm)
             let names = actors |> List.map (Entity.actorName people) |> String.concat ", "
-            let said =
-                match kind with
-                | StartupGroup -> Dom.Text.startedSession
+            // What the stretch held, counted like a work run, so a reader watching a session
+            // start sees "ran 2 commands" grow on a line that stays shut, and a failure in it
+            // stays red on that line.
+            let items = rows |> List.collect TimelineRow.items
+            let p = entryProps model people drawing chapterOpenings pendingActs (RowGroup (StartupGroup, rows))
+            let held = WorkRun.summary (isCommandCallIn p) items
+            let said = if held = "" then Dom.Text.startedSession else Dom.Text.startedSession + ", " + held
+            let failed = failedMark (failedIn p items)
             let header =
                 foldClickRowAt dispatch key (fun _ -> true)
                     [ foldArrowAt opened key Icon.rights Dom.Text.details
                       html $"""
-                        <span class="{Style.cls [ Style.startupLine; Style.foldClickable ]}">
-                          <span class="{Style.startupMarks}">{faces}</span>
-                          <span class="{Style.startupNames}">{names}</span>
-                          <span class="{Style.startupEvent}">{said}</span>
+                        <span class="{Style.cls [ Style.groupHeaderLines; Style.foldClickable ]}">
+                          <span class="{Style.groupHeaderWho}">
+                            <span class="{Style.startupMarks}">{faces}</span>
+                            <span class="{Style.startupNames}">{names}</span>
+                          </span>
+                          <span class="{Style.groupHeaderWhat}">
+                            <span class="{Style.startupEvent}">{said}</span>
+                            {failed}
+                          </span>
                         </span>""" ]
             let body = foldBodyAt (fun o -> if o then Style.foldBodyWideOpen else Style.foldBodyWideShut) opened key Style.chatToolRunInner (grouped inside |> List.map (fun (_, group) -> group))
             html $"""

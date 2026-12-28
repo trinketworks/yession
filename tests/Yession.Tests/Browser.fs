@@ -352,6 +352,17 @@ let private openNewTerminal (page: IPage) : Async<unit> =
         do! awaitU (page.Locator(door).First.ClickAsync ())
     }
 
+/// Open the startup fold, the way a person opens it to see what ran before anyone spoke. A
+/// session that nobody has spoken in keeps everything in it, so a case that looks for a row
+/// of those opens it first. It keeps its key when the first message lands, so it stays open.
+let private openStartup (page: IPage) : Async<unit> =
+    async {
+        let toggle = "[data-fold='startup']"
+        do! waitVisible "the startup fold's header" page toggle
+        let! open' = Read.attr page toggle "aria-expanded"
+        if open' <> Some "true" then do! awaitU (page.Locator(toggle).First.ClickAsync ())
+    }
+
 /// The session this shell says it is, off its `<meta>`.
 let private sessionMeta (page: IPage) : Async<string> =
     async {
@@ -1293,6 +1304,7 @@ let tests =
                 do! awaitU (page.ClickAsync composerInput)
                 do! awaitU (page.Keyboard.TypeAsync "echo one")
                 do! awaitU (page.ClickAsync "[data-terminal-send]")
+                do! openStartup page
                 do! waitVisible "the command's chip in the chat" page "[data-chat-block]"
                 do! awaitU (page.ClickAsync "[data-chat-block]")
                 do! waitVisible "the command's preview in the pane" page "[data-pane-preview^='block:']"
@@ -1398,6 +1410,7 @@ let tests =
                         do! awaitU (page.ClickAsync "[data-repo-candidate='octo/fixture']")
                         do! awaitU (page.ClickAsync "[data-repo-picker-start]")
                         // The clone cannot have finished: the case has not let it go.
+                        do! openStartup page
                         do! waitTextIn
                                 "the added repo, still cloning, in the transcript"
                                 page
@@ -1450,6 +1463,7 @@ let tests =
                 do! awaitU (page.ClickAsync composerInput)
                 do! awaitU (page.Keyboard.TypeAsync "echo kept")
                 do! awaitU (page.ClickAsync "[data-terminal-send]")
+                do! openStartup page
                 do! waitVisible "the command's chip in the chat" page "[data-chat-block]"
                 do! awaitU (page.ClickAsync "[data-chat-block]")
                 do! waitVisible "the command's preview, laid over the terminal" page "[data-pane-preview]"

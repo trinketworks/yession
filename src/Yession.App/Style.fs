@@ -2649,11 +2649,18 @@ module Style =
     /// arrow stands on the same rail. The faces are the compact byline's 14px marks, the
     /// names one tone and weight with that byline, and the event the quiet light voice a
     /// run's "used 3 tools" is in. The names truncate and the event never does: on a phone
-    /// it is the names that give way, because "started session" is the sentence.
-    let startupLine = "flex min-w-0 items-center gap-2 text-small leading-5"
+    /// it is the names that give way, because "started session" is the sentence. The event
+    /// carries the count of what the stretch held.
+    ///
+    /// A group's header (the startup's, and a work run's later) is two lines on a phone and one from `md` up:
+    /// WHO on the first, WHAT on the second, each truncating on its own, so neither pushes
+    /// the other, or the failed mark, off the edge.
+    let groupHeaderLines = "flex min-w-0 flex-col md:flex-row md:items-center md:gap-2 text-small leading-5"
+    let groupHeaderWho = "flex min-w-0 items-center gap-2"
+    let groupHeaderWhat = "flex min-w-0 items-center gap-2"
     let startupMarks = "flex shrink-0 items-center gap-1"
     let startupNames = "min-w-0 truncate font-medium text-ink-dim"
-    let startupEvent = "shrink-0 whitespace-nowrap font-light text-ink-dim"
+    let startupEvent = "min-w-0 truncate font-light text-ink-dim"
 
     /// Catching up, drawn as the author line that will take its place (`View.chat`): its dot
     /// centred in the box an avatar fills, so the words stand where a name will.
