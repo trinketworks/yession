@@ -1405,6 +1405,21 @@ let private tasksModel : ClientModel =
     | Ok tasks -> { shellModel with Tasks = tasks }
     | Error reason -> failwith reason
 
+/// The same list grown to the 20-task limit, past what the header's bar holds as squares, so
+/// its segments narrow to fit.
+let private tasksFullModel : ClientModel =
+    let more =
+        List.init 13 (fun n ->
+            Tasks.TaskOperation.Add
+                { Tasks.TaskAdded.Subject = sprintf "Follow-up step %d" (n + 1)
+                  Tasks.TaskAdded.ActiveForm = None
+                  Tasks.TaskAdded.Description = None
+                  Tasks.TaskAdded.Stage = Tasks.TaskStage.Pending
+                  Tasks.TaskAdded.Place = None })
+    match Tasks.TaskList.apply more tasksModel.Tasks with
+    | Ok tasks -> { tasksModel with Tasks = tasks }
+    | Error reason -> failwith reason
+
 /// The shell with an act whose sentence points at things — a sandbox, a connection — so
 /// the page holds a reference drawn INSIDE a line of words. What a rendered string cannot
 /// say about one is where it sits: a reference is part of the sentence, and only a browser
@@ -2563,6 +2578,16 @@ do
           "tasks-toggled",
           (fun () ->
               show tasksModel
+              liveTurn [ 40L; 41L ]
+              dispatch ToggleNavMsg)
+          // A full list: the bars past their squares.
+          "tasks-full",
+          (fun () ->
+              show tasksFullModel
+              liveTurn [ 40L; 41L ])
+          "tasks-full-toggled",
+          (fun () ->
+              show tasksFullModel
               liveTurn [ 40L; 41L ]
               dispatch ToggleNavMsg)
           "agent-thinking",

@@ -275,10 +275,11 @@
   to { translate: 0 0; }
 }
 /* A task arriving in the agent's bar (`Style.taskSegmentArrived`): its segment grows from no
-   width while the others give it room at the same pace, and fades in as it does, the way a
+   width to its square, while the others narrow at the same pace when the bar is full, and
+   fades in as it does, the way a
    thing arrives here. Only on arriving: a task that goes is gone, and the others close up. */
 @keyframes segment-grow {
-  from { flex-grow: 0; opacity: 0; }
+  from { width: 0; opacity: 0; }
 }
 /* A command landing in its terminal: lifted (`Style.paneToolbarLifted`) — the ground two steps
    up — and settling back into the history. The rim is this keyframe's own: it has to animate,
