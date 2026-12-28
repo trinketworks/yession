@@ -2030,11 +2030,11 @@ module View =
             let rows = items |> List.map (fun task -> taskKey task.Id, placed task) |> Lit.mapUnique fst snd
             html $"""
                 <section class="{Style.cls [ Style.sideSection; Style.navLane1 ]}" data-tasks>
-                  <div class="{Style.tasksHead}">
-                    <span class="{Style.label}">tasks</span>
+                  <span class="{Style.label}">tasks</span>
+                  <div class="{Style.tasksProgress}">
+                    {taskBar Style.taskBar model}
                     <span class="{Style.tasksCount}" data-tasks-count>{sprintf "%d of %d" progress.Done progress.Total}</span>
                   </div>
-                  {taskBar Style.taskBar model}
                   <div class="{Style.taskRows}">{doneLine}{rows}</div>
                 </section>"""
 

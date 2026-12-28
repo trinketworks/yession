@@ -1638,8 +1638,9 @@ module Style =
     // a segment's ink holds at every frame. Every element here is kept by its task's id
     // (`View.taskBar`), so a transition runs on a change and the first paint is still.
 
-    /// The bar: the segments in a row, 2px apart, from the leading edge.
-    let taskBar = "flex gap-0.5 h-1.5 max-w-full"
+    /// The bar: the segments in a row, 2px apart, from the leading edge, giving way to the
+    /// count beside it (`tasksProgress`).
+    let taskBar = "flex gap-0.5 h-1.5 min-w-0"
     /// The header's and the roster's bar, beside a title: as long as its squares, up to 96px,
     /// which holds 12 of them. Past that the squares narrow to fit, so the bar never pushes
     /// the title off.
@@ -1666,9 +1667,10 @@ module Style =
         cls [ "absolute inset-0 bg-ink origin-left transition-[scale]"; Motion.pace; scale ]
     let taskSegmentArrived = "animate-segment-grow motion-reduce:animate-none"
 
-    /// The section's head: its label, and how far the list has got at the trailing edge.
-    let tasksHead = "flex items-baseline justify-between gap-2"
-    let tasksCount = cls [ small; "tabular-nums" ]
+    /// Under the section's label: the bar, and how far the list has got right after its last
+    /// square, so the count reads as the bar's own.
+    let tasksProgress = "flex items-center gap-2"
+    let tasksCount = cls [ small; "tabular-nums shrink-0" ]
     /// The checklist under the bar, as one stack, for the reason `chapterEntries` gives.
     let taskRows = "flex flex-col pt-1"
     /// One task, or the "n done" line: the contents' entry, because the column holds one
