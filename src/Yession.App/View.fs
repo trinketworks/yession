@@ -5099,11 +5099,15 @@ module View =
                 foldClickRowAt dispatch key (fun _ -> true)
                     [ foldArrowAt opened key Icon.rights Dom.Text.details
                       html $"""
-                        <span class="{Style.cls [ Style.startupLine; Style.foldClickable ]}">
-                          <span class="{Style.startupMarks}">{faces}</span>
-                          <span class="{Style.startupNames}">{names}</span>
-                          <span class="{Style.startupEvent}">{said}</span>
-                          {failed}
+                        <span class="{Style.cls [ Style.groupHeaderLines; Style.foldClickable ]}">
+                          <span class="{Style.groupHeaderWho}">
+                            <span class="{Style.startupMarks}">{faces}</span>
+                            <span class="{Style.startupNames}">{names}</span>
+                          </span>
+                          <span class="{Style.groupHeaderWhat}">
+                            <span class="{Style.startupEvent}">{said}</span>
+                            {failed}
+                          </span>
                         </span>""" ]
             let body = foldBodyAt (fun o -> if o then Style.foldBodyWideOpen else Style.foldBodyWideShut) opened key Style.chatToolRunInner (grouped inside |> List.map (fun (_, group) -> group))
             html $"""
