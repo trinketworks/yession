@@ -527,9 +527,10 @@ module View =
                   <dl class="{Style.queryLegendEntries}">{rows}</dl>
                 </details>"""
 
-    /// Where this session stands — the standings the Manager's roster shows for it, worst
-    /// first (`ClientModel.statusReport`) — at the top of the column, where they are said at every
-    /// width. The header used to say them, which on a phone spent the title's band on a word
+    /// Where this session stands — the lines the Manager's roster shows for it
+    /// (`ClientModel.statusReport`), what it is doing first and then its outputs worst first,
+    /// so an output in trouble never takes the activity's place — at the top of the column,
+    /// where they are said at every width. The header used to say them, which on a phone spent the title's band on a word
     /// the conversation was already showing; the band now wears only the worst one's mark,
     /// under the chevron that opens this (`navReopenMark`).
     ///
@@ -539,7 +540,8 @@ module View =
     /// are one press away in settings. Nothing to say, no block: a heading over nothing is a
     /// thing to learn to skip.
     let private standingsSection (dispatch: ClientMsg -> unit) (model: ClientModel) : TemplateResult =
-        match ClientModel.statusReport model |> Standings.StatusReport.lines |> Standings.Standing.byConcern with
+        let report = ClientModel.statusReport model
+        match Option.toList report.Activity @ Standings.Standing.byConcern report.Outputs with
         | [] -> Lit.nothing
         | standings ->
             let row (standing: Standings.Standing) =

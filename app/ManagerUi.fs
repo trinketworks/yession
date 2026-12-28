@@ -82,29 +82,47 @@ let private stateHook (view: ProcessManager.SessionView) : string =
     | None, ProcessManager.LaunchFailed _ -> Dom.Manager.statusFailed
     | None, ProcessManager.Exited _ -> Dom.Manager.statusExited
 
-/// What a row says when it unfolds, one line each, worst first: a running session's own
-/// standings, or, for every other state, the state. Each is an attention, a word, and the
-/// facet when it is a standing the SESSION said (`Dom.Manager.standing` marks only those).
-/// The row's mark is the first line's, so the mark and the line it ranks first cannot
-/// disagree.
-///
+/// One line a row says: how loudly, the word, and the facet when it is a standing the
+/// SESSION said (`Dom.Manager.standing` marks only those).
+type private RowLine = Attention * string * string option
+
+/// What a row says, each line in the place its ROLE gives it (`StatusReport`), so a line
+/// that ranks worse cannot push another out of its place.
+type private RowSays =
+    { /// Above the name: what a running session is doing, or, for every other state, the
+      /// state.
+      Head : RowLine
+      /// What the session's work has made and follows, worst first: the progress column on
+      /// a wide screen, under the name on a phone.
+      Outputs : RowLine list
+      /// The row's mark: the worst of every line, whatever its role, so a scan down the rail
+      /// still finds the session that wants somebody.
+      Mark : RowLine }
+
 /// A state is ranked by what it asks of a reader: a launch that failed or a crash is WRONG;
 /// a launch under way is PENDING, a machine's work; a session at rest, stopped or archived, is REST. A running
-/// session that has not yet said anything is at rest too — it has nothing in flight it has
+/// session that has not yet said what it is doing is at rest too — it has nothing in flight it has
 /// told anyone about.
-let private rowSays (view: ProcessManager.SessionView) : (Attention * string * string option) list =
+let private rowSays (view: ProcessManager.SessionView) : RowSays =
+    let only (line: RowLine) = { Head = line; Outputs = []; Mark = line }
+    let lineOf (s: Standing) : RowLine = s.Attention, s.Word, Some s.Facet
     match view.Record.ArchivedAt, view.Status with
-    | Some _, _ -> [ Rest, "archived", None ]
-    | None, ProcessManager.NotRunning -> [ Rest, "stopped", None ]
+    | Some _, _ -> only (Rest, "archived", None)
+    | None, ProcessManager.NotRunning -> only (Rest, "stopped", None)
     | None, ProcessManager.Running _ ->
-        match Standing.byConcern (Option.toList view.Activity @ view.Outputs) with
-        | [] -> [ Rest, "running", None ]
-        | standings -> standings |> List.map (fun s -> s.Attention, s.Word, Some s.Facet)
-    | None, ProcessManager.Launching -> [ Pending, "starting", None ]
-    | None, ProcessManager.LaunchFailed reason -> [ Wrong, sprintf "failed to start · %s" reason, None ]
+        let head =
+            view.Activity |> Option.map lineOf |> Option.defaultValue (Rest, "running", None)
+        let outputs = Standing.byConcern view.Outputs |> List.map lineOf
+        let mark =
+            match Standing.worst (Option.toList view.Activity @ view.Outputs) with
+            | Some worst -> lineOf worst
+            | None -> head
+        { Head = head; Outputs = outputs; Mark = mark }
+    | None, ProcessManager.Launching -> only (Pending, "starting", None)
+    | None, ProcessManager.LaunchFailed reason -> only (Wrong, sprintf "failed to start · %s" reason, None)
     | None, ProcessManager.Exited code ->
         let reason = code |> Option.map string |> Option.defaultValue "signal"
-        [ Wrong, sprintf "exited (%s)" reason, None ]
+        only (Wrong, sprintf "exited (%s)" reason, None)
 
 /// The name text, styled by state but carrying no link of its own — the cell around it
 /// (`rowTemplate`) is the one hit area, covering this and the status head above it both. A session that
@@ -212,10 +230,10 @@ let private createdView (at: System.DateTimeOffset) : TemplateResult =
 ///
 /// The chevron is the press. It lives in its own column, last, at the row's trailing edge: the
 /// columns before it yield on a phone (`id`, `created`), the chevron never does. It UNFOLDS
-/// the row: one line per thing the row says (`rowSays`). The first line is the row's own
-/// mark's, said ABOVE the name (`Style.recordStatusHead`), so the mark and its status stay
-/// where they are and the name steps down. The rest are under the name, each with a mark of
-/// its own, and then the verbs. The server
+/// the row: one line per thing the row says (`rowSays`). What the session is doing, or its
+/// state, is said ABOVE the name (`Style.recordStatusHead`), so it stays where it is and the
+/// name steps down. The task in hand and the outputs are under the name on a phone, each
+/// output with a mark of its own, and then the verbs. The server
 /// always renders a row folded; which row is open is the page's own state (`ManagerPage.fs`),
 /// carried across every frame the rows stream swaps in.
 ///
@@ -249,15 +267,15 @@ let private taskGaugeWords (gauge: TaskGauge) : string =
     | Some current -> sprintf "tasks %d of %d · %s" gauge.Done gauge.Total current
     | None -> sprintf "tasks %d of %d" gauge.Done gauge.Total
 
-/// A wide screen's progress column: how far the session's task list has got, and what the
-/// session says beside its headline, such as its pull requests. The Manager never reads what
-/// a standing is about (`Standing`), so the column takes every line after the row's first,
-/// whatever it says, and a new kind of line lands here without a change to the layout.
+/// A wide screen's progress column: how far the session's task list has got, and the
+/// session's outputs, such as its pull requests. The Manager never reads what a standing is
+/// about (`Standing`), so the column takes every output, whatever it says, and a new kind of
+/// output lands here without a change to the layout.
 ///
-/// Folded, one line on the name's baseline: the bar, the count, then the first of those
-/// lines and how many more. Unfolded with the row, the line keeps the bar and the count, and
-/// under it the task in hand and each line with its own mark, beside the name cell's verbs.
-let private progressCell (gauge: TaskGauge option) (others: (Attention * string * string option) list) : TemplateResult =
+/// Folded, one line on the name's baseline: the bar, the count, then the first output and
+/// how many more. Unfolded with the row, the line keeps the bar and the count, and under it
+/// the task in hand and each output with its own mark, beside the name cell's verbs.
+let private progressCell (gauge: TaskGauge option) (others: RowLine list) : TemplateResult =
     let wordIn (shape: string) (attention: Attention, text: string, facet: string option) =
         let face = Style.cls [ shape; Style.attentionInk attention ]
         match facet with
@@ -299,7 +317,7 @@ let private rowTemplate (view: ProcessManager.SessionView) : TemplateResult =
     let name = view.Record.DisplayName
     let idCell = if SessionRecord.isNamed view.Record then id else ""
     let says = rowSays view
-    let attention, first, _ = List.head says
+    let attention, marked, _ = says.Mark
     let line = nameText view
     // Only while the session runs: a gauge describes work in flight, as a standing does.
     let gauge =
@@ -332,21 +350,22 @@ let private rowTemplate (view: ProcessManager.SessionView) : TemplateResult =
         | Some facet, None -> html $"""<span class="{face}" data-session-standing="{facet}">{word}</span>"""
         | None, Some hook -> html $"""<span class="{face}" data-status="{hook}">{word}</span>"""
         | None, None -> html $"""<span class="{face}">{word}</span>"""
-    // The first line is the row's own mark's: it sits in the head above the name, on the
-    // mark's line, so the mark stays where it is and the name steps down when the row opens.
-    // The lines after it each draw a mark of their own, under the name.
+    // The activity, or the state, sits in the head above the name, on the mark's line, in its
+    // own ink, so the name steps down when the row opens and no output can take its place.
+    // The outputs each draw a mark of their own, under the name.
     let headLine =
-        let _, word, facet = List.head says
-        wordOf attention word facet (Some (stateHook view))
+        let headAttention, word, facet = says.Head
+        wordOf headAttention word facet (Some (stateHook view))
     let saidLine (attention: Attention, word: string, facet: string option) =
         html $"""{Icon.attention attention}{wordOf attention word facet None}"""
     // On a wide screen the progress column says these, so the name cell keeps only its
-    // headline and its verbs there.
-    let progressLines = html $"""<div class="{Style.recordPhoneOnly}">{says |> List.tail |> List.map saidLine}{gaugeLine}</div>"""
+    // headline and its verbs there. The task in hand first, then the outputs, the order the
+    // column says them in.
+    let progressLines = html $"""<div class="{Style.recordPhoneOnly}">{gaugeLine}{says.Outputs |> List.map saidLine}</div>"""
     let detailId = sprintf "row-detail-%s" id
-    // The chevron's name says the session and what it ranked first: the press is the one
+    // The chevron's name says the session and what its mark ranks: the press is the one
     // thing a screen reader meets on a folded row besides the name.
-    let markName = sprintf "%s: %s" name first
+    let markName = sprintf "%s: %s" name marked
     html $"""
         <tr class="{Style.tableRow}" data-session="{id}">
           <td class="{Style.recordLeadingCell} {Col.mark}">
@@ -366,7 +385,7 @@ let private rowTemplate (view: ProcessManager.SessionView) : TemplateResult =
               </div>
             </div>
           </td>
-          <td class="{Style.tableCell} {Col.yields}">{progressCell gauge (List.tail says)}</td>
+          <td class="{Style.tableCell} {Col.yields}">{progressCell gauge says.Outputs}</td>
           <td class="{Style.tableCell} {Style.monoFaint} truncate {Col.yields}">{idCell}</td>
           <td class="{Style.tableCell} {Style.monoFaint} tabular-nums truncate {Col.yields}">{createdView view.Record.CreatedAt}</td>
           <td class="{Style.recordLeadingCell} {Col.chevron}">
