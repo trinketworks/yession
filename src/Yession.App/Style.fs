@@ -1613,7 +1613,7 @@ module Style =
     let chapterEntryDot = "w-1.5 h-1.5 rounded-full bg-ink-faint shrink-0 self-center"
 
     // --- The agent's task list (`View.tasksSection`, `View.taskSummary`) ----------------
-    // One segment per task, in list order, so a segment never moves. Sharp rectangles in ink
+    // One segment per task, in list order, so a segment never moves. Sharp squares in ink
     // alone, so the order survives greyscale: done is solid `ink`, the task in hand hollow in
     // an `ink` outline, a pending one solid `edge`. A change plays once and rests, on the
     // pace: a finished segment fills from its left edge, and the next one's outline draws a
@@ -1621,19 +1621,24 @@ module Style =
     // a segment's ink holds at every frame. Every element here is kept by its task's id
     // (`View.taskBar`), so a transition runs on a change and the first paint is still.
 
-    /// The bar: the segments in a row, 2px apart.
-    let taskBar = "flex gap-0.5 h-1.5 w-full"
-    /// The header's bar is a fixed width, so it reads as a gauge beside the title.
-    let taskBarCompact = "flex gap-0.5 h-1.5 w-14 shrink-0"
-    /// One segment. A segment that arrived while somebody watched grows in from nothing
-    /// (`taskSegmentArrived`); the others share the width at once.
+    /// The bar: the segments in a row, 2px apart, from the leading edge.
+    let taskBar = "flex gap-0.5 h-1.5 max-w-full"
+    /// The header's and the roster's bar, beside a title: as long as its squares, up to 96px,
+    /// which holds 12 of them. Past that the squares narrow to fit, so the bar never pushes
+    /// the title off.
+    let taskBarCompact = "flex gap-0.5 h-1.5 max-w-24 shrink-0"
+    /// One segment: a 6px square, the bar's height, narrowing only once the bar is full. A
+    /// width rather than a flex basis, because the compact bar takes its own width from its
+    /// segments' and Chromium does not count a basis there. A
+    /// segment that arrived while somebody watched grows in from nothing
+    /// (`taskSegmentArrived`).
     let taskSegment (stage: Yession.Domain.Tasks.TaskStage) : string =
         let face =
             match stage with
             | Yession.Domain.Tasks.TaskStage.Done -> "bg-edge outline-transparent"
             | Yession.Domain.Tasks.TaskStage.Active -> "bg-transparent outline-ink delay-100"
             | Yession.Domain.Tasks.TaskStage.Pending -> "bg-edge outline-transparent"
-        cls [ "relative flex-1 min-w-0 outline outline-1 -outline-offset-1 transition-[outline-color,background-color]"
+        cls [ "relative w-1.5 grow-0 shrink min-w-0 outline outline-1 -outline-offset-1 transition-[outline-color,background-color]"
               Motion.pace; face ]
     /// The fill of a finished segment, scaled along from its left edge.
     let taskSegmentFill (stage: Yession.Domain.Tasks.TaskStage) : string =
