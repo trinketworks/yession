@@ -17,6 +17,7 @@
 open System
 open System.Diagnostics
 open System.IO
+open System.Runtime.InteropServices
 open System.Text.RegularExpressions
 
 // The one declaration of what a build ships (`src/Yession.App/AssetFile.fs`), loaded rather
@@ -240,6 +241,33 @@ let exec (command: string) (arguments: string list) : unit =
         let report = sprintf "%s %s failed (%s)%s" command (String.concat " " arguments) (diedOf code) (crashEvidence ())
         raise (ChildFailed (Path.GetFileName command, code, report))
 
+/// Commands that run side by side until one of them ends, which ends the others: a set that has
+/// lost a member no longer does what it was started for. The others end too when this process
+/// is told to stop, by Ctrl-C or by a signal: .NET ends a process on one without a word to
+/// `ProcessExit`, and what it had started runs on, holding its port.
+let private together (commands: (string * string list) list) : unit =
+    let started =
+        commands
+        |> List.map (fun (command, arguments) ->
+            let psi = ProcessStartInfo (command, WorkingDirectory = repoRoot, UseShellExecute = false)
+            arguments |> List.iter psi.ArgumentList.Add
+            command, arguments, Process.Start (accountsForItself psi))
+    let stop () = for _, _, p in started do try p.Kill true with _ -> ()
+    let registrations =
+        let on signal =
+            PosixSignalRegistration.Create (signal, fun context ->
+                context.Cancel <- true
+                stop ()
+                exit 130)
+        [ PosixSignal.SIGINT; PosixSignal.SIGTERM; PosixSignal.SIGHUP ] |> List.map on
+    let ended = started |> List.map (fun (_, _, p) -> p.WaitForExitAsync ()) |> Array.ofList |> Threading.Tasks.Task.WaitAny
+    let command, arguments, p = started.[ended]
+    let code = p.ExitCode
+    // A registration that is collected no longer answers its signal.
+    GC.KeepAlive registrations
+    stop ()
+    failwithf "%s %s ended (%s), so the rest were stopped" command (String.concat " " arguments) (diedOf code)
+
 // --- version: the continuous-delivery number, bumped from commit messages ---------------------
 
 // Trunk-based continuous delivery: every green master push publishes 1.0.0-beta.<n>. To move the
@@ -452,14 +480,6 @@ let private packageGraph (project: string) : string =
     let keys = libraries |> Seq.map (fun kv -> kv.Key) |> Seq.sort |> String.concat "\n"
     Convert.ToHexString (Security.Cryptography.SHA256.HashData (Text.Encoding.UTF8.GetBytes keys))
 
-/// Compile an F# project to JS. Captured rather than streamed, because compiles run side by side
-/// (`make`) and two Fables interleaved read as neither; a failure carries what it printed.
-///
-/// `--noRestore`, because the restore is already this function's precondition — `packageGraph`
-/// reads the project's `obj/project.assets.json` before Fable starts, and every caller comes
-/// through `Target.Packages` — so Fable's own restore was a second evaluation of every project in
-/// the graph that changed nothing: twelve of the suite's forty-seven seconds of parsing.
-///
 /// Fable caches the cracked project and the package sources it copied under
 /// `<out>/fable_modules`, and its cache key does not include the RESOLVED package graph — so
 /// a version bump in Directory.Packages.props leaves the previous package's sources in place
@@ -467,6 +487,25 @@ let private packageGraph (project: string) : string =
 /// still held beta0219, and the build was green against the previous library; it was only loud
 /// because that release changed the API's shape, and a source-compatible bump would have passed
 /// in silence. So key the out dir on the graph here: if it moved, the cached crack is void.
+let private dropStalePackages (project: string) (outDir: string) =
+    let stamp = Path.Combine (outDir, ".package-graph")
+    let graph = packageGraph project
+    if File.Exists stamp && File.ReadAllText stamp <> graph then
+        let modules = Path.Combine (outDir, "fable_modules")
+        if Directory.Exists modules then Directory.Delete (modules, true)
+    // Stamped BEFORE compiling, not after: it records which graph `fable_modules` holds, and
+    // once the stale copy is gone that is settled. A compile error in OUR sources says nothing
+    // about the packages.
+    Directory.CreateDirectory outDir |> ignore
+    File.WriteAllText (stamp, graph)
+
+/// Compile an F# project to JS. Captured rather than streamed, because compiles run side by side
+/// (`make`) and two Fables interleaved read as neither; a failure carries what it printed.
+///
+/// `--noRestore`, because the restore is already this function's precondition — `packageGraph`
+/// reads the project's `obj/project.assets.json` before Fable starts, and every caller comes
+/// through `Target.Packages` — so Fable's own restore was a second evaluation of every project in
+/// the graph that changed nothing: twelve of the suite's forty-seven seconds of parsing.
 ///
 /// Fable's own idea of fresh is one timestamp: a source older than
 /// `fable_modules/project_cracked.json` is not compiled again. Fable can write that file BEFORE
@@ -483,16 +522,7 @@ let private packageGraph (project: string) : string =
 /// from scratch, packages included. That is cheap next to a green build over a tree that is not
 /// one.
 let private fable (project: string) (outDir: string) =
-    let stamp = Path.Combine (outDir, ".package-graph")
-    let graph = packageGraph project
-    if File.Exists stamp && File.ReadAllText stamp <> graph then
-        let modules = Path.Combine (outDir, "fable_modules")
-        if Directory.Exists modules then Directory.Delete (modules, true)
-    // Stamped BEFORE compiling, not after: it records which graph `fable_modules` holds, and
-    // once the stale copy is gone that is settled. A compile error in OUR sources says nothing
-    // about the packages.
-    Directory.CreateDirectory outDir |> ignore
-    File.WriteAllText (stamp, graph)
+    dropStalePackages project outDir
     let succeeded = Path.Combine (outDir, ".succeeded")
     let unproven =
         File.Exists (Path.Combine (outDir, "fable_modules", "project_cracked.json"))
@@ -507,9 +537,52 @@ let private fable (project: string) (outDir: string) =
     declareEsm outDir
     File.WriteAllText (succeeded, "")
 
+/// What a file of the asset set is made from. `buildAssets` makes it once, and `dev` keeps it
+/// made, so what each file comes from is said here for both.
+[<RequireQualifiedAccess>]
+type private AssetSource =
+    /// One entry of the browser project's Fable output, bundled on its own. `format` is what
+    /// loads it: `esm` for a page's `<script type="module">`, `iife` for a classic script,
+    /// which is what a service worker is unless registered as a module.
+    | Program of entry: string * format: string
+    /// A stylesheet under `app/`, through Tailwind.
+    | Sheet of path: string
+    /// A vendored face, copied from the set's own path under `app/`.
+    | Vendored
+
+let private sourceOf (file: AssetFile) : AssetSource =
+    match file with
+    | AssetFile.``client`` -> AssetSource.Program ("Browser", "esm")
+    // The Manager page. An entry of its own in the browser project, so the page does not
+    // load the session client and the client does not carry it.
+    | AssetFile.``manager-page`` -> AssetSource.Program ("ManagerPage", "esm")
+    // The session shell's service worker. Classic, because the client registers it as one
+    // (`register(url)`, no `type: 'module'`); the session serves it at its mount root with
+    // the build's config in front of it (`WorkerConfig`).
+    | AssetFile.``service-worker`` -> AssetSource.Program ("ServiceWorker", "iife")
+    // The shell's stylesheet scans the F# sources for composed class names; the player's is
+    // its own file because the shell defers it (see `app/player.css`).
+    | AssetFile.``app`` -> AssetSource.Sheet "app/tailwind.css"
+    | AssetFile.``player`` -> AssetSource.Sheet "app/player.css"
+    | AssetFile.``noto-sans-200``
+    | AssetFile.``noto-sans-300``
+    | AssetFile.``noto-sans-400``
+    | AssetFile.``noto-sans-600``
+    | AssetFile.``neon-400``
+    | AssetFile.``neon-600``
+    | AssetFile.``source-serif-350``
+    | AssetFile.``source-serif-400``
+    | AssetFile.``source-serif-600`` -> AssetSource.Vendored
+
+/// Copy a vendored face into the set at `root`.
+let private vendor (root: string) (file: AssetFile) =
+    let target = Path.Combine (repoRoot, root, AssetFile.path file)
+    Directory.CreateDirectory (Path.GetDirectoryName target) |> ignore
+    File.Copy (Path.Combine (repoRoot, "app", AssetFile.path file), target, true)
+
 // The asset set a build ships. What goes in it is declared once, in `AssetFile` — which this
 // script loads rather than restates, so the build cannot emit a file the servers will not serve
-// and cannot forget one they will. `produce` matches exhaustively: a new case does not compile
+// and cannot forget one they will. `sourceOf` matches exhaustively: a new case does not compile
 // until this script says how to make it.
 //
 // The directory is rebuilt from empty every time, which is what keeps it EXACTLY this build:
@@ -529,47 +602,18 @@ let private buildAssets (outDir: string) (minify: bool) =
         Directory.CreateDirectory (Path.GetDirectoryName (Path.Combine (root, AssetFile.path file))) |> ignore
         outDir + "/assets/" + AssetFile.path file
 
-    /// A vendored face, copied from where the faces are kept — which is the set's own path
-    /// under `app/`, so the declaration locates the source as well as the destination.
-    let vendored (file: AssetFile) =
-        at file |> ignore
-        File.Copy (Path.Combine (repoRoot, "app", AssetFile.path file), Path.Combine (root, AssetFile.path file), true)
-
-    /// A browser program: one entry of the browser project's Fable output, bundled on its own.
-    /// `format` is what loads it: `esm` for a page's `<script type="module">`, `iife` for a
-    /// classic script — which is what a service worker is unless registered as a module.
-    let program (format: string) (entry: string) (file: AssetFile) =
-        run esbuild
-            ([ sprintf "app/out/browser/%s.js" entry; "--bundle"; "--format=" + format; "--outfile=" + at file ] @ extra)
-        |> ignore
-
     let produce (file: AssetFile) =
-        match file with
-        | AssetFile.``client`` -> program "esm" "Browser" file
-        // The Manager page. An entry of its own in the browser project, so the page does not
-        // load the session client and the client does not carry it.
-        | AssetFile.``manager-page`` -> program "esm" "ManagerPage" file
-        // The session shell's service worker. Classic, because the client registers it as one
-        // (`register(url)`, no `type: 'module'`); the session serves it at its mount root with
-        // the build's config in front of it (`WorkerConfig`).
-        | AssetFile.``service-worker`` -> program "iife" "ServiceWorker" file
-        // The shell's stylesheet scans the F# sources for composed class names; the player's is
-        // its own file because the shell defers it (see `app/player.css`).
-        | AssetFile.``app`` -> run tailwind ([ "-i"; "app/tailwind.css"; "-o"; at file ] @ extra) |> ignore
-        | AssetFile.``player`` -> run tailwind ([ "-i"; "app/player.css"; "-o"; at file ] @ extra) |> ignore
-        | AssetFile.``noto-sans-200``
-        | AssetFile.``noto-sans-300``
-        | AssetFile.``noto-sans-400``
-        | AssetFile.``noto-sans-600``
-        | AssetFile.``neon-400``
-        | AssetFile.``neon-600``
-        | AssetFile.``source-serif-350``
-        | AssetFile.``source-serif-400``
-        | AssetFile.``source-serif-600`` -> vendored file
+        match sourceOf file with
+        | AssetSource.Program (entry, format) ->
+            run esbuild
+                ([ sprintf "app/out/browser/%s.js" entry; "--bundle"; "--format=" + format; "--outfile=" + at file ] @ extra)
+            |> ignore
+        | AssetSource.Sheet sheet -> run tailwind ([ "-i"; sheet; "-o"; at file ] @ extra) |> ignore
+        | AssetSource.Vendored -> vendor (outDir + "/assets") file
 
     AssetFile.all |> List.iter produce
 
-    // A declared file that nothing produced. `produce` is matched exhaustively, but an
+    // A declared file that nothing produced. `sourceOf` is matched exhaustively, but an
     // unhandled case is only a WARNING in a script (fsi has no warnaserror), so this is what
     // turns it into a stopped build rather than a 404 someone meets in a browser later.
     for file in AssetFile.all do
@@ -1137,10 +1181,61 @@ let ownProfile () : string =
 let private underOwnProfile () =
     Environment.SetEnvironmentVariable ("YESSION_SESSION_RESOURCES", ownProfile ())
 
+// `dev`: the Manager, rebuilt and restarted as you edit. Each step is the watch mode of the tool
+// that already does it, so an edit costs what it changed:
+//
+//   fable        one watch for the server and one for the client. `--watchDelay` is how long it
+//                waits for a second edit before it compiles, 200ms unless told.
+//   esbuild      the browser programs, not minified and with no compressed copies.
+//   tailwindcss  the stylesheets.
+//   node         starts the Manager again when its modules or the asset set change. The Manager
+//                reads the set once, at boot, so a new set needs a new process.
+//
+// `--run` starts esbuild and node after the first compile, when there is something to read.
+//
+// All of it is under `app/out/dev`, apart from what `build` and `check` write: a watch stopped
+// half way through a write leaves nothing that they would read.
 let dev () =
+    let out = "app/out/dev"
+    // Fable writes a module of `app/` one directory ABOVE the output of `app/main`.
+    let server = out + "/server"
+    let browser = out + "/browser"
+    let assets = out + "/assets"
+    let at (file: AssetFile) = assets + "/" + AssetFile.path file
     make [ Target.Tools; Target.Packages ]
     underOwnProfile ()
-    exec "dotnet" [ "fable"; "watch"; "app/main/Yession.Host.Main.fsproj"; "-o"; "app/out"; "--noRestore"; "--runWatch"; "node"; "app/out/Main.js"; "--auth"; "localhost" ]
+    Environment.SetEnvironmentVariable ("YESSION_ASSETS", Path.Combine (repoRoot, assets))
+    Environment.SetEnvironmentVariable ("YESSION_SPAWN_MAIN", Path.Combine (repoRoot, server, "SessionMain.js"))
+    let fable (project: string) (outDir: string) (first: string list) =
+        dropStalePackages project outDir
+        "dotnet", [ "fable"; "watch"; project; "-o"; outDir; "--noRestore"; "--watchDelay"; "20"; "--run" ] @ first
+    let sources = AssetFile.all |> List.map (fun file -> file, sourceOf file)
+    for file, source in sources do
+        if source = AssetSource.Vendored then vendor assets file
+    // One esbuild for the programs. `iife` for all of them: a module script runs one as it is,
+    // and one process takes one format.
+    let programs =
+        sources
+        |> List.choose (function
+            | file, AssetSource.Program (entry, _) ->
+                Some (sprintf "%s=%s/%s.js" (Path.ChangeExtension (AssetFile.path file, null)) browser entry)
+            | _ -> None)
+    let sheets =
+        sources
+        |> List.choose (function
+            | file, AssetSource.Sheet sheet -> Some (tailwind, [ "-i"; sheet; "-o"; at file; "--watch=always" ])
+            | _ -> None)
+    together
+        ([ fable
+               "app/main/Yession.Host.Main.fsproj"
+               (server + "/main")
+               [ "node"; "--watch-path=" + server; "--watch-path=" + assets; "--watch-preserve-output"
+                 server + "/main/Main.js"; "--auth"; "localhost" ]
+           fable
+               "app/browser/Yession.Browser.fsproj"
+               browser
+               ([ esbuild ] @ programs @ [ "--bundle"; "--format=iife"; "--outdir=" + assets; "--watch=forever" ]) ]
+         @ sheets)
 
 // --- boot-smoke: run a yession bin with ephemeral ports and assert it comes up ---------------
 
@@ -4180,7 +4275,7 @@ let rec private verbs () : Verb list =
       { Name = "start"
         Summary = "build, then run the Manager. [--scratch]: throwaway data dir, free port"
         Run = start }
-      { Name = "dev"; Summary = "run the Manager under fable watch"; Run = fun _ -> dev () }
+      { Name = "dev"; Summary = "run the Manager, rebuilt and restarted as you edit it or the client"; Run = fun _ -> dev () }
       { Name = "check"
         Summary = "run the suite: cheap tier + caps. [caps…] [--only <text>] [--runtime node|clr|none]"
         Run = fun args -> withBuildSlot "check" (fun () -> check args) }

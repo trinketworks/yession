@@ -80,10 +80,17 @@ push to master publishes `1.0.0-beta.<n>`.
 install Node or .NET yourself.
 
 ```sh
-devenv shell   # enter the environment
-check          # run the cheap test tier
-start          # build, then run the Manager
+devenv shell      # enter the environment
+dev               # run the Manager, rebuilt and restarted as you edit
+start             # build as a release does, then run the Manager
+start --scratch   # the same, on its own port, with nothing kept
+check             # run the cheap test tier
 ```
+
+`dev` and `start` serve the Manager on http://127.0.0.1:8321. `dev` watches the server, the
+browser client and the stylesheets. Each edit restarts the Manager and its sessions: reload the
+page to see it. Both open the same Keychain entry as an installed Manager, so
+macOS can ask for access. `start --scratch` does not.
 
 On Claude Code on the web, set the environment's setup script to `bash .claude/setup.sh`.
 
