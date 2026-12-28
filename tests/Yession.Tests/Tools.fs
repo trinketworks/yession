@@ -612,6 +612,16 @@ let private sessionTests =
                 "only the value is a secret"
         }
 
+        // The wire name adds the namespace. A name that carries it already reaches the
+        // model as `mcp__yession__mcp__yession__…`, which no prompt or description spells.
+        test "no tool's name carries the namespace its wire name adds" {
+            let prefixed =
+                (AgentTools.registry AgentCapabilities.none).Tools
+                |> List.filter (fun t -> t.Name.StartsWith "mcp__")
+                |> List.map (fun t -> t.Name)
+            Expect.isEmpty prefixed "each name is bare"
+        }
+
         testCaseAsync "a call reaches the capability behind it, with its arguments" <|
             async {
                 let mutable seen = ""
@@ -1414,7 +1424,7 @@ let private tasksRegistry () =
 
 let private updateTasks (registry: ToolRegistry) (operations: string) =
     async {
-        match! registry.Invoke (call "yession" "mcp__yession__update_tasks" (sprintf """{"operations":%s}""" operations)) with
+        match! registry.Invoke (call "yession" AgentTools.ToolName.UpdateTasks (sprintf """{"operations":%s}""" operations)) with
         | Ok answer -> return answer.Text
         | Error e -> return failwith e
     }
