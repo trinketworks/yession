@@ -1899,7 +1899,8 @@ module Style =
     /// read it: `chatColumn` stands in from it, `timeline` reaches back out across it (so its
     /// scrollbar is at this column's edge, not floating beside the words) and `header` pads its
     /// title by it (so the title starts where the words do). Zero except on a wide screen with
-    /// the pane SHUT — why then, and why a `calc` off `100vw` rather than `mx-auto`, is
+    /// the pane OPEN or shut: it centres the measure in the room left of the pane (`--term-w`),
+    /// or of the window with the pane shut. Why a `calc` off `100vw` rather than `mx-auto` is
     /// `chatColumn`'s doc.
     ///
     /// `--side-open` is the room the sidebar takes from `100vw`: its width while it is open and
@@ -1911,7 +1912,7 @@ module Style =
     let mainColumn =
         "flex-1 flex flex-col min-w-0 h-full " + degradedBarRoomPad
         + " phone:transition-[padding-top] phone:duration-200 phone:ease-out"
-        + " [--column-gutter:0px]"
+        + " [--column-gutter:0px] wide:[--column-gutter:max(0px,calc((100vw-var(--side-open)-var(--term-w,var(--spacing-term))-(var(--spacing-measure)+var(--spacing-rail)*2))/2))]"
         + " wide:[--side-open:var(--spacing-side)] wide:[.nav-alt_&]:[--side-open:0px]"
         + " wide:transition-[--side-open] wide:duration-200 wide:ease-out " + reduceColumnMotion
         + " wide:[.term-closed_&]:[--column-gutter:max(0px,calc((100vw-var(--side-open)-(var(--spacing-measure)+var(--spacing-rail)*2))/2))]"
