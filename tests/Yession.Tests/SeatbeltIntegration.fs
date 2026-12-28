@@ -372,7 +372,9 @@ let private macCases () =
             for directory in [ "ro"; "rw"; "un"; "work"; "work-2"; awkward; "up" ] do
                 TestFiles.write (at directory + "/f") "x"
             let granted, ungranted = at "s/g.sock", at "s/o.sock"
+            let temporary = at "tmp/t.sock"
             let closeGranted, closeUngranted = listenOn granted, listenOn ungranted
+            let closeTemporary = listenOn temporary
             let! proxyPort, closeProxy = listenOnLoopback ()
             let! otherPort, closeOther = listenOnLoopback ()
             // As `Sandboxes.policyFor` fills it: a granted socket is read and written too.
@@ -429,6 +431,10 @@ let private macCases () =
                       "connect a socket nobody granted"
                       [ SeatbeltAsk.Socket ungranted ]
                       ("/usr/bin/nc -U " + quoted ungranted + " < /dev/null")
+                  trying
+                      "connect a socket in the temporary directory"
+                      [ SeatbeltAsk.Socket temporary ]
+                      ("/usr/bin/nc -U " + quoted temporary + " < /dev/null")
                   trying "dial the proxy's port" [ SeatbeltAsk.Dial proxyPort ] (sprintf "/usr/bin/nc -z 127.0.0.1 %d" proxyPort)
                   trying
                       "dial another port on the loopback"
@@ -447,6 +453,7 @@ let private macCases () =
             do! host.Dispose ()
             closeGranted ()
             closeUngranted ()
+            closeTemporary ()
             closeProxy ()
             closeOther ()
             Expect.equal (List.ofSeq disagreements) [] "what `allows` says of a profile is what a confined process finds"
@@ -475,6 +482,23 @@ let private macCases () =
             let! _ = shell sandbox "echo kept > marker"
             do! sandbox.Dispose ()
             Expect.isTrue (TestFiles.exists (workspace + "/marker")) "the write landed on the host"
+        })
+
+        // What `devenv up` does first: its process manager binds a socket beneath `$TMPDIR`.
+        testCaseAsync "a command binds a unix socket in its temporary directory, and another reaches it" (async {
+            // As `Sandboxes.policyFor` fills it, and by the path that the kernel checks.
+            let tmp = Sandboxes.SessionLayout.tmpDir ()
+            TestFiles.ensureDir tmp
+            let policy = policyIn (freshDir ())
+            let! sandbox = startSandbox { policy with Env = Map.add "TMPDIR" (TestFiles.canonical tmp) policy.Env }
+            let! run, out, err =
+                shell
+                    sandbox
+                    "d=$(mktemp -d \"$TMPDIR/s.XXXXXX\"); (echo answered | /usr/bin/nc -lU \"$d/s\") & \
+                     n=0; until [ -S \"$d/s\" ] || [ $n -ge 50 ]; do n=$((n+1)); sleep 0.1; done; \
+                     /usr/bin/nc -U \"$d/s\" < /dev/null; code=$?; rm -rf \"$d\"; exit $code"
+            do! sandbox.Dispose ()
+            Expect.equal (exitCode run, out.Trim ()) (0, "answered") (sprintf "the socket opened and answered: %s" err)
         })
 
         testCaseAsync "a write outside the policy's paths is refused" (async {

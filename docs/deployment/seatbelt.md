@@ -56,6 +56,13 @@ reader. The loopback of a Mac is the host's own: a sandbox that holds the third 
 rule can dial each service that listens there. Write a path in a rule as the kernel sees it
 (`/private/tmp`, not `/tmp`).
 
+### Unix sockets
+
+A sandbox opens a unix socket beneath its `TMPDIR` with no rule of yours. `devenv up` puts the
+socket of its process manager there. `TMPDIR` is one directory for all the sandboxes of a
+session, so one of them can connect to a socket that a different one opened. At each other
+path, a sandbox needs a `socket:` grant, and a path that it can write is not one.
+
 ### Rules that open the environment of other processes
 
 Each profile denies the arguments and the environment of a process outside the sandbox

@@ -149,7 +149,8 @@ type SeatbeltHost =
       /// interpreter its commands run, the libraries that interpreter links, the trust
       /// store a TLS client opens.
       RuntimePaths : string list
-      /// The sandbox's temporary directory. Written and read like a granted path.
+      /// The sandbox's temporary directory. Written and read like a granted path, and unix
+      /// sockets open beneath it. Every sandbox of one session has the same one.
       Tmp : string
       /// The loopback port of the filtering proxy. `None` is a sandbox with no route out.
       ProxyPort : int option
@@ -567,7 +568,7 @@ module SeatbeltProfile =
     /// A policy as the rules a sandbox on this host holds.
     ///
     /// The baseline, the host's runtime to read, the temporary directory to read and
-    /// write, the directories above the sandbox to list, and then what the policy names: its read paths to read, its write paths to
+    /// write and to hold unix sockets, the directories above the sandbox to list, and then what the policy names: its read paths to read, its write paths to
     /// write AND read (a workspace that can be written and not read is no workspace), its
     /// sockets, and its Seatbelt rules. Nothing else, so a policy that names nothing gets
     /// nothing more, and what two policies hold together is what each holds.
@@ -576,7 +577,8 @@ module SeatbeltProfile =
     /// and all a profile says about the network is the proxy's port.
     ///
     /// An unconfined policy reads and writes everywhere (`FilesystemConfinement` says
-    /// who asks for that). Its sockets and its port are still only the ones named.
+    /// who asks for that). Its sockets are still only the ones named and the ones in the
+    /// temporary directory, and its port is still only the one named.
     ///
     /// Refuses a path that a profile cannot hold as written (`named`), and a port that is
     /// not one. Both are faults in whatever built the policy, said here because here is
@@ -609,12 +611,19 @@ module SeatbeltProfile =
         let aboveRules =
             allNamed "the directory above the sandbox" host.Above
             |> Result.map (List.map (fun directory -> SeatbeltRule.Read (SeatbeltPath.Node directory)))
+        // The temporary directory holds sockets for each sandbox, with no grant. A program that
+        // runs a daemon of its own puts the socket of that daemon there: `devenv up` binds
+        // `$TMPDIR/devenv-<id>/processes/native.sock`, and could not start without this. No
+        // operator can grant it either, because the directory is a different one in each
+        // session. It opens nothing of the host: Yession makes the directory for the session,
+        // and only the sandboxes of that session write there. A path that a policy writes gets
+        // no such rule. A host directory can hold the socket of a daemon that no sandbox
+        // confines, so a socket there stays the operator's to grant.
         let socketRules =
-            allNamed "the socket" policy.Sockets
-            |> Result.map (fun paths ->
-                match paths with
-                | [] -> []
-                | _ -> SeatbeltRule.UnixSockets :: (paths |> List.map SeatbeltRule.Socket))
+            allNamed "the temporary directory" [ host.Tmp ]
+            |> Result.bind (fun tmp ->
+                allNamed "the socket" policy.Sockets
+                |> Result.map (fun paths -> SeatbeltRule.UnixSockets :: (tmp @ paths |> List.map SeatbeltRule.Socket)))
         proxyRules
         |> Result.bind (fun proxy ->
             fileRules
