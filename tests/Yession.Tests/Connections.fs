@@ -3014,7 +3014,7 @@ let private prPollTests =
     let watching known : PrWatch = { Pr = prOne; Watcher = ada; Known = known; Since = watchedAt }
     let fixedNow () = DateTimeOffset (2026, 8, 27, 12, 0, 0, TimeSpan.Zero)
     let said (poller: PrWatches.PrWatchers) =
-        PrWatches.summaryOf (poller.Rows ()) |> Option.map (fun s -> s.Word)
+        PrStatus.summary (PrWatches.standingsOf (poller.Rows ())) |> Option.map (fun s -> s.Word)
 
     testList "pull request polling" [
         testCase "a merged pull request decodes as merged, however its state field reads" <| fun () ->
@@ -3320,10 +3320,10 @@ let private prPollTests =
                 Expect.isFalse moved "so nothing moved"
             }
 
-        testCaseAsync "a red suite is marked as one, so the table can be scanned instead of read" <|
+        testCaseAsync "a red suite is said in plain ink, because the agent fixes it" <|
             async {
-                // The whole point of toning these cells: the row somebody is looking for is
-                // the failing one, and finding it should not mean reading every row.
+                // Red is kept for a broken session. A failing suite is the agent's next
+                // piece of work, and the word itself still says it failed.
                 let script = scriptedFetch [ PrWatches.PrChanged (snapshotOf PrOpen ChecksRed, PrWatches.PrEtags.none) ]
                 let poller = pollerOver fixedNow script.Fetch (RecordedTransitions ()) (ResizeArray ())
                 poller.Apply [ watching { State = PrOpen; Checks = ChecksPending; WayIn = PrWayIn.Idle; Mergeable = None; Draft = false } ]
@@ -3332,8 +3332,8 @@ let private prPollTests =
                 | Ok (RowsOf [ row ]) ->
                     Expect.equal
                         (row |> List.tryFind (fun (key, _) -> key = "checks") |> Option.map snd)
-                        (Some (CellStatus ("checks red", ToneBad)))
-                        "the failing suite carries the tone a reader is scanning for"
+                        (Some (CellStatus ("checks red", ToneMuted)))
+                        "the failing suite is not said in red"
                     // The word is unchanged, because the tone is how loudly it is said and
                     // never what it says — which is also what the agent reads.
                     Expect.equal
@@ -3353,11 +3353,14 @@ let private prPollTests =
                 let! _ = poller.Poll ()
                 let waiting : Standings.Standing =
                     { Facet = Standings.AgentStatus.facet; Word = "waiting"; Attention = Standings.Wanted }
-                let shown =
-                    Standings.AgentStatus.withWatched (Option.toList (PrWatches.summaryOf (poller.Rows ()))) (Some waiting) None
-                    |> Standings.StatusReport.lines
-                    |> Standings.Standing.worst
-                Expect.equal (shown |> Option.map (fun s -> s.Attention)) (Some Standings.Pending) "the checks are what it waits on"
+                let prs = PrWatches.standingsOf (poller.Rows ())
+                let report =
+                    Standings.AgentStatus.withWatched (PrStatus.anyUnderWay prs) (Option.toList (PrStatus.summary prs)) (Some waiting) None
+                Expect.equal (report.Activity |> Option.map (fun s -> s.Attention)) (Some Standings.Rest) "the checks are what it waits on"
+                Expect.equal
+                    (Standings.Standing.worst (Standings.StatusReport.lines report) |> Option.map (fun s -> s.Attention))
+                    (Some Standings.Rest)
+                    "and the pull request does not take the mark either"
             }
 
         testCaseAsync "the state cell says armed while auto merge holds it" <|
@@ -3371,7 +3374,7 @@ let private prPollTests =
                 | Ok (RowsOf [ row ]) ->
                     Expect.equal
                         (row |> List.tryFind (fun (key, _) -> key = "state") |> Option.map snd)
-                        (Some (CellStatus ("armed", ToneBusy)))
+                        (Some (CellStatus ("armed", ToneMuted)))
                         "on its way in once its checks pass"
                 | other -> failwithf "expected one row, got %A" other
             }
@@ -3386,7 +3389,7 @@ let private prPollTests =
                 | Ok (RowsOf [ row ]) ->
                     Expect.equal
                         (row |> List.tryFind (fun (key, _) -> key = "state") |> Option.map snd)
-                        (Some (CellStatus ("queued", ToneBusy)))
+                        (Some (CellStatus ("queued", ToneMuted)))
                         "on its way in, and nobody is needed"
                 | other -> failwithf "expected one row, got %A" other
             }
@@ -3403,8 +3406,8 @@ let private prPollTests =
                 | Ok (RowsOf [ row ]) ->
                     Expect.equal
                         (row |> List.tryFind (fun (key, _) -> key = "state") |> Option.map snd)
-                        (Some (CellStatus ("stalled", ToneBad)))
-                        "nobody is driving it"
+                        (Some (CellStatus ("stalled", ToneMuted)))
+                        "the agent's to pick up, so not red"
                 | other -> failwithf "expected one row, got %A" other
             }
 
@@ -3421,7 +3424,7 @@ let private prPollTests =
                 | Ok (RowsOf [ row ]) ->
                     Expect.equal
                         (row |> List.tryFind (fun (key, _) -> key = "state") |> Option.map snd)
-                        (Some (CellStatus ("conflicted", ToneBad)))
+                        (Some (CellStatus ("conflicted", ToneMuted)))
                         "blocked until a rebase, and the conflict wins over the queue"
                 | other -> failwithf "expected one row, got %A" other
             }
@@ -3486,7 +3489,9 @@ let private prPollTests =
                 match! (PrWatches.query (fun () -> poller)).Read () with
                 | Ok (RowsOf [ row ]) ->
                     match row |> List.tryFind (fun (key, _) -> key = "status") |> Option.map snd with
-                    | Some (CellStatus (_, tone)) -> Expect.equal tone ToneBad "the row says it is broken"
+                    | Some (CellStatus (said, tone)) ->
+                        Expect.isFalse (PrStatus.Health.readable said) "the row says it is broken"
+                        Expect.equal tone ToneMuted "in plain ink, like every pull request cell"
                     | other -> failwithf "expected a toned status, got %A" other
                 | other -> failwithf "expected one row, got %A" other
             }

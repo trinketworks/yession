@@ -2718,7 +2718,7 @@ let private uiChecklistTests =
         // word in the chevron's name.
         testCase "the header wears only the worst standing, as a mark on the way to the rest" <| fun () ->
             let noTurn =
-                { (withPullRequests [ prRow 377 "conflicted" (CellStatus ("ok", ToneMuted)) ]) with
+                { (withPullRequests [ prRow 377 "armed" (CellStatus ("ok", ToneMuted)) ]) with
                     Agent = { representativeModel.Agent with ActiveTurn = None } }
             let connected = noTurn |> withClaudePanel (fun panel -> { panel with AgentAvailable = true })
             let html = Support.render connected
@@ -2735,9 +2735,9 @@ let private uiChecklistTests =
                 band.Substring (start, band.IndexOf ("</svg>", start) - start)
             Expect.stringContains
                 mark
-                (sprintf "data-attention=\"%s\"" (Standings.Attention.name Standings.Wrong))
-                "the conflicted pull request's, which outranks a waiting agent"
-            Expect.stringContains band "aria-label=\"Show sidebar, #377" "and the chevron says it"
+                (sprintf "data-attention=\"%s\"" (Standings.Attention.name Standings.Rest))
+                "at rest: the agent waits on the armed pull request, which never takes the mark"
+            Expect.stringContains band "aria-label=\"Show sidebar, waiting" "and the chevron says the agent's word"
             let blank = Support.render { representativeModel with Claude = { representativeModel.Claude with Status = None } }
             Expect.isFalse (blank.Contains "data-reopen-attention") "a session with nothing to say wears no mark"
 
@@ -2753,13 +2753,13 @@ let private uiChecklistTests =
             Expect.isFalse (row.Contains "waiting") "the agent's row leaves the word to the block"
 
         // The one rule the strip applies that the rows do not state outright, and the reason
-        // it reads the status cell's TONE rather than its sentence: the words in a health
-        // line belong to a provider and change with it.
+        // it reads the status cell's healthy words rather than its sentence: the words in a
+        // broken health line belong to a provider and change with it.
         testCase "a watch the session cannot read is said to be unreachable, over what it last said" <| fun () ->
             let html =
                 Support.render (
                     withPullRequests
-                        [ prRow 377 "queued" (CellStatus ("github rejected this credential", ToneBad)) ])
+                        [ prRow 377 "queued" (CellStatus ("github rejected this credential", ToneMuted)) ])
             Expect.isTrue (html.Contains "#377 unreachable") "the strip says nobody is driving it"
             Expect.isFalse (html.Contains "#377 queued") "and not the state it is stuck in"
 
@@ -3115,19 +3115,19 @@ let private uiChecklistTests =
                 "planning the launch · yession"
                 "and a pull request merely on its way in is not an interruption"
 
-        // Checks going red is deliberately NOT a signal: the agent is already fixing that,
-        // and a mark that fires while somebody is handling it is a mark people learn to
-        // ignore before it ever means something.
-        testCase "a tab warns when a pull request has stopped moving and nobody will notice" <| fun () ->
+        // A pull request's trouble is deliberately NOT a signal: the agent is already fixing
+        // it, and when it cannot, its own line says "waiting". A mark that fires while
+        // somebody is handling it is a mark people learn to ignore.
+        testCase "a tab does not warn about a pull request, even one nobody can read" <| fun () ->
             Expect.equal
                 (ClientModel.tabTitle (withPullRequests [ prRow 377 "stalled" (CellStatus ("ok", ToneMuted)) ]))
-                "⚠ planning the launch · yession"
-                "a stall raises no event of its own, so the tab is where it surfaces"
+                "planning the launch · yession"
+                "a stall is the agent's to pick up"
             Expect.equal
                 (ClientModel.tabTitle (
-                    withPullRequests [ prRow 377 "queued" (CellStatus ("github rejected this credential", ToneBad)) ]))
-                "⚠ planning the launch · yession"
-                "and a watch nobody can read has stopped moving too"
+                    withPullRequests [ prRow 377 "queued" (CellStatus ("github rejected this credential", ToneMuted)) ]))
+                "planning the launch · yession"
+                "and so is a watch nobody can read"
 
         // The one agent state nobody but a person can end. Working and waiting are the agent
         // getting on with it, for the red suite's reason. A turn in flight does not clear it:
@@ -3156,13 +3156,11 @@ let private uiChecklistTests =
 
         // A tab says one thing. The one that needs a person is the one that has stopped.
         testCase "a warning outranks a tick when both are true at once" <| fun () ->
-            Expect.equal
-                (ClientModel.tabTitle (
-                    withPullRequests
-                        [ prRow 1 "merged" (CellStatus ("ok", ToneMuted))
-                          prRow 2 "stalled" (CellStatus ("ok", ToneMuted)) ]))
-                "⚠ planning the launch · yession"
-                "finished work waits; stopped work does not"
+            let needing = Some { Kind = StaticConnection; SignInRequired = Some "token expired"; Offline = OfflineChoice.Off }
+            let stuck =
+                withPullRequests [ prRow 1 "merged" (CellStatus ("ok", ToneMuted)) ]
+                |> withClaudePanel (fun panel -> { panel with MineCredential = needing; AgentAvailable = true })
+            Expect.equal (ClientModel.tabTitle stuck) "⚠ planning the launch · yession" "finished work waits; a stuck agent does not"
 
         testCase "a cell that carries a verdict says so, and still says the word" <| fun () ->
             let html = Support.render representativeModel

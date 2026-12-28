@@ -1420,6 +1420,18 @@ let private tasksFullModel : ClientModel =
     | Ok tasks -> { tasksModel with Tasks = tasks }
     | Error reason -> failwith reason
 
+/// The task list beside a pull request in trouble, so the status block shows how a conflict
+/// is said: in plain ink, with no mark of its own, under the agent's own word.
+let private prConflictedModel : ClientModel =
+    let row =
+        [ Prs.PrStatus.Columns.pr, CellText "octo/hello#398"
+          Prs.PrStatus.Columns.state, CellStatus ("conflicted", ToneMuted)
+          Prs.PrStatus.Columns.status, CellStatus ("ok", ToneMuted) ]
+    { tasksModel with
+        Queries =
+            { tasksModel.Queries with
+                Values = tasksModel.Queries.Values |> Map.add Prs.PrStatus.Columns.query (RowsOf [ row ]) } }
+
 /// The shell with an act whose sentence points at things — a sandbox, a connection — so
 /// the page holds a reference drawn INSIDE a line of words. What a rendered string cannot
 /// say about one is where it sits: a reference is part of the sentence, and only a browser
@@ -2588,6 +2600,13 @@ do
           "tasks-full-toggled",
           (fun () ->
               show tasksFullModel
+              liveTurn [ 40L; 41L ]
+              dispatch ToggleNavMsg)
+          // A conflicted pull request while the agent works on it: the status block's
+          // second line, in ordinary ink. Toggled, so a phone shows the drawer.
+          "pr-conflicted",
+          (fun () ->
+              show (withClaude claudeConnected prConflictedModel)
               liveTurn [ 40L; 41L ]
               dispatch ToggleNavMsg)
           "agent-thinking",
