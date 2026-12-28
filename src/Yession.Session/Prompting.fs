@@ -114,6 +114,14 @@ module Prompting =
           Text =
             "Run a long command with `background: true`. Then do other work that does not need its result. End your turn only when nothing else is left to do while it runs. The session wakes you when the command finishes. Do not poll. The result of a queued command comes to you in a later turn as terminal activity, not as a tool result. Read it before you decide that the command did nothing." }
 
+    /// When to keep the list, and why. How the tool works is its description's
+    /// (`TaskText.description`), and the list itself is the turn's (`tasks` rule): this
+    /// section says neither, so a change to the tool changes one place.
+    let tracking =
+        { Name = "tracking"
+          Text =
+            $"Keep a task list with {ToolName.UpdateTasks} for work of three steps or more. The people here see it as a progress bar, often on a phone or in the Manager, so it shows them how far the work has got without reading every message. It also keeps your plan in front of you: each turn's context shows it, so a step survives a long turn or a summary. Write the list before you start, keep it true as you go, and mark each step done as soon as it is done, not all at the end. When the plan changes, change the list. Skip it for a question or one quick step." }
+
     /// People read the chat, not the tool calls: the agent CLI's own preset says the same,
     /// and a custom prompt replaces that preset whole, so it is restated here.
     let communication =
@@ -194,7 +202,7 @@ module Prompting =
 
     /// Every product section, in the order a strategy that takes them all reads them.
     let sections : Section list =
-        [ role; addressing; environments; files; skills; shell; scratch; background; away; deciding; communication; reporting; scope; care ]
+        [ role; addressing; environments; files; skills; shell; scratch; background; tracking; away; deciding; communication; reporting; scope; care ]
 
     /// Everything a strategy reads for one turn. Data only: the decisions are the rules'.
     [<RequireQualifiedAccess>]
