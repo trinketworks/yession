@@ -54,6 +54,11 @@ module private Col =
     /// it is narrower than that. Goes with the id on a phone — it is the sort KEY, and a sort
     /// you cannot see is still one you can read off the order of the rows.
     let created = "w-[144px] phone:hidden"
+    /// How far a running session has got, and what else it says beside its headline
+    /// (`progressCell`). Wide enough for a full bar (96px), its count and a pull request's
+    /// words; narrower below 1280px, where the name needs the room more. Goes on a phone,
+    /// where the name cell says the same.
+    let progress = "w-[240px] max-xl:w-[160px] phone:hidden"
     /// The row's disclosure (`Style.recordChevronPress`): a thumb's 44px, in its own column at
     /// the row's TRAILING edge — never yields on a phone, unlike the columns before it (`id`,
     /// `created`), the one thing a reader must always be able to reach to unfold a
@@ -228,7 +233,7 @@ let private createdView (at: System.DateTimeOffset) : TemplateResult =
 /// segment per task, the finished ones solid, the one in hand hollow, the rest to come. The
 /// Manager is told counts and not the list, so the finished segments lead. It is still: a
 /// frame replaces the row whole, so there is no kept segment for a change to move.
-let private taskGaugeBar (gauge: TaskGauge) : TemplateResult =
+let private taskGaugeBar (shape: string) (gauge: TaskGauge) : TemplateResult =
     let stageAt (index: int) =
         if index < gauge.Done then Yession.Domain.Tasks.TaskStage.Done
         elif index = gauge.Done && Option.isSome gauge.Current then Yession.Domain.Tasks.TaskStage.Active
@@ -236,13 +241,58 @@ let private taskGaugeBar (gauge: TaskGauge) : TemplateResult =
     let segment (index: int) =
         let stage = stageAt index
         html $"""<span class="{Style.taskSegment stage}"><span class="{Style.taskSegmentFill stage}"></span></span>"""
-    html $"""<span class="{Style.taskBarCompact}" aria-hidden="true" data-session-tasks="{sprintf "%d/%d" gauge.Done gauge.Total}">{List.init gauge.Total segment}</span>"""
+    html $"""<span class="{shape}" aria-hidden="true" data-session-tasks="{sprintf "%d/%d" gauge.Done gauge.Total}">{List.init gauge.Total segment}</span>"""
 
 /// The gauge's words, for the unfolded row: how far, and what is in hand.
 let private taskGaugeWords (gauge: TaskGauge) : string =
     match gauge.Current with
     | Some current -> sprintf "tasks %d of %d · %s" gauge.Done gauge.Total current
     | None -> sprintf "tasks %d of %d" gauge.Done gauge.Total
+
+/// A wide screen's progress column: how far the session's task list has got, and what the
+/// session says beside its headline, such as its pull requests. The Manager never reads what
+/// a standing is about (`Standing`), so the column takes every line after the row's first,
+/// whatever it says, and a new kind of line lands here without a change to the layout.
+///
+/// Folded, one line on the name's baseline: the bar, the count, then the first of those
+/// lines and how many more. Unfolded with the row, the line keeps the bar and the count, and
+/// under it the task in hand and each line with its own mark, beside the name cell's verbs.
+let private progressCell (gauge: TaskGauge option) (others: (Attention * string * string option) list) : TemplateResult =
+    let wordIn (shape: string) (attention: Attention, text: string, facet: string option) =
+        let face = Style.cls [ shape; Style.attentionInk attention ]
+        match facet with
+        | Some facet -> html $"""<span class="{face}" data-session-standing="{facet}">{text}</span>"""
+        | None -> html $"""<span class="{face}">{text}</span>"""
+    let counted =
+        match gauge with
+        | None -> Lit.nothing
+        | Some gauge ->
+            html $"""{taskGaugeBar Style.taskBarCompact gauge}<span class="{Style.recordProgressCount}">{sprintf "%d/%d" gauge.Done gauge.Total}</span>"""
+    let first =
+        match others with
+        | [] -> Lit.nothing
+        | said :: [] -> html $"""<span class="{Style.recordProgressRest}">{wordIn Style.recordDetailWord said}</span>"""
+        | said :: more ->
+            html $"""<span class="{Style.recordProgressRest}">{wordIn Style.recordDetailWord said}<span class="{Style.recordProgressMore}">{sprintf "+%d" more.Length}</span></span>"""
+    let current =
+        match gauge |> Option.bind (fun gauge -> gauge.Current) with
+        | None -> Lit.nothing
+        | Some current -> html $"""<span></span><span class="{Style.cls [ Style.recordProgressWord; Style.toneBusy ]}">{current}</span>"""
+    let lines =
+        match gauge |> Option.bind (fun gauge -> gauge.Current), others with
+        | None, [] -> Lit.nothing
+        | _ ->
+            let said (attention: Attention, text: string, facet: string option) =
+                html $"""{Icon.attention attention}{wordIn Style.recordProgressWord (attention, text, facet)}"""
+            html $"""
+                <div class="{Style.recordDetail}">
+                  <div class="{Style.recordProgressInner}">
+                    <div class="{Style.recordProgressLines}">{current}{others |> List.map said}</div>
+                  </div>
+                </div>"""
+    match gauge, others with
+    | None, [] -> Lit.nothing
+    | _ -> html $"""<div class="{Style.recordProgressLine}">{counted}{first}</div>{lines}"""
 
 let private rowTemplate (view: ProcessManager.SessionView) : TemplateResult =
     let id = SessionId.value view.Record.SessionId
@@ -269,7 +319,7 @@ let private rowTemplate (view: ProcessManager.SessionView) : TemplateResult =
         match gauge with
         | None -> linked
         | Some gauge ->
-            html $"""<div class="{Style.recordNameRow}"><div class="{Style.recordNameGrow}">{linked}</div>{taskGaugeBar gauge}</div>"""
+            html $"""<div class="{Style.recordNameRow}"><div class="{Style.recordNameGrow}">{linked}</div>{taskGaugeBar Style.recordNameGauge gauge}</div>"""
     let gaugeLine =
         match gauge with
         | None -> Lit.nothing
@@ -290,6 +340,9 @@ let private rowTemplate (view: ProcessManager.SessionView) : TemplateResult =
         wordOf attention word facet (Some (stateHook view))
     let saidLine (attention: Attention, word: string, facet: string option) =
         html $"""{Icon.attention attention}{wordOf attention word facet None}"""
+    // On a wide screen the progress column says these, so the name cell keeps only its
+    // headline and its verbs there.
+    let progressLines = html $"""<div class="{Style.recordPhoneOnly}">{says |> List.tail |> List.map saidLine}{gaugeLine}</div>"""
     let detailId = sprintf "row-detail-%s" id
     // The chevron's name says the session and what it ranked first: the press is the one
     // thing a screen reader meets on a folded row besides the name.
@@ -307,13 +360,13 @@ let private rowTemplate (view: ProcessManager.SessionView) : TemplateResult =
             <div class="{Style.recordDetail}" id="{detailId}" data-row-detail>
               <div class="{Style.recordDetailInner}">
                 <div class="{Style.recordDetailLines}">
-                  {says |> List.tail |> List.map saidLine}
-                  {gaugeLine}
+                  {progressLines}
                   <div class="{Style.recordDetailVerbs}">{actions view}</div>
                 </div>
               </div>
             </div>
           </td>
+          <td class="{Style.tableCell} {Col.yields}">{progressCell gauge (List.tail says)}</td>
           <td class="{Style.tableCell} {Style.monoFaint} truncate {Col.yields}">{idCell}</td>
           <td class="{Style.tableCell} {Style.monoFaint} tabular-nums truncate {Col.yields}">{createdView view.Record.CreatedAt}</td>
           <td class="{Style.recordLeadingCell} {Col.chevron}">
@@ -384,7 +437,7 @@ let private tableTemplate
         | [] ->
             [ html $"""
                 <tr>
-                  <td colspan="5" class="{Style.tableEmpty}">{emptyWord}</td>
+                  <td colspan="6" class="{Style.tableEmpty}">{emptyWord}</td>
                 </tr>""" ]
         | views -> views |> List.map rowTemplate
     // The `created` header IS the sort control — the canonical accessible table sort, and it
@@ -437,6 +490,7 @@ let private tableTemplate
               <tr class="{Style.tableRule}">
                 <th scope="col" class="{Col.mark}"><span class="sr-only">attention</span></th>
                 <th scope="col" class="{Style.tableHead}">name</th>
+                <th scope="col" class="{Style.tableHead} {Col.progress}">progress</th>
                 <th scope="col" class="{Style.tableHead} {Col.id}">id</th>
                 <th scope="col" class="{Style.tableHead} {Col.created}" aria-sort="{sortedBy}">
                   <a class="{Style.sortHeader}" href="{sortHref}" data-filter="sort">created {sortMark}</a>
