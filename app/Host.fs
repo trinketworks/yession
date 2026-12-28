@@ -128,7 +128,9 @@ type SessionHost =
 /// stale without anything here happening.
 type AgentReport =
     { SignInRequired : unit -> bool
-      Report : Standing -> unit }
+      /// The agent's standing, and how far its task list has got. One call for both, because
+      /// a turn ending moves both at once and the Manager is sent them together.
+      Report : Standing -> TaskGauge option -> unit }
 
 /// Start a Session: create the event log and the session's Yjs document, start
 /// HTTP bootstrap + signalling, and run a peer session for every connection. Each
@@ -294,6 +296,9 @@ let startFull
         // host runs in a sandbox through the door of the session. Folded as the terminal
         // projection is, and read by the busy check below.
         let mutable entryProjection : EntryProjection = EntryProjection.empty
+        // The agent's task list, folded as the two above are, for the gauge the Manager's
+        // roster draws.
+        let mutable taskList = Yession.Domain.Tasks.TaskList.empty
         /// How far the log has got, kept as it moves. What a reader needs to ask "has
         /// anything been said since I last looked" without reading the log to find out —
         /// which is the difference between a naming pass costing one structural read of the
@@ -325,6 +330,7 @@ let startFull
                 latestOffset <- Some appended.Offset
                 terminalProjection <- Projection.applyEvent terminalProjection appended.Timestamp appended.Event
                 entryProjection <- EntryProjection.applyEvent entryProjection appended.Timestamp appended.Event
+                taskList <- TaskLog.applyEvent taskList appended.Event
                 broadcastEventsAvailable appended.Offset
                 notifyChanged ())
 
@@ -359,6 +365,7 @@ let startFull
         entryProjection <-
             replayed.Events
             |> List.fold (fun proj e -> EntryProjection.applyEvent proj e.Timestamp e.Event) EntryProjection.empty
+        taskList <- replayed.Events |> List.map (fun e -> e.Event) |> TaskLog.ofEvents
         // Where a shell opened in each sandbox starts (Plan 25), from the same replay — which
         // is what makes a restarted session open its next terminal where the last one started.
         let replayedProfiles =
@@ -1030,17 +1037,19 @@ let startFull
         // going stale, which none of those is).
         match reportAgent with
         | Some agent ->
-            let mutable lastReported : Standing option = None
+            let mutable lastReported : (Standing * TaskGauge option) option = None
             let look () =
+                let turnRunning = Option.isSome (scheduler.RunningTurn ())
                 let standing =
                     AgentStatus.standing
-                        { TurnRunning = Option.isSome (scheduler.RunningTurn ())
+                        { TurnRunning = turnRunning
                           BusyTerminals = Projection.awaitedByAgent terminalProjection
                           NoAgent = Option.isNone (runAgent ())
                           SignInRequired = agent.SignInRequired () }
-                if lastReported <> Some standing then
-                    lastReported <- Some standing
-                    agent.Report standing
+                let gauge = TaskGauge.ofList turnRunning taskList
+                if lastReported <> Some (standing, gauge) then
+                    lastReported <- Some (standing, gauge)
+                    agent.Report standing gauge
             look ()
             scheduler.OnTurnChanged look
             subscribeToChanges look |> ignore

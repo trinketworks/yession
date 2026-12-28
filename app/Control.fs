@@ -167,8 +167,8 @@ let tryHandle
     // secret exactly like the name report — so the report dies with the launch it describes.
     (reportActivity: string -> bool -> Async<Result<unit, string>>)
     // What the session says about itself, for the roster. Keyed like the two above; the
-    // Manager stores the standings and never learns what they are about.
-    (reportStatus: string -> Standing list -> Async<Result<unit, string>>)
+    // Manager stores the standings and the task gauge, and never learns what they are about.
+    (reportStatus: string -> StatusReport -> Async<Result<unit, string>>)
     // What the session tells the hosts of the deployment. Keyed like the three above. The
     // Manager stores the set and relays it, and does not read the data.
     (reportAnnouncements: string -> Announcement list -> Async<Result<unit, string>>)
@@ -253,10 +253,10 @@ let tryHandle
             | Some ControlRoute.Status ->
                 // What the session says about itself, for the roster. Same shape as the name
                 // report — the secret names the session, the body is facts about it.
-                decodeAnd (ControlWire.fromString ControlWire.sessionStatusReport) (fun standings ->
+                decodeAnd (ControlWire.fromString ControlWire.sessionStatusReport) (fun report ->
                     Async.StartImmediate (
                         async {
-                            match! reportStatus launchSecret standings with
+                            match! reportStatus launchSecret report with
                             | Ok () -> respond res 200 "ok"
                             | Error e -> respond res 400 e
                         }))

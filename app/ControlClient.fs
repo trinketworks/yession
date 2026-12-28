@@ -112,15 +112,15 @@ let nameReporter (endpoint: ControlEndpoint) (secret: string) : string -> Async<
 /// `nameReporter` and for the same reason: standings that fail to arrive leave the roster
 /// showing the last ones, which is stale rather than wrong, and never a reason to disturb
 /// the session.
-let statusReporter (endpoint: ControlEndpoint) (secret: string) : Standing list -> Async<unit> =
-    fun standings ->
+let statusReporter (endpoint: ControlEndpoint) (secret: string) : StatusReport -> Async<unit> =
+    fun report ->
         async {
             try
                 let! _ =
                     postJson
                         endpoint ControlRoute.Status
                         secret
-                        (ControlWire.toString ControlWire.sessionStatusReport standings)
+                        (ControlWire.toString ControlWire.sessionStatusReport report)
                     |> Interop.awaitPromise
                 return ()
             with _ -> return ()

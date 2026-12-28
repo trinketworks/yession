@@ -87,6 +87,36 @@ module Standing =
     let byConcern (standings: Standing list) : Standing list =
         standings |> List.sortBy (fun s -> concern s.Attention)
 
+/// How far a session's task list has got, as whoever lists the session draws it: two counts
+/// and the words of the task in hand. Not a `Standing`, because progress does not rank how
+/// much a session wants a person. The listener learns to draw progress and never what the
+/// work is.
+[<RequireQualifiedAccess>]
+type TaskGauge =
+    { Done : int
+      Total : int
+      /// What the task in hand reads while it runs, if a task is in hand.
+      Current : string option }
+
+module TaskGauge =
+
+    /// The gauge of a list, while a summary of it is owed (`TaskList.owed`), and nothing
+    /// for a list that is empty, or finished under an idle agent.
+    let ofList (turnRunning: bool) (list: Yession.Domain.Tasks.TaskList) : TaskGauge option =
+        if Yession.Domain.Tasks.TaskList.owed turnRunning list then
+            let progress = Yession.Domain.Tasks.TaskList.progress list
+            Some
+                { TaskGauge.Done = progress.Done
+                  Total = progress.Total
+                  Current = progress.Current |> Option.map (fun task -> task.ActiveForm |> Option.defaultValue task.Subject) }
+        else None
+
+/// What a session says about itself to whoever lists it: its standings, and how far its task
+/// list has got.
+type StatusReport =
+    { Standings : Standing list
+      Tasks : TaskGauge option }
+
 /// What the session knows about its agent right now — the same facts the host already reads
 /// to decide whether it is in use, put where a cheap test reaches the rule over them.
 type AgentSituation =

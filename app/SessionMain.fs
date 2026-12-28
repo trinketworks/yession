@@ -829,6 +829,8 @@ let private prWakes : GitHubPrs.PrWakes =
 /// requests because the Manager is sent the whole list, so whichever of the two moves sends
 /// both.
 let mutable private agentStanding : Standings.Standing option = None
+/// How far the agent's task list has got, as the Host last said it, sent with the standings.
+let mutable private taskGauge : Standings.TaskGauge option = None
 
 /// Tell the Manager where this session stands: its agent, then its pull requests. Sent only
 /// where something MOVED — the agent's standing changed, a watch started or stopped, or a
@@ -839,7 +841,9 @@ let private publishStatus () =
     match reportStatus with
     | Some report ->
         let prs = PrWatches.summaryOf (prWatchers.Rows ()) |> Option.toList
-        Async.StartImmediate (report (Standings.AgentStatus.withWatched prs agentStanding))
+        Async.StartImmediate (
+            report ({ Standings = Standings.AgentStatus.withWatched prs agentStanding; Tasks = taskGauge } : Standings.StatusReport)
+        )
     | None -> ()
 
 /// Whether every Claude credential this session knows of wants somebody to sign in again,
@@ -859,8 +863,9 @@ let private agentReport : Host.AgentReport option =
     |> Option.map (fun _ ->
         { SignInRequired = claudeSignInRequired
           Report =
-            fun standing ->
+            fun standing gauge ->
                 agentStanding <- Some standing
+                taskGauge <- gauge
                 publishStatus () })
 
 let private reconcileWatches (watches: PrWatch list) =

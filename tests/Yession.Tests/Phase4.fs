@@ -658,10 +658,10 @@ let private uiRecord : SessionRecord =
 /// One active session and one archived, for the filter cases: a table with one of each is
 /// what lets a chip's count and a chip's link be told apart from a chip that has nothing.
 let private oneOfEach =
-    [ { ProcessManager.Record = uiRecord; ProcessManager.Status = ProcessManager.NotRunning; ProcessManager.Standings = []; ProcessManager.Announcements = [] }
+    [ { ProcessManager.Record = uiRecord; ProcessManager.Status = ProcessManager.NotRunning; ProcessManager.Standings = []; ProcessManager.Tasks = None; ProcessManager.Announcements = [] }
       { ProcessManager.Record = { uiRecord with ArchivedAt = Some archivedAt }
         ProcessManager.Status = ProcessManager.NotRunning
-        ProcessManager.Standings = []; ProcessManager.Announcements = [] } ]
+        ProcessManager.Standings = []; ProcessManager.Tasks = None; ProcessManager.Announcements = [] } ]
 
 /// A display name is the session's to choose and its peers' to edit, so it is hostile input to
 /// the Manager page. Every verb names the session in its accessible name, after text in the
@@ -680,7 +680,7 @@ let private hostileRow (archived: bool) (status: ProcessManager.SessionStatus) =
                 ArchivedAt = (if archived then Some archivedAt else None)
                 Members = Set.empty }
           Status = status
-          Standings = []; Announcements = [] }
+          Standings = []; Tasks = None; Announcements = [] }
 
 let private displayNameValueTests =
     testList "A display name in an attribute value" [
@@ -703,15 +703,15 @@ let private uiRenderTests =
         // does not change when the session is relaunched under it.
         testCase "a session's name links to its stable open route whether it is stopped, running or exited" <| fun () ->
             let openRoute = ManagerRoute.path (ManagerRoute.OpenSession uiRecord.SessionId)
-            let stopped = ManagerUi.sessionRow { Record = uiRecord; Status = ProcessManager.NotRunning; Standings = []; Announcements = [] }
+            let stopped = ManagerUi.sessionRow { Record = uiRecord; Status = ProcessManager.NotRunning; Standings = []; Tasks = None; Announcements = [] }
             Expect.isTrue (stopped.Contains Dom.Manager.openLink) "a stopped session is opened by its name"
             Expect.isTrue (stopped.Contains (sprintf "href=\"%s\"" openRoute)) "at the route that launches it on the way in"
             Expect.isTrue (stopped.Contains "UI &lt;Render&gt;") "display names are escaped"
-            let running = ManagerUi.sessionRow { Record = uiRecord; Status = ProcessManager.Running (8199, 42, Some "1.2.3-beta.4"); Standings = []; Announcements = [] }
+            let running = ManagerUi.sessionRow { Record = uiRecord; Status = ProcessManager.Running (8199, 42, Some "1.2.3-beta.4"); Standings = []; Tasks = None; Announcements = [] }
             Expect.isTrue (running.Contains (sprintf "href=\"%s\"" openRoute)) "a running one at the same route"
             Expect.isFalse (running.Contains "127.0.0.1:8199") "and never at the port it happens to answer on"
             Expect.isTrue (running.Contains (Dom.attr Dom.Manager.session "ui-render")) "the row is a poll unit keyed by session id"
-            let crashed = ManagerUi.sessionRow { Record = uiRecord; Status = ProcessManager.Exited (Some 1); Standings = []; Announcements = [] }
+            let crashed = ManagerUi.sessionRow { Record = uiRecord; Status = ProcessManager.Exited (Some 1); Standings = []; Tasks = None; Announcements = [] }
             Expect.isTrue (crashed.Contains (Dom.attr Dom.Manager.status Dom.Manager.statusExited)) "a crash is visible"
             Expect.isTrue (crashed.Contains (sprintf "href=\"%s\"" openRoute)) "and a crashed session is relaunched by its name"
 
@@ -723,7 +723,7 @@ let private uiRenderTests =
             let id = SessionId.value uiRecord.SessionId
             let unnamed =
                 ManagerUi.sessionRow
-                    { Record = { uiRecord with DisplayName = id }; Status = ProcessManager.NotRunning; Standings = []; Announcements = [] }
+                    { Record = { uiRecord with DisplayName = id }; Status = ProcessManager.NotRunning; Standings = []; Tasks = None; Announcements = [] }
             let text = System.Text.RegularExpressions.Regex.Replace (unnamed, "<[^>]*>", " ")
             let stated = System.Text.RegularExpressions.Regex.Matches (text, System.Text.RegularExpressions.Regex.Escape id)
             Expect.equal stated.Count 1 "the id is on the row once, not once per column"
@@ -731,7 +731,7 @@ let private uiRenderTests =
         // The discriminating half: once the session has a name, the name and the id are two
         // facts, and the row carries both — so the case above cannot pass by dropping the id.
         testCase "a named session's row states its name and its id" <| fun () ->
-            let named = ManagerUi.sessionRow { Record = uiRecord; Status = ProcessManager.NotRunning; Standings = []; Announcements = [] }
+            let named = ManagerUi.sessionRow { Record = uiRecord; Status = ProcessManager.NotRunning; Standings = []; Tasks = None; Announcements = [] }
             let text = System.Text.RegularExpressions.Regex.Replace (named, "<[^>]*>", " ")
             Expect.isTrue (text.Contains "UI &lt;Render&gt;") "the name"
             Expect.isTrue (text.Contains (SessionId.value uiRecord.SessionId)) "and the id beside it"
@@ -741,7 +741,7 @@ let private uiRenderTests =
         // launching WITHOUT opening, so it posts to Launch and not to the open route the name
         // links to. A launch in flight admits neither.
         testCase "a running row offers Stop; a stopped or exited row offers Start; a starting row neither" <| fun () ->
-            let row status = ManagerUi.sessionRow { Record = uiRecord; Status = status; Standings = []; Announcements = [] }
+            let row status = ManagerUi.sessionRow { Record = uiRecord; Status = status; Standings = []; Tasks = None; Announcements = [] }
             let launch = ManagerRoute.path (ManagerRoute.Session (uiRecord.SessionId, SessionVerb.Launch))
             let running = row (ProcessManager.Running (8199, 42, None))
             Expect.isTrue (running.Contains (Dom.attr Dom.Manager.stop "ui-render")) "running rows can stop"
@@ -772,7 +772,7 @@ let private uiRenderTests =
                 let at = row.IndexOf Dom.Manager.rowMark
                 let shut = row.IndexOf ("</button>", at)
                 row.Substring (at, shut - at)
-            let row status standings = ManagerUi.sessionRow { Record = uiRecord; Status = status; Standings = standings; Announcements = [] }
+            let row status standings = ManagerUi.sessionRow { Record = uiRecord; Status = status; Standings = standings; Tasks = None; Announcements = [] }
             let ranked =
                 [ "stopped", row ProcessManager.NotRunning [], Yession.Domain.Standings.Rest
                   "starting", row ProcessManager.Launching [], Yession.Domain.Standings.Pending
@@ -793,7 +793,7 @@ let private uiRenderTests =
         testCase "a row unfolds, under its mark, to what it says and its verbs" <| fun () ->
             let running =
                 ManagerUi.sessionRow
-                    { Record = uiRecord; Status = ProcessManager.Running (8199, 42, None); Standings = [ working; stalled ]; Announcements = [] }
+                    { Record = uiRecord; Status = ProcessManager.Running (8199, 42, None); Standings = [ working; stalled ]; Tasks = None; Announcements = [] }
             Expect.isTrue (running.Contains "aria-expanded=\"false\"") "the mark is a press that says the row is folded"
             Expect.isTrue (running.Contains "aria-controls=\"row-detail-ui-render\"") "and which region it unfolds"
             let detailAt = running.IndexOf "id=\"row-detail-ui-render\""
@@ -848,7 +848,7 @@ let private uiRenderTests =
                 let inner = row.Substring (bodyAt, shut - bodyAt)
                 System.Text.RegularExpressions.Regex.Replace(inner, "<[^>]*>", "").Trim ()
             let row status record =
-                ManagerUi.sessionRow { Record = record; Status = status; Standings = []; Announcements = [] } |> saidInWords
+                ManagerUi.sessionRow { Record = record; Status = status; Standings = []; Tasks = None; Announcements = [] } |> saidInWords
             let archivedAt = System.DateTimeOffset (2026, 2, 3, 4, 5, 6, System.TimeSpan.Zero)
             let states =
                 [ "stopped", row ProcessManager.NotRunning uiRecord
@@ -871,7 +871,7 @@ let private uiRenderTests =
                 ManagerUi.sessionRow
                     { Record = uiRecord
                       Status = ProcessManager.Running (8199, 42, None)
-                      Standings = [ stalled ]; Announcements = [] }
+                      Standings = [ stalled ]; Tasks = None; Announcements = [] }
             Expect.isTrue (running.Contains (sprintf "%s=\"prs\"" Dom.Manager.standing)) "the row carries the hook that marks it"
             Expect.isTrue (running.Contains "3 PRs · 1 stalled") "wearing the word the session reported"
             Expect.isTrue (running.Contains Style.toneBad) "in the tone the session gave it"
@@ -883,18 +883,24 @@ let private uiRenderTests =
                 ManagerUi.sessionRow
                     { Record = uiRecord
                       Status = ProcessManager.Running (8199, 42, None)
-                      Standings = [ working; stalled ]; Announcements = [] }
+                      Standings = [ working; stalled ]; Tasks = None; Announcements = [] }
             let bad = running.IndexOf "3 PRs · 1 stalled"
             let busy = running.IndexOf "working"
             Expect.isTrue (bad >= 0 && busy > bad) "the bad standing before the busy one"
 
         testCase "a session's standings cross the control channel as they were said" <| fun () ->
-            let said = [ stalled; working ]
+            let said : Yession.Domain.Standings.StatusReport =
+                { Standings = [ stalled; working ]
+                  Tasks = Some { Yession.Domain.Standings.TaskGauge.Done = 3; Total = 7; Current = Some "Running the tests" } }
             Expect.equal
                 (ControlWire.toString ControlWire.sessionStatusReport said
                  |> ControlWire.fromString ControlWire.sessionStatusReport)
                 (Ok said)
-                "every facet, word and attention, in order"
+                "every facet, word and attention, in order, and the task gauge"
+            Expect.equal
+                (ControlWire.fromString ControlWire.sessionStatusReport """{"standings":[]}""")
+                (Ok ({ Standings = []; Tasks = None } : Yession.Domain.Standings.StatusReport))
+                "a session from before the gauge sends none, and reads as having none"
             Expect.isError
                 (ControlWire.fromString
                     ControlWire.sessionStatusReport
@@ -906,16 +912,27 @@ let private uiRenderTests =
                     """{"standings":[{"facet":"prs","word":"#1 open","tone":"bad"}]}""")
                 "a tone is the old shape, and is not read as one"
 
+        // A gauge describes work in flight, as a standing does: a stopped session's row draws
+        // none, whatever it last said.
+        testCase "a running session's row shows how far its task list has got, and a stopped one's does not" <| fun () ->
+            let gauge : Yession.Domain.Standings.TaskGauge = { Yession.Domain.Standings.TaskGauge.Done = 3; Total = 7; Current = Some "Running the tests" }
+            let row status =
+                ManagerUi.sessionRow { Record = uiRecord; Status = status; Standings = []; Tasks = Some gauge; Announcements = [] }
+            let running = row (ProcessManager.Running (8199, 42, None))
+            Expect.stringContains running "data-session-tasks=\"3/7\"" "the gauge, on the row"
+            Expect.stringContains running "Running the tests" "and the task in hand, when the row unfolds"
+            Expect.isFalse ((row ProcessManager.NotRunning).Contains "data-session-tasks") "a stopped session claims no work"
+
         // A standing describes work in FLIGHT. A row that went on showing one after its
         // session stopped would be claiming something no process is doing.
         testCase "a session with nothing to say carries no standing at all" <| fun () ->
             let quiet =
                 ManagerUi.sessionRow
-                    { Record = uiRecord; Status = ProcessManager.Running (8199, 42, None); Standings = []; Announcements = [] }
+                    { Record = uiRecord; Status = ProcessManager.Running (8199, 42, None); Standings = []; Tasks = None; Announcements = [] }
             Expect.isFalse (quiet.Contains Dom.Manager.standing) "no standing, no element standing in for one"
             let stopped =
                 ManagerUi.sessionRow
-                    { Record = uiRecord; Status = ProcessManager.NotRunning; Standings = [ stalled ]; Announcements = [] }
+                    { Record = uiRecord; Status = ProcessManager.NotRunning; Standings = [ stalled ]; Tasks = None; Announcements = [] }
             Expect.isFalse (stopped.Contains Dom.Manager.standing) "and a stopped session claims nothing"
 
         // The status cell holds the word and the standings, and nothing else. `port · pid ·
@@ -927,7 +944,7 @@ let private uiRenderTests =
                 ManagerUi.sessionRow
                     { Record = uiRecord
                       Status = ProcessManager.Running (8199, 42, Some "0.0.0-gf1ce52b")
-                      Standings = [ stalled ]; Announcements = [] }
+                      Standings = [ stalled ]; Tasks = None; Announcements = [] }
             Expect.isTrue (running.Contains "3 PRs · 1 stalled") "the line the session said"
             Expect.isFalse (running.Contains "port 8199") "and not which port it answers on"
             Expect.isFalse (running.Contains "pid 42") "nor which process it is"
@@ -943,7 +960,7 @@ let private uiRenderTests =
                     "manager-page.js"
                     PublicAccess.Loopback
                     SessionQuery.defaults
-                    [ { Record = uiRecord; Status = ProcessManager.NotRunning; Standings = []; Announcements = [] } ]
+                    [ { Record = uiRecord; Status = ProcessManager.NotRunning; Standings = []; Tasks = None; Announcements = [] } ]
                     []
             Expect.isTrue (html.Contains Dom.Manager.managerBuild) "the footer carries its own hook, distinct from a row's"
             Expect.isTrue (html.Contains Yession.Host.Version.current) "and its own version, from the same place --version reads"
@@ -963,7 +980,7 @@ let private uiRenderTests =
                     "manager-page.js"
                     (PublicAccess.create "https://yession.example.com" "https://{id}.example.com" |> expect)
                     SessionQuery.defaults
-                    [ { Record = uiRecord; Status = ProcessManager.NotRunning; Standings = []; Announcements = [] } ]
+                    [ { Record = uiRecord; Status = ProcessManager.NotRunning; Standings = []; Tasks = None; Announcements = [] } ]
                     endpoints
             Expect.isTrue (html.Contains secret) "the secret is readable, not hidden behind a reveal"
             Expect.isTrue
@@ -977,7 +994,7 @@ let private uiRenderTests =
                     "manager-page.js"
                     PublicAccess.Loopback
                     SessionQuery.defaults
-                    [ { Record = uiRecord; Status = ProcessManager.NotRunning; Standings = []; Announcements = [] } ]
+                    [ { Record = uiRecord; Status = ProcessManager.NotRunning; Standings = []; Tasks = None; Announcements = [] } ]
                     []
             Expect.isFalse (html.Contains "data-hooks") "an empty table would imply there is something to fill in"
 
@@ -992,7 +1009,7 @@ let private uiRenderTests =
                     "manager-page.js"
                     PublicAccess.Loopback
                     SessionQuery.defaults
-                    [ { Record = uiRecord; Status = ProcessManager.NotRunning; Standings = []; Announcements = [] } ]
+                    [ { Record = uiRecord; Status = ProcessManager.NotRunning; Standings = []; Tasks = None; Announcements = [] } ]
                     []
             let scripts =
                 System.Text.RegularExpressions.Regex.Matches (html, "<script[^>]*>")
@@ -1008,13 +1025,13 @@ let private uiRenderTests =
         // caught here, on the cheap tier, rather than by pressing it.
         testCase "every address the page emits is a route the server claims" <| fun () ->
             let views =
-                [ { ProcessManager.Record = uiRecord; ProcessManager.Status = ProcessManager.NotRunning; ProcessManager.Standings = []; ProcessManager.Announcements = [] }
+                [ { ProcessManager.Record = uiRecord; ProcessManager.Status = ProcessManager.NotRunning; ProcessManager.Standings = []; ProcessManager.Tasks = None; ProcessManager.Announcements = [] }
                   { ProcessManager.Record = uiRecord
                     ProcessManager.Status = ProcessManager.Running (8199, 42, Some "1.2.3-beta.4")
-                    ProcessManager.Standings = []; ProcessManager.Announcements = [] }
+                    ProcessManager.Standings = []; ProcessManager.Tasks = None; ProcessManager.Announcements = [] }
                   { ProcessManager.Record = { uiRecord with ArchivedAt = Some archivedAt }
                     ProcessManager.Status = ProcessManager.NotRunning
-                    ProcessManager.Standings = []; ProcessManager.Announcements = [] } ]
+                    ProcessManager.Standings = []; ProcessManager.Tasks = None; ProcessManager.Announcements = [] } ]
             let html =
                 ManagerUi.page
                     "app.css"
@@ -1046,7 +1063,7 @@ let private uiRenderTests =
         testCase "an archived session's row offers Unarchive and no way to open it" <| fun () ->
             let archived =
                 ManagerUi.sessionRow
-                    { Record = { uiRecord with ArchivedAt = Some archivedAt }; Status = ProcessManager.NotRunning; Standings = []; Announcements = [] }
+                    { Record = { uiRecord with ArchivedAt = Some archivedAt }; Status = ProcessManager.NotRunning; Standings = []; Tasks = None; Announcements = [] }
             Expect.isTrue (archived.Contains (Dom.attr Dom.Manager.unarchive "ui-render")) "the way back is offered"
             Expect.isFalse
                 (archived.Contains Dom.Manager.openLink)
@@ -1055,7 +1072,7 @@ let private uiRenderTests =
         testCase "an archived session says archived rather than stopped" <| fun () ->
             let archived =
                 ManagerUi.sessionRow
-                    { Record = { uiRecord with ArchivedAt = Some archivedAt }; Status = ProcessManager.NotRunning; Standings = []; Announcements = [] }
+                    { Record = { uiRecord with ArchivedAt = Some archivedAt }; Status = ProcessManager.NotRunning; Standings = []; Tasks = None; Announcements = [] }
             Expect.isTrue
                 (archived.Contains (Dom.attr Dom.Manager.status Dom.Manager.statusArchived))
                 "the cell answers the question a reader is actually asking"
@@ -1068,7 +1085,7 @@ let private uiRenderTests =
             let both =
                 ManagerUi.sessionRow
                     { Record = { uiRecord with ArchivedAt = Some archivedAt }
-                      Status = ProcessManager.Running (8199, 42, Some "1.2.3-beta.4"); Standings = []; Announcements = [] }
+                      Status = ProcessManager.Running (8199, 42, Some "1.2.3-beta.4"); Standings = []; Tasks = None; Announcements = [] }
             // The address is the discriminating assertion: the case above pins that a RUNNING
             // row carries exactly this href, so its absence here cannot pass vacuously.
             Expect.isFalse
@@ -1079,7 +1096,7 @@ let private uiRenderTests =
         testCase "an active session can be archived, by a control with a name" <| fun () ->
             let active =
                 ManagerUi.sessionRow
-                    { Record = { uiRecord with DisplayName = "UI \"<Render>\"" }; Status = ProcessManager.NotRunning; Standings = []; Announcements = [] }
+                    { Record = { uiRecord with DisplayName = "UI \"<Render>\"" }; Status = ProcessManager.NotRunning; Standings = []; Tasks = None; Announcements = [] }
             Expect.isTrue (active.Contains (Dom.attr Dom.Manager.archive "ui-render")) "the row can be archived"
             // WCAG: the control's accessible name names WHICH session — a column of
             // "Archive" says nothing about which row you are on.
@@ -1127,13 +1144,13 @@ let private uiRenderTests =
             let newest =
                 ManagerUi.sessionsTable
                     SessionQuery.defaults
-                    [ { Record = uiRecord; Status = ProcessManager.NotRunning; Standings = []; Announcements = [] } ]
+                    [ { Record = uiRecord; Status = ProcessManager.NotRunning; Standings = []; Tasks = None; Announcements = [] } ]
             Expect.isTrue (newest.Contains "aria-sort=\"descending\"") "the header states the sort"
             Expect.isTrue (newest.Contains "sort=created-asc") "and links to the other direction"
             let oldest =
                 ManagerUi.sessionsTable
                     { SessionQuery.defaults with Order = OldestFirst }
-                    [ { Record = uiRecord; Status = ProcessManager.NotRunning; Standings = []; Announcements = [] } ]
+                    [ { Record = uiRecord; Status = ProcessManager.NotRunning; Standings = []; Tasks = None; Announcements = [] } ]
             Expect.isTrue (oldest.Contains "aria-sort=\"ascending\"") "and the other way round"
 
         // Saying "no sessions yet" over a registry that has three would send somebody
@@ -1142,7 +1159,7 @@ let private uiRenderTests =
             let hidden =
                 ManagerUi.sessionsTable
                     { SessionQuery.defaults with Show = ArchivedOnly }
-                    [ { Record = uiRecord; Status = ProcessManager.NotRunning; Standings = []; Announcements = [] } ]
+                    [ { Record = uiRecord; Status = ProcessManager.NotRunning; Standings = []; Tasks = None; Announcements = [] } ]
             Expect.isFalse (hidden.Contains "no sessions yet") "the registry is not empty"
             Expect.isTrue (hidden.Contains "1 hidden") "it says what it is hiding"
             let empty = ManagerUi.sessionsTable SessionQuery.defaults []
@@ -3994,9 +4011,9 @@ let private registryTests =
         // retained-hub mechanics it rides on are pinned once, with the MCP list.
         testCase "the registry frame is the Running sessions only, with the port and pid to reach them" <| fun () ->
             let views : ProcessManager.SessionView list =
-                [ { Record = record "alpha" "Alpha work"; Status = ProcessManager.Running (54321, 4242, Some "1.2.3-beta.4"); Standings = []; Announcements = [] }
-                  { Record = record "beta" "Beta work"; Status = ProcessManager.NotRunning; Standings = []; Announcements = [] }
-                  { Record = record "gamma" "Gamma work"; Status = ProcessManager.Exited (Some 1); Standings = []; Announcements = [] } ]
+                [ { Record = record "alpha" "Alpha work"; Status = ProcessManager.Running (54321, 4242, Some "1.2.3-beta.4"); Standings = []; Tasks = None; Announcements = [] }
+                  { Record = record "beta" "Beta work"; Status = ProcessManager.NotRunning; Standings = []; Tasks = None; Announcements = [] }
+                  { Record = record "gamma" "Gamma work"; Status = ProcessManager.Exited (Some 1); Standings = []; Tasks = None; Announcements = [] } ]
             Expect.equal
                 (ProcessManager.registryFrameOf views)
                 { Sessions = [ registryEntry "alpha" "Alpha work" 54321 4242 ] }
@@ -4011,8 +4028,8 @@ let private registryTests =
         // running" is a question asked by scripts as much as by people.
         testCase "the registry announces each running session's build" <| fun () ->
             let views : ProcessManager.SessionView list =
-                [ { Record = record "alpha" "Alpha work"; Status = ProcessManager.Running (54321, 4242, Some "0.0.0-gf1ce52b"); Standings = []; Announcements = [] }
-                  { Record = record "beta" "Beta work"; Status = ProcessManager.Running (54322, 4243, None); Standings = []; Announcements = [] } ]
+                [ { Record = record "alpha" "Alpha work"; Status = ProcessManager.Running (54321, 4242, Some "0.0.0-gf1ce52b"); Standings = []; Tasks = None; Announcements = [] }
+                  { Record = record "beta" "Beta work"; Status = ProcessManager.Running (54322, 4243, None); Standings = []; Tasks = None; Announcements = [] } ]
             Expect.equal
                 (ProcessManager.registryFrameOf views |> fun f -> f.Sessions |> List.map (fun e -> e.Build))
                 [ Some "0.0.0-gf1ce52b"; None ]
@@ -4042,6 +4059,7 @@ let private registryTests =
                 [ { Record = record "alpha" "Alpha work"
                     Status = ProcessManager.Running (54321, 4242, None)
                     Standings = []
+                    Tasks = None
                     Announcements = said } ]
             let written = ProcessManager.registryFrameOf views |> ControlWire.toString ControlWire.sessionRegistryFrame
             Expect.stringContains written """"data":{"nested":{"list":[1,2,3]},"flag":true}""" "the data is an object on the wire, not a string"

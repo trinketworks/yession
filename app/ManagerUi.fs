@@ -224,6 +224,26 @@ let private createdView (at: System.DateTimeOffset) : TemplateResult =
 /// (`Style.recordRowLink`) wraps it when there is somewhere to go, the same open route the
 /// name always linked to. An archived row has no way in (`/open` refuses it, and a link whose
 /// only outcome is a refusal is worse than no link), so its name stays unwrapped.
+/// How far a running session's task list has got, as the session's own header draws it: a
+/// segment per task, the finished ones solid, the one in hand hollow, the rest to come. The
+/// Manager is told counts and not the list, so the finished segments lead. It is still: a
+/// frame replaces the row whole, so there is no kept segment for a change to move.
+let private taskGaugeBar (gauge: TaskGauge) : TemplateResult =
+    let stageAt (index: int) =
+        if index < gauge.Done then Yession.Domain.Tasks.TaskStage.Done
+        elif index = gauge.Done && Option.isSome gauge.Current then Yession.Domain.Tasks.TaskStage.Active
+        else Yession.Domain.Tasks.TaskStage.Pending
+    let segment (index: int) =
+        let stage = stageAt index
+        html $"""<span class="{Style.taskSegment stage}"><span class="{Style.taskSegmentFill stage}"></span></span>"""
+    html $"""<span class="{Style.taskBarCompact}" aria-hidden="true" data-session-tasks="{sprintf "%d/%d" gauge.Done gauge.Total}">{List.init gauge.Total segment}</span>"""
+
+/// The gauge's words, for the unfolded row: how far, and what is in hand.
+let private taskGaugeWords (gauge: TaskGauge) : string =
+    match gauge.Current with
+    | Some current -> sprintf "tasks %d of %d · %s" gauge.Done gauge.Total current
+    | None -> sprintf "tasks %d of %d" gauge.Done gauge.Total
+
 let private rowTemplate (view: ProcessManager.SessionView) : TemplateResult =
     let id = SessionId.value view.Record.SessionId
     let name = view.Record.DisplayName
@@ -231,12 +251,30 @@ let private rowTemplate (view: ProcessManager.SessionView) : TemplateResult =
     let says = rowSays view
     let attention, first, _ = List.head says
     let line = nameText view
-    let nameLine =
+    // Only while the session runs: a gauge describes work in flight, as a standing does.
+    let gauge =
+        match view.Status with
+        | ProcessManager.Running _ -> view.Tasks
+        | ProcessManager.NotRunning
+        | ProcessManager.Launching
+        | ProcessManager.LaunchFailed _
+        | ProcessManager.Exited _ -> None
+    let linked =
         match view.Record.ArchivedAt with
         | Some _ -> line
         | None ->
             let openUrl = ManagerRoute.path (ManagerRoute.OpenSession view.Record.SessionId)
             html $"""<a class="{Style.recordRowLink}" href="{openUrl}" target="_blank" data-open>{line}</a>"""
+    let nameLine =
+        match gauge with
+        | None -> linked
+        | Some gauge ->
+            html $"""<div class="{Style.recordNameRow}"><div class="{Style.recordNameGrow}">{linked}</div>{taskGaugeBar gauge}</div>"""
+    let gaugeLine =
+        match gauge with
+        | None -> Lit.nothing
+        | Some gauge ->
+            html $"""<span></span><span class="{Style.cls [ Style.recordDetailWord; Style.toneBusy ]}" data-session-tasks-words>{taskGaugeWords gauge}</span>"""
     let wordOf (attention: Attention) (word: string) (facet: string option) (hook: string option) =
         let face = Style.cls [ Style.recordDetailWord; Style.attentionInk attention ]
         match facet, hook with
@@ -270,6 +308,7 @@ let private rowTemplate (view: ProcessManager.SessionView) : TemplateResult =
               <div class="{Style.recordDetailInner}">
                 <div class="{Style.recordDetailLines}">
                   {says |> List.tail |> List.map saidLine}
+                  {gaugeLine}
                   <div class="{Style.recordDetailVerbs}">{actions view}</div>
                 </div>
               </div>
