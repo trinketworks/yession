@@ -136,15 +136,19 @@ let private foldArrowsOnRail () : float list =
     let down =
         arrows
         |> List.choose (fun (fold, arrow) ->
-            // The title's FIRST line box, not its whole box: a title that wraps is two lines
-            // tall, and the arrow belongs on the first.
+            // The middle of the title's first letters, not of its line box: a zero-wide box
+            // one x-height tall, set before the first word, stands from the baseline to the
+            // x-height. The line box's middle is above that (the ascent is taller than the
+            // descent), and a title that wraps has several lines; the arrow belongs on the first.
             first (Root.Under fold.parentElement) ".col-start-2"
-            |> Option.bind (fun title ->
-                let lines = title.getClientRects ()
-                if lines.Length = 0 then None
-                else
-                    let line = lines.[0]
-                    Some ((arrow.top + arrow.height / 2.0) - (line.top + line.height / 2.0))))
+            |> Option.bind (fun title -> textsUnder title |> List.tryFind (fun t -> t.textContent.Trim () <> ""))
+            |> Option.map (fun words ->
+                let marker = document.createElement "span"
+                marker.setAttribute ("style", "display:inline-block;width:0;height:1ex;vertical-align:baseline")
+                words.parentNode.insertBefore (marker, words) |> ignore
+                let letters = marker.getBoundingClientRect ()
+                marker.remove ()
+                (arrow.top + arrow.height / 2.0) - (letters.top + letters.height / 2.0)))
     let rails = arrows |> List.map (fun (_, arrow) -> arrow.left + arrow.width / 2.0)
     [ float folds.Length
       (if down.IsEmpty then 0.0 else down |> List.map abs |> List.max)

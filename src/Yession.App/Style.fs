@@ -2763,19 +2763,17 @@ module Style =
     /// sat six pixels right of them, a second rail beside the one the eye already had. Named
     /// into the gutter, so a row drawn above the title (an act's cause) cannot push it over.
     ///
-    /// `items-center` centres the chevron on `1lh` — the row's own `leading-5`, 20px — but
-    /// the title beside it sets its OWN line box (`text-small`, 16px) and sits at the TOP of
-    /// that taller cell, not its middle, so the two centres are not the same point. Measured
-    /// against the real title (the compiled title's crossbar on "used") rather than guessed:
-    /// the chevron's point sat 0.7px below where the title's own ink sits, at every size this
-    /// mark is drawn at (`box14`, the one size `fold` ever uses) — a constant nudge, not a
-    /// font-metric formula, because the gap is between a GLYPH'S drawn crossbar and the box
-    /// it rides in, which CSS has no unit for (the pattern `Icon.checkSm` and kin already use
-    /// for the same reason).
+    /// The chevron sits on the TITLE'S baseline, not on the middle of the cell. The button is
+    /// a line of the title's own text (`text-small`, the row's inherited leading) and the
+    /// mark an inline box on it with `align-middle`, which CSS defines as the box's midpoint
+    /// on the baseline plus half the font's x-height: the middle of the lowercase the title
+    /// is read by, whatever face and size that is. Centring on `1lh` put the mark on the
+    /// middle of the line box, which is above the middle of the ink (the ascent is taller
+    /// than the descent), and a constant nudge to cancel that was a measured guess.
     let fold =
-        cls [ "col-start-1 justify-self-start w-5 h-[1lh] flex items-center justify-center -translate-y-[0.7px] cursor-pointer bg-transparent border-0 p-0"
+        cls [ "col-start-1 justify-self-start w-5 h-[1lh] text-small leading-[inherit] text-center cursor-pointer bg-transparent border-0 p-0"
               "text-ink-faint hover:text-ink transition-colors"; focusRing ]
-    let foldMark = cls [ "block"; Motion.turn ]
+    let foldMark = cls [ "inline-block align-middle"; Motion.turn ]
     let foldMarkOpen = cls [ foldMark; Motion.turned ]
     /// What unfolds UNDER the title, in the content column — an act's particulars, a call's
     /// input and output: an aside to the line, indented with it.
@@ -3472,6 +3470,9 @@ module Style =
     let chatChipName = cls [ "text-small"; entityName ]
     /// A stretch item's sentence — prose, not mono: nothing was typed that we recorded.
     let chatChipText = "font-light text-small text-ink-dim truncate min-w-0 flex-1"
+    /// The same sentence as the head of a fold (`chatTaskSummary`), on the row's line box
+    /// like every title the fold's arrow sits beside (`chatToolRunText`).
+    let chatChipFoldText = cls [ chatChipText; "leading-[inherit]" ]
     /// Where a turn stopped, and why: a SIGNPOST, not a message. It is one more line in the
     /// record of what the turn did, and the last. Drawn as prose it was read as the agent's
     /// closing sentence; the mark is what says "this is the machine's account".
@@ -3502,10 +3503,10 @@ module Style =
     /// Two grid children would put the count on a row of its own.
     let chatToolRunLine = cls [ foldContent; "flex items-baseline gap-2 min-w-0" ]
     /// "used n tools" — the chip voice, on its line; also the "used" before a lone call's
-    /// name. On its OWN step's line box, not the row's: Noto Sans's tall ascender on the
-    /// row's 20px box sat its x-height 2px below the arrow's centre, while the task card's
-    /// "ran n commands" (`chatChipText`, the same step) sat on it.
-    let chatToolRunText = "font-light text-small text-ink-dim truncate min-w-0"
+    /// name. On the ROW's line box (`leading-[inherit]`), as an act's title is: the arrow
+    /// (`fold`) stands on a line of the row's own text, so a title on a line box of its own
+    /// put its baseline a couple of pixels off the arrow's.
+    let chatToolRunText = "font-light text-small leading-[inherit] text-ink-dim truncate min-w-0"
     /// The calls, unfolding beneath the run's line. The body spans both columns
     /// (`foldBodyWide*`), so each call lays its own gutter and its arrow lands on the run's
     /// rail — no stepping back out of anything.

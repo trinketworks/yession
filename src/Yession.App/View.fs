@@ -4785,7 +4785,7 @@ module View =
                     [ arrow
                       html $"""
                         <span class="{Style.cls [ Style.chatTaskSummary; Style.foldClickable ]}">
-                          <span class="{Style.chatChipText}">ran {commands}</span>
+                          <span class="{Style.chatChipFoldText}">ran {commands}</span>
                           {counts}
                         </span>""" ]
             html $"""
