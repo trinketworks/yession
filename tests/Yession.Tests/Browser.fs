@@ -3888,8 +3888,9 @@ let editorTests =
                 Expect.isEmpty off "the mark hangs on the line"
             }
 
-        // EVERY fold's arrow sits on the centre of its own title's line, and every arrow on
-        // one rail — an act's title is prose at one step, a tool call's is mono at another,
+        // EVERY fold's arrow sits on the middle of its own title's letters (halfway between
+        // the baseline and the x-height, not the middle of the line box, which is higher), and
+        // every arrow on one rail — an act's title is prose at one step, a tool call's is mono at another,
         // and the two steps carry different line-heights (13/16 and 11/16 against a row that
         // states 20). The arrow used to place itself against a line it assumed, so a row of a
         // new kind arrived a couple of pixels off and was fixed by subtracting pixels at the

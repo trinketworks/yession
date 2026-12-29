@@ -364,7 +364,8 @@ module Probes =
         | CauseHeadsOnLines
         /// A running act's mark against its cause's line, in device pixels.
         | RunningMarkOnCauseLine
-        /// Every fold: how many, the furthest an arrow sits off its title's first line, and how
+        /// Every fold: how many, the furthest an arrow sits off the middle of its title's first
+        /// letters (baseline to x-height), and how
         /// far the arrows spread across the rail.
         | FoldArrowsOnRail
         /// Every fold under an author line: how many, and the furthest an arrow stands off its
