@@ -261,8 +261,8 @@ lands. Neither is `disabled`. The attribute `disabled` does not exist in this pr
 ### Attention
 
 A status says what state a thing is in. Attention says how much it wants a person. A session
-has several statuses and one attention: the level of its most urgent standing
-(`Standing.worst`). The attention mark (`Icon.attention`) is the one point that ranks by
+has several statuses and one attention: the level of its activity, what it is doing now
+(`StatusReport`). Its outputs, such as its pull requests, never set it. The attention mark (`Icon.attention`) is the one point that ranks by
 shape, because a list of sessions is read at a glance, in a blur, and colour alone may not
 carry a rank (WCAG 1.4.1).
 
@@ -271,18 +271,20 @@ carry a rank (WCAG 1.4.1).
 | Wrong | disc in a ring, the whole box | `err` | the ring draws round and the core springs in, once | the session is broken and no agent can fix it: it failed to start, it exited, or its agent must sign in again |
 | Wanted | disc | `green` | the arc closes and fills, then a halo breathes out three times | a person's turn: the agent is waiting |
 | Working | the agent's own cube, not drawn to the box and ink columns at all | `agent`, always | turns in the hand, continuously, for as long as the turn does — the same cube and the same turn as the transcript's | the agent at work: a turn is running |
-| Pending | a quarter arc turning over a faint full-ring track (the status spin, `Icon.spin`) | `ink-dim` | the arc turns, 1.6s a lap at a constant rate, for as long as the work does | a machine's work, needs nobody: a command the agent left running, a launch |
+| Pending | a quarter arc turning over a faint full-ring track (the status spin, `Icon.spin`) | `ink-dim` | the arc turns, 1.6s a lap at a constant rate, for as long as the work does | a machine's work, needs nobody: a command the agent left running, a launch, an output under way |
 | Absent | empty ring | `ink-dim` | none | no agent, chosen knowingly |
-| Rest | point | `ink-faint` | none | nothing to say: stopped, or a line about what the work made |
+| Rest | point | `ink-faint` | none | nothing to say: stopped, or an output no machine is working on |
 
-A pull request's line is always Rest, in plain ink, whatever it says: conflicted, checks
-failed, stalled or unreachable is the agent's next piece of work, and when the agent cannot do
-it, its own line says "waiting". A PR never sets a session's mark or its tab title's warning.
+An output, such as a pull request's line, says one thing beside its words: whether a machine
+is still working on it (`Output.attention`). While checks or a merge queue run, its own line
+wears Pending's spin; otherwise it rests. It is never red or green, whatever it says:
+conflicted, checks failed, stalled or unreachable is the agent's next piece of work, and when
+the agent cannot do it, its own line says "waiting". An output never sets a session's mark or
+its tab title's warning.
 
 Waiting outranks working. Work under way needs nobody, and the ball with a person does. But an
-idle agent is only a person's turn while nothing the session watches is under way: with checks
-still running it is waiting on them, so it says "waiting" at Rest
-(`AgentStatus.withWatched`).
+idle agent is only a person's turn while no output is under way: with checks still running it
+is waiting on them, so it says "waiting" at Rest (`StatusReport.make`).
 Wanted is green because green is the people, not because it is good.
 
 Working outranks Pending: the agent thinking is nearer a person's turn than a machine

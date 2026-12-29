@@ -92,11 +92,12 @@ type private RowSays =
     { /// Above the name: what a running session is doing, or, for every other state, the
       /// state.
       Head : RowLine
-      /// What the session's work has made and follows, worst first: the progress column on
-      /// a wide screen, under the name on a phone.
+      /// What the session's work has made and follows, in the order said: the progress column
+      /// on a wide screen, under the name on a phone. Each wears its own mark, the spin mark
+      /// while a machine is working on it (`Output.attention`).
       Outputs : RowLine list
-      /// The row's mark: the worst of every line, whatever its role, so a scan down the rail
-      /// still finds the session that wants somebody.
+      /// The row's mark: the head's, so a scan down the rail finds the session that wants
+      /// somebody by what it is doing, and an output never sets it.
       Mark : RowLine }
 
 /// A state is ranked by what it asks of a reader: a launch that failed or a crash is WRONG;
@@ -105,19 +106,16 @@ type private RowSays =
 /// told anyone about.
 let private rowSays (view: ProcessManager.SessionView) : RowSays =
     let only (line: RowLine) = { Head = line; Outputs = []; Mark = line }
-    let lineOf (s: Standing) : RowLine = s.Attention, s.Word, Some s.Facet
     match view.Record.ArchivedAt, view.Status with
     | Some _, _ -> only (Rest, "archived", None)
     | None, ProcessManager.NotRunning -> only (Rest, "stopped", None)
     | None, ProcessManager.Running _ ->
         let head =
-            view.Activity |> Option.map lineOf |> Option.defaultValue (Rest, "running", None)
-        let outputs = Standing.byConcern view.Outputs |> List.map lineOf
-        let mark =
-            match Standing.worst (Option.toList view.Activity @ view.Outputs) with
-            | Some worst -> lineOf worst
-            | None -> head
-        { Head = head; Outputs = outputs; Mark = mark }
+            view.Activity
+            |> Option.map (fun s -> s.Attention, s.Word, Some s.Facet)
+            |> Option.defaultValue (Rest, "running", None)
+        let outputs = view.Outputs |> List.map (fun o -> Output.attention o, o.Word, Some o.Facet)
+        { Head = head; Outputs = outputs; Mark = head }
     | None, ProcessManager.Launching -> only (Pending, "starting", None)
     | None, ProcessManager.LaunchFailed reason -> only (Wrong, sprintf "failed to start · %s" reason, None)
     | None, ProcessManager.Exited code ->

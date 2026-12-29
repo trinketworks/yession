@@ -841,15 +841,7 @@ let private publishStatus () =
     match reportStatus with
     | Some report ->
         let prs = PrWatches.standingsOf (prWatchers.Rows ())
-        Async.StartImmediate (
-            report (
-                Standings.AgentStatus.withWatched
-                    (PrStatus.anyUnderWay prs)
-                    (PrStatus.summary prs |> Option.toList)
-                    agentStanding
-                    taskGauge
-            )
-        )
+        Async.StartImmediate (report (Standings.StatusReport.make agentStanding (PrStatus.summary prs |> Option.toList) taskGauge))
     | None -> ()
 
 /// Whether every Claude credential this session knows of wants somebody to sign in again,

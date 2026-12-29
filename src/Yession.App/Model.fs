@@ -5531,7 +5531,7 @@ module ClientModel =
     /// task gauge: this page draws the task list itself.
     let statusReport (model: ClientModel) : Standings.StatusReport =
         let prs = prStandings model
-        Standings.AgentStatus.withWatched (PrStatus.anyUnderWay prs) (Option.toList (PrStatus.summary prs)) (agentStanding model) None
+        Standings.StatusReport.make (agentStanding model) (Option.toList (PrStatus.summary prs)) None
 
     /// What goes in front of the tab name, for somebody who is not looking at this tab at
     /// all — the only surface that reaches them there.

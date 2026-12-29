@@ -528,8 +528,8 @@ module View =
                 </details>"""
 
     /// Where this session stands — the lines the Manager's roster shows for it
-    /// (`ClientModel.statusReport`), what it is doing first and then its outputs worst first,
-    /// so an output in trouble never takes the activity's place — at the top of the column,
+    /// (`ClientModel.statusReport`), what it is doing first and then its outputs in the order
+    /// said, so an output never takes the activity's place — at the top of the column,
     /// where they are said at every width. The header used to say them, which on a phone spent the title's band on a word
     /// the conversation was already showing; the band now wears only the worst one's mark,
     /// under the chevron that opens this (`navReopenMark`).
@@ -541,13 +541,16 @@ module View =
     /// thing to learn to skip.
     let private standingsSection (dispatch: ClientMsg -> unit) (model: ClientModel) : TemplateResult =
         let report = ClientModel.statusReport model
-        match Option.toList report.Activity @ Standings.Standing.byConcern report.Outputs with
+        let lines =
+            (report.Activity |> Option.map (fun a -> a.Facet, a.Word, a.Attention) |> Option.toList)
+            @ (report.Outputs |> List.map (fun o -> o.Facet, o.Word, Standings.Output.attention o))
+        match lines with
         | [] -> Lit.nothing
-        | standings ->
-            let row (standing: Standings.Standing) =
-                let mark = html $"""<span class="{Style.standingMarkSeat}">{Icon.attention standing.Attention}</span>"""
-                let word = html $"""<span class="{Style.cls [ Style.givesWay; Style.attentionInk standing.Attention ]}">{standing.Word}</span>"""
-                if standing.Facet = PrStatus.facet then
+        | lines ->
+            let row (facet: string, said: string, attention: Standings.Attention) =
+                let mark = html $"""<span class="{Style.standingMarkSeat}">{Icon.attention attention}</span>"""
+                let word = html $"""<span class="{Style.cls [ Style.givesWay; Style.attentionInk attention ]}">{said}</span>"""
+                if facet = PrStatus.facet then
                     // Taken to the pull-requests panel, and to its one row when the strip
                     // can name it (`ClientModel.prPanelRow`) — the same jump a chapter
                     // makes to a message, not the generic `ToggleSettingsMsg` that used to
@@ -563,7 +566,7 @@ module View =
             html $"""
                 <section class="{Style.cls [ Style.sideSection; Style.navLane1 ]}" data-standings>
                   <span class="{Style.label}">status</span>
-                  {standings |> List.map row}
+                  {lines |> List.map row}
                 </section>"""
 
     let private peopleSection (actions: ViewActions) (dispatch: ClientMsg -> unit) (model: ClientModel) : TemplateResult =
@@ -2324,19 +2327,20 @@ module View =
             |> Map.toList
             |> List.filter (fun (_, p) -> p.Field = Some Title)
             |> List.map (fun (who, p) -> remoteCursor model who p)
-        // The worst standing rides the way into the column that says them all, and its word
-        // rides the control's name, so a screen reader hears what the mark shows.
-        let worst = Standings.Standing.worst (Standings.StatusReport.lines (ClientModel.statusReport model))
+        // The activity rides the way into the column that says every line, and its word rides
+        // the control's name, so a screen reader hears what the mark shows. Only the activity:
+        // an output never sets the session's mark (`StatusReport`).
+        let activity = (ClientModel.statusReport model).Activity
         let reopenLabel =
-            match worst with
+            match activity with
             | Some standing -> sprintf "Show sidebar, %s" standing.Word
             | None -> "Show sidebar"
         let reopenMark =
-            match worst with
+            match activity with
             | Some standing ->
                 html $"""<span class="{Style.navReopenMark}" data-reopen-attention>{Icon.attention standing.Attention}</span>"""
             | None -> Lit.nothing
-        let reopenBox = if Option.isSome worst then Style.navReopenMarked else Style.navReopen
+        let reopenBox = if Option.isSome activity then Style.navReopenMarked else Style.navReopen
         html $"""
             <header class="{Style.header}">
               <button type="button" class="{Style.cls [ Style.navChevronForward; reopenBox ]}" aria-label="{reopenLabel}" data-nav-toggle="show" @click={Ev(fun _ -> dispatch ToggleNavMsg)}>{Icon.right}{reopenMark}</button>
