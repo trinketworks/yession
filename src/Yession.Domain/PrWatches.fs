@@ -102,8 +102,8 @@ module PrStatus =
     /// base and an unreachable watch are all the agent's next piece of work or, when it
     /// cannot do it, a "waiting" on its own line. Red is kept for a broken session. What a
     /// word does tell is whether it waits on machines: its checks, or its way in, which is
-    /// what puts the spin mark on the summary's line and lets an idle agent's "waiting" rest
-    /// (`StatusReport.make`).
+    /// what puts the spin mark on the summary's line and makes an idle agent say "watching"
+    /// (`AgentStatus.standing`).
     let underWay (word: string) : bool =
         match word with
         | "checking"

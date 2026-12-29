@@ -5510,7 +5510,7 @@ module ClientModel =
     /// working in `AgentStatus` (the turn is what the agent is doing right now), but this page
     /// is where a person reads the agent's health, and "working" over a sign-in the next turn
     /// will fail on is the "ready" the sidebar's agent row used to lie with.
-    let private agentStanding (model: ClientModel) : Standings.Standing option =
+    let private agentStanding (model: ClientModel) (outputsUnderWay: bool) : Standings.Standing option =
         model.Claude.Status
         |> Option.map (fun panel ->
             let needsSignIn = panel.AgentAvailable && claudeNeedsSignIn model
@@ -5519,7 +5519,9 @@ module ClientModel =
                     { TurnRunning = Option.isSome model.Agent.ActiveTurn
                       BusyTerminals = Projection.awaitedByAgent model.Terminals
                       NoAgent = not panel.AgentAvailable
-                      SignInRequired = needsSignIn }
+                      SignInRequired = needsSignIn
+                      Asking = A2ui.Surfaces.asking model.Synced.Surfaces }
+                    outputsUnderWay
             if needsSignIn then
                 { standing with Word = Standings.AgentStatus.signInAgain; Attention = Standings.Wrong }
             else
@@ -5530,8 +5532,8 @@ module ClientModel =
     /// each of them, and the reopen chevron wears the worst while the sidebar is shut. No
     /// task gauge: this page draws the task list itself.
     let statusReport (model: ClientModel) : Standings.StatusReport =
-        let prs = prStandings model
-        Standings.StatusReport.make (agentStanding model) (Option.toList (PrStatus.summary prs)) None
+        let outputs = Option.toList (PrStatus.summary (prStandings model))
+        Standings.StatusReport.make (agentStanding model (Standings.Output.anyUnderWay outputs)) outputs None
 
     /// What goes in front of the tab name, for somebody who is not looking at this tab at
     /// all — the only surface that reaches them there.

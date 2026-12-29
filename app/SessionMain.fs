@@ -827,8 +827,8 @@ let private prWakes : GitHubPrs.PrWakes =
 /// never subscribed to, or holds a subscription for a watch it stopped.
 /// What this session's agent is doing, as the Host last said it. Kept beside the pull
 /// requests because the Manager is sent the whole list, so whichever of the two moves sends
-/// both.
-let mutable private agentStanding : Standings.Standing option = None
+/// both, and because whether they are under way is half of what the agent's standing says.
+let mutable private agentSituation : Standings.AgentSituation option = None
 /// How far the agent's task list has got, as the Host last said it, sent with the standings.
 let mutable private taskGauge : Standings.TaskGauge option = None
 
@@ -840,8 +840,11 @@ let mutable private taskGauge : Standings.TaskGauge option = None
 let private publishStatus () =
     match reportStatus with
     | Some report ->
-        let prs = PrWatches.standingsOf (prWatchers.Rows ())
-        Async.StartImmediate (report (Standings.StatusReport.make agentStanding (PrStatus.summary prs |> Option.toList) taskGauge))
+        let outputs = PrStatus.summary (PrWatches.standingsOf (prWatchers.Rows ())) |> Option.toList
+        let activity =
+            agentSituation
+            |> Option.map (fun situation -> Standings.AgentStatus.standing situation (Standings.Output.anyUnderWay outputs))
+        Async.StartImmediate (report (Standings.StatusReport.make activity outputs taskGauge))
     | None -> ()
 
 /// Whether every Claude credential this session knows of wants somebody to sign in again,
@@ -861,8 +864,8 @@ let private agentReport : Host.AgentReport option =
     |> Option.map (fun _ ->
         { SignInRequired = claudeSignInRequired
           Report =
-            fun standing gauge ->
-                agentStanding <- Some standing
+            fun situation gauge ->
+                agentSituation <- Some situation
                 taskGauge <- gauge
                 publishStatus () })
 

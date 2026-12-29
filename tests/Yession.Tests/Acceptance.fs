@@ -2736,8 +2736,8 @@ let private uiChecklistTests =
             Expect.stringContains
                 mark
                 (sprintf "data-attention=\"%s\"" (Standings.Attention.name Standings.Rest))
-                "at rest: the agent waits on the armed pull request, which never takes the mark"
-            Expect.stringContains band "aria-label=\"Show sidebar, waiting" "and the chevron says the agent's word"
+                "at rest: the agent watches the armed pull request, which never takes the mark"
+            Expect.stringContains band "aria-label=\"Show sidebar, watching" "and the chevron says the agent's word"
             let blank = Support.render { representativeModel with Claude = { representativeModel.Claude with Status = None } }
             Expect.isFalse (blank.Contains "data-reopen-attention") "a session with nothing to say wears no mark"
 

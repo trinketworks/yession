@@ -128,9 +128,11 @@ type SessionHost =
 /// stale without anything here happening.
 type AgentReport =
     { SignInRequired : unit -> bool
-      /// The agent's standing, and how far its task list has got. One call for both, because
-      /// a turn ending moves both at once and the Manager is sent them together.
-      Report : Standing -> TaskGauge option -> unit }
+      /// What the agent's situation is, and how far its task list has got. One call for both,
+      /// because a turn ending moves both at once and the Manager is sent them together. The
+      /// situation, not its standing: whether an output is under way is the reporter's to
+      /// add, because it holds the pull requests and this host does not.
+      Report : AgentSituation -> TaskGauge option -> unit }
 
 /// Start a Session: create the event log and the session's Yjs document, start
 /// HTTP bootstrap + signalling, and run a peer session for every connection. Each
@@ -1037,19 +1039,19 @@ let startFull
         // going stale, which none of those is).
         match reportAgent with
         | Some agent ->
-            let mutable lastReported : (Standing * TaskGauge option) option = None
+            let mutable lastReported : (AgentSituation * TaskGauge option) option = None
             let look () =
                 let turnRunning = Option.isSome (scheduler.RunningTurn ())
-                let standing =
-                    AgentStatus.standing
-                        { TurnRunning = turnRunning
-                          BusyTerminals = Projection.awaitedByAgent terminalProjection
-                          NoAgent = Option.isNone (runAgent ())
-                          SignInRequired = agent.SignInRequired () }
+                let situation =
+                    { TurnRunning = turnRunning
+                      BusyTerminals = Projection.awaitedByAgent terminalProjection
+                      NoAgent = Option.isNone (runAgent ())
+                      SignInRequired = agent.SignInRequired ()
+                      Asking = A2ui.Surfaces.asking (SyncedStateSync.ofDoc doc).Surfaces }
                 let gauge = TaskGauge.ofList turnRunning taskList
-                if lastReported <> Some (standing, gauge) then
-                    lastReported <- Some (standing, gauge)
-                    agent.Report standing gauge
+                if lastReported <> Some (situation, gauge) then
+                    lastReported <- Some (situation, gauge)
+                    agent.Report situation gauge
             look ()
             scheduler.OnTurnChanged look
             subscribeToChanges look |> ignore

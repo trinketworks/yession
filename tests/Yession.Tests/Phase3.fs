@@ -652,7 +652,8 @@ let private agentStandingTests =
                 let report : Host.AgentReport =
                     { SignInRequired = fun () -> false
                       Report =
-                        fun standing _ ->
+                        fun situation _ ->
+                            let standing = Yession.Domain.Standings.AgentStatus.standing situation false
                             reports.Add standing.Word
                             onReport standing.Word }
                 let runner, release = heldAgent ()
@@ -674,6 +675,27 @@ let private agentStandingTests =
                 release ()
                 do! waiter
                 Expect.equal (List.ofSeq reports) [ "waiting"; "working"; "waiting" ] "each change said once, and nothing else"
+                do! h.Stop ()
+            }
+
+        testCaseAsync "a surface up is the agent asking, until it comes down" <|
+            async {
+                let asking = ResizeArray<bool> ()
+                let report : Host.AgentReport =
+                    { SignInRequired = fun () -> false
+                      Report = fun situation _ -> asking.Add situation.Asking }
+                let runner, _ = heldAgent ()
+                let sessionId = SessionId.create "phase3-agent-asking" |> expect
+                let! h = Host.startFull Clock.system (fun () -> Some runner) (fun _ -> None) (fun _ -> []) (fun _ -> async { return Error "this host has no repo service" }) None None None None None None None (Some report) (fun _ _ -> ()) None McpClient.McpConnections.none None sessionId None "" None false 0
+                let apply messages = SyncedStateSync.applySurfaceMessages h.Doc messages |> Result.mapError string |> expect
+                let root : A2ui.Component =
+                    { Id = "root"; Accessibility = None; Weight = None; Kind = A2ui.ComponentKind.Text (A2ui.Literal "Which?", None) }
+                apply [ A2ui.CreateSurface ("pick", A2ui.Codec.BasicCatalogId, None, None) ]
+                Expect.equal (List.ofSeq asking) [ false ] "a surface with no root asks nothing yet"
+                apply [ A2ui.UpdateComponents ("pick", [ root ]) ]
+                Expect.equal (List.ofSeq asking) [ false; true ] "drawn, it asks"
+                apply [ A2ui.DeleteSurface "pick" ]
+                Expect.equal (List.ofSeq asking) [ false; true; false ] "taken down, it asks no more"
                 do! h.Stop ()
             }
     ]

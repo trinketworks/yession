@@ -103,6 +103,9 @@ module Output =
     /// otherwise the point at rest.
     let attention (output: Output) : Attention = if output.UnderWay then Pending else Rest
 
+    /// Whether a machine is still working on any of these outputs.
+    let anyUnderWay (outputs: Output list) : bool = outputs |> List.exists (fun output -> output.UnderWay)
+
 /// What a session says about itself to whoever lists it, each line by its role: what it is
 /// doing now, what its work has made and follows outside it, and how far its task list has
 /// got. A role says where a line goes, and only the activity says how loudly, so a listener
@@ -120,20 +123,8 @@ module StatusReport =
 
     let empty : StatusReport = { Activity = None; Outputs = []; Tasks = None }
 
-    /// A report from its parts. The one way they are put together, so the Manager's roster
-    /// and the session page cannot disagree about it.
-    ///
-    /// An idle activity is a person's turn only while no output is under way. With a pull
-    /// request still checking, the agent is waiting on the checks, not on anybody, and a
-    /// green "waiting" sent a person to a session that had nothing for them. It still says
-    /// "waiting", at rest, so the sidebar still names what the agent is doing.
     let make (activity: Standing option) (outputs: Output list) (tasks: TaskGauge option) : StatusReport =
-        let underWay = outputs |> List.exists (fun output -> output.UnderWay)
-        { Activity =
-            activity
-            |> Option.map (fun a -> if underWay && a.Attention = Wanted then { a with Attention = Rest } else a)
-          Outputs = outputs
-          Tasks = tasks }
+        { Activity = activity; Outputs = outputs; Tasks = tasks }
 
 /// What the session knows about its agent right now — the same facts the host already reads
 /// to decide whether it is in use, put where a cheap test reaches the rule over them.
@@ -149,11 +140,16 @@ type AgentSituation =
       /// straight into the conversation and nothing ever waits.
       NoAgent : bool
       /// The agent's provider wants somebody to sign in before it can run.
-      SignInRequired : bool }
+      SignInRequired : bool
+      /// A question the agent asked is still up: a surface nobody has answered, dismissed or
+      /// taken down. The agent asks people through surfaces, never in prose, so this is the
+      /// fact that the next word is a person's.
+      Asking : bool }
 
-/// What the agent is doing, said as one standing. "Waiting" is the honest word for idle: the
-/// ball is with the people, and the log holds no fact that says the agent asked them
-/// something, so this does not guess at one.
+/// What the agent is doing, said as one standing. "Waiting" is a person's turn: the agent
+/// asked something, or is idle with nothing else to wait on. "Watching" is the agent idle
+/// while a machine works on one of its outputs (a pull request's checks): it is waiting on
+/// the machine, not on anybody, so it rests.
 ///
 /// The words are the ones the session page's sidebar already says for the same states
 /// ("sign in again", "no agent"), because a state has one name on every screen
@@ -168,19 +164,23 @@ module AgentStatus =
     let signInAgain = "sign in again"
 
     /// A running turn is work whatever else holds, because it proves an agent is there and
-    /// signed in. Otherwise the two that need a person outrank a command still running,
-    /// which is under way and needs nobody.
+    /// signed in. Otherwise what needs a person outranks what needs nobody: a sign-in, then
+    /// no agent, then an open question, which is owed an answer even while a command or a
+    /// pull request's checks run. Then a command still running, then an output under way.
     ///
     /// A command left running is Pending, not Working: no turn is thinking, a machine is,
-    /// and the agent wakes when it ends, as it would for a pull request's checks.
+    /// and the agent wakes when it ends. An output under way (`outputsUnderWay`) is quieter
+    /// still, because its own line already spins: the agent only watches it.
     ///
     /// "running" names no command. A command's name is a sentence of its own, and it took
     /// the roster row's and the header's room; the composer's tray names it, one press from
     /// the terminal.
-    let standing (situation: AgentSituation) : Standing =
+    let standing (situation: AgentSituation) (outputsUnderWay: bool) : Standing =
         let say word attention = { Facet = facet; Word = word; Attention = attention }
         if situation.TurnRunning then say "working" Working
         elif situation.SignInRequired then say signInAgain Wrong
         elif situation.NoAgent then say noAgent Absent
-        elif List.isEmpty situation.BusyTerminals then say "waiting" Wanted
-        else say "running" Pending
+        elif situation.Asking then say "waiting" Wanted
+        elif not (List.isEmpty situation.BusyTerminals) then say "running" Pending
+        elif outputsUnderWay then say "watching" Rest
+        else say "waiting" Wanted
