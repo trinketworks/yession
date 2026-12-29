@@ -28,6 +28,11 @@ module Surfaces =
 
     let empty : Map<string, Surface> = Map.empty
 
+    /// Whether any surface is up and asking somebody something. One whose `root` has not
+    /// arrived draws nothing yet, so it asks nothing yet.
+    let asking (surfaces: Map<string, Surface>) : bool =
+        surfaces |> Map.exists (fun _ surface -> Map.containsKey "root" surface.Components)
+
     let private within (surfaces: Map<string, Surface>) (id: string) (change: Surface -> Result<Surface, SurfaceError>) =
         match Map.tryFind id surfaces with
         | Some surface -> change surface |> Result.map (fun s -> Map.add id s surfaces)

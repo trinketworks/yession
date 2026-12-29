@@ -2609,11 +2609,21 @@ do
               show (withClaude claudeConnected (prModel "conflicted"))
               liveTurn [ 40L; 41L ]
               dispatch ToggleNavMsg)
-          // A pull request in the merge queue under an idle agent: its own line spins, and
-          // the agent's "waiting" rests, because the machines are what it waits on.
+          // A pull request in the merge queue under an idle agent with no command running: its
+          // own line spins, and the agent says "watching" at rest, because the machines are
+          // what it waits on.
           "pr-queued",
           (fun () ->
-              show (withClaude claudeConnected (prModel "queued"))
+              show { withClaude claudeConnected (prModel "queued") with Terminals = Projection.empty }
+              dispatch ToggleNavMsg)
+          // The same, with a question of the agent's up: the answer is owed, so "waiting".
+          "pr-queued-asking",
+          (fun () ->
+              let model = withClaude claudeConnected (prModel "queued")
+              show
+                  { model with
+                      Terminals = Projection.empty
+                      Synced = { model.Synced with Surfaces = Map.ofList [ "ask", harnessSurface ] } }
               dispatch ToggleNavMsg)
           "agent-thinking",
           (fun () ->

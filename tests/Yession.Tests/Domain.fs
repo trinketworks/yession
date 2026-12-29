@@ -2258,9 +2258,9 @@ let private prWatchTests =
 
         testCase "what the agent is doing is said in one word" <| fun () ->
             let idle : Standings.AgentSituation =
-                { TurnRunning = false; BusyTerminals = []; NoAgent = false; SignInRequired = false }
+                { TurnRunning = false; BusyTerminals = []; NoAgent = false; SignInRequired = false; Asking = false }
             let say situation =
-                let s = Standings.AgentStatus.standing situation
+                let s = Standings.AgentStatus.standing situation false
                 Expect.equal s.Facet Standings.AgentStatus.facet "always under the agent's facet"
                 s.Word, s.Attention
             Expect.equal (say idle) ("waiting", Standings.Wanted) "idle is the ball with the people: their turn"
@@ -2285,21 +2285,33 @@ let private prWatchTests =
                 ("working", Standings.Working)
                 "a running turn proves an agent is there"
 
-        testCase "an idle activity is nobody's turn while an output is under way" <| fun () ->
-            let at facet word attention : Standings.Standing = { Facet = facet; Word = word; Attention = attention }
-            let waiting = at Standings.AgentStatus.facet "waiting" Standings.Wanted
-            let working = at Standings.AgentStatus.facet "working" Standings.Working
-            let output word underWay : Standings.Output =
-                { Standings.Output.Facet = "prs"; Standings.Output.Word = word; Standings.Output.UnderWay = underWay }
-            let armed = output "2 PRs · 1 armed" true
-            let conflicted = output "#42 conflicted" false
-            let report outputs activity = Standings.StatusReport.make activity outputs None
-            let says (activity: Standings.Standing option) outputs : Standings.StatusReport =
-                { Standings.StatusReport.empty with Activity = activity; Outputs = outputs }
-            Expect.equal (report [ armed ] (Some waiting)) (says (Some { waiting with Attention = Standings.Rest }) [ armed ]) "waiting on the checks, at rest, as the activity"
-            Expect.equal (report [ conflicted ] (Some waiting)) (says (Some waiting) [ conflicted ]) "a conflict waits on the agent, so idle is still their turn"
-            Expect.equal (report [ armed ] (Some working)) (says (Some working) [ armed ]) "an agent at work is left as it is"
-            Expect.equal (report [ armed ] None) (says None [ armed ]) "no agent standing yet, none invented"
+        testCase "an idle agent watches an output under way, unless a question of its is open" <| fun () ->
+            let idle : Standings.AgentSituation =
+                { TurnRunning = false; BusyTerminals = []; NoAgent = false; SignInRequired = false; Asking = false }
+            let say situation underWay =
+                let s = Standings.AgentStatus.standing situation underWay
+                s.Word, s.Attention
+            Expect.equal (say idle true) ("watching", Standings.Rest) "waiting on a machine, not on anybody"
+            Expect.equal (say { idle with Asking = true } false) ("waiting", Standings.Wanted) "an open question is their turn"
+            Expect.equal (say { idle with Asking = true } true) ("waiting", Standings.Wanted) "even while the checks run"
+            Expect.equal
+                (say { idle with Asking = true; BusyTerminals = [ "build" ] } false)
+                ("waiting", Standings.Wanted)
+                "and while a command runs"
+            Expect.equal (say { idle with BusyTerminals = [ "build" ] } true) ("running", Standings.Pending) "its own command outranks watching"
+            Expect.equal (say { idle with TurnRunning = true; Asking = true } true) ("working", Standings.Working) "a turn is still work"
+            Expect.equal (say { idle with SignInRequired = true } true) ("sign in again", Standings.Wrong) "a sign-in still needs a person"
+
+        testCase "a report is its parts" <| fun () ->
+            let output : Standings.Output =
+                { Standings.Output.Facet = "prs"; Standings.Output.Word = "2 PRs · 1 armed"; Standings.Output.UnderWay = true }
+            let waiting : Standings.Standing = { Facet = Standings.AgentStatus.facet; Word = "waiting"; Attention = Standings.Wanted }
+            Expect.equal
+                (Standings.StatusReport.make (Some waiting) [ output ] None)
+                { Standings.StatusReport.empty with Activity = Some waiting; Outputs = [ output ] }
+                "the activity is the agent's own word, left as it is"
+            Expect.isTrue (Standings.Output.anyUnderWay [ { output with UnderWay = false }; output ]) "one under way is enough"
+            Expect.isFalse (Standings.Output.anyUnderWay []) "nothing is under way without outputs"
             let gauge : Standings.TaskGauge = { Standings.TaskGauge.Done = 1; Total = 3; Current = None }
             Expect.equal (Standings.StatusReport.make None [] (Some gauge)).Tasks (Some gauge) "the task gauge rides along"
 

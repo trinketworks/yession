@@ -3351,13 +3351,13 @@ let private prPollTests =
                 let poller = pollerOver fixedNow script.Fetch (RecordedTransitions ()) (ResizeArray ())
                 poller.Apply [ watching { State = PrOpen; Checks = ChecksNone; WayIn = PrWayIn.Idle; Mergeable = None; Draft = false } ]
                 let! _ = poller.Poll ()
-                let waiting : Standings.Standing =
-                    { Facet = Standings.AgentStatus.facet; Word = "waiting"; Attention = Standings.Wanted }
-                let prs = PrWatches.standingsOf (poller.Rows ())
-                let report = Standings.StatusReport.make (Some waiting) (Option.toList (PrStatus.summary prs)) None
-                Expect.equal (report.Activity |> Option.map (fun s -> s.Attention)) (Some Standings.Rest) "the checks are what it waits on"
+                let idle : Standings.AgentSituation =
+                    { TurnRunning = false; BusyTerminals = []; NoAgent = false; SignInRequired = false; Asking = false }
+                let outputs = Option.toList (PrStatus.summary (PrWatches.standingsOf (poller.Rows ())))
+                let activity = Standings.AgentStatus.standing idle (Standings.Output.anyUnderWay outputs)
+                Expect.equal (activity.Word, activity.Attention) ("watching", Standings.Rest) "the checks are what it waits on"
                 Expect.equal
-                    (report.Outputs |> List.map Standings.Output.attention)
+                    (outputs |> List.map Standings.Output.attention)
                     [ Standings.Pending ]
                     "and the pull request's own line spins while they run"
             }

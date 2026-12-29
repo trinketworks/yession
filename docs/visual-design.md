@@ -282,9 +282,12 @@ conflicted, checks failed, stalled or unreachable is the agent's next piece of w
 the agent cannot do it, its own line says "waiting". An output never sets a session's mark or
 its tab title's warning.
 
-Waiting outranks working. Work under way needs nobody, and the ball with a person does. But an
-idle agent is only a person's turn while no output is under way: with checks still running it
-is waiting on them, so it says "waiting" at Rest (`StatusReport.make`).
+Waiting outranks working. Work under way needs nobody, and the ball with a person does. An
+agent is a person's turn when a question it asked is still up (a surface nobody has answered),
+or when it is idle with nothing else under way. An idle agent with no question open and an
+output under way says "watching" at Rest: it waits on a machine, not on anybody, and the
+output's own line already spins (`AgentStatus.standing`). An open question still says
+"waiting" while checks run, because the answer is owed either way.
 Wanted is green because green is the people, not because it is good.
 
 Working outranks Pending: the agent thinking is nearer a person's turn than a machine
