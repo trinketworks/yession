@@ -1464,7 +1464,7 @@ let createWithUi
                 { SessionId = id
                   DisplayName = if displayName.Trim().Length > 0 then displayName.Trim () else sessionId
                   CreatedAt = clock ()
-                  DataDir = sprintf "sessions/%s" (SessionId.value id)
+                  DataDir = SessionRecord.newDataDir id
                   ArchivedAt = None
                   Members = Set.empty
                   Wakes = [] }

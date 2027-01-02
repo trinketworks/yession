@@ -51,6 +51,14 @@ module SessionRecord =
     let isNamed (record: SessionRecord) : bool =
         record.DisplayName <> SessionId.value record.SessionId
 
+    /// The `DataDir` a session made NOW is given. Asked once, at creation, and recorded: a
+    /// session that exists is found at its own `DataDir`, never by asking this again, so
+    /// those made while the parent was `sessions` stay where they are and keep running.
+    ///
+    /// Short, like the id beneath it (`SessionId.mint`): everything a session runs puts its
+    /// temporary files under this path, and a unix socket's has to fit in `sun_path`.
+    let newDataDir (id: SessionId) : string = sprintf "data/%s" (SessionId.value id)
+
 type ManagerState =
     { /// Schema version — the migration hook for the eventual SQLite move.
       Version : int
