@@ -18,7 +18,7 @@ module private IdString =
 
 /// Crockford base32 — the encoding that turns a session id into a value that is also a
 /// legal Docker object name with no transformation. The alphabet is a strict subset of
-/// Docker's `[a-zA-Z0-9]`; a 128-bit value encodes to a fixed 26-char string. Pure integer
+/// Docker's `[a-zA-Z0-9]`; a value of n bytes encodes to a fixed ceil(8n/5) chars. Pure integer
 /// arithmetic so it compiles the same under .NET and Fable.
 module private Base32Crockford =
 
@@ -72,8 +72,22 @@ module SessionId =
             if s.Length >= 2 && isNameStart s.[0] && String.forall isNameChar s then Ok (SessionId s)
             else Error "SessionId must be a valid container name ([A-Za-z0-9][A-Za-z0-9_.-]+)")
 
-    /// Mint a fresh id: 128 random bits, Crockford base32-encoded (26 chars, Docker-safe).
-    let mint () : SessionId = SessionId (Base32Crockford.encode (Base32Crockford.guidBytes ()))
+    /// Mint a fresh id: 48 random bits, Crockford base32-encoded (10 chars, Docker-safe).
+    ///
+    /// SHORT, because the id is a directory name and everything a session runs puts its
+    /// temporary files beneath it. A unix socket's path has to fit in `sun_path` — 104 bytes
+    /// on macOS, 108 on Linux — and a tool that binds one under `$TMPDIR` has whatever this
+    /// leaves. At 26 chars the AWS session-manager-plugin's socket came to 104 and was
+    /// refused: `bind: invalid argument`.
+    ///
+    /// 48 bits is enough because the id is a NAME and not a secret, and because
+    /// `ManagerState.addSession` refuses one that is taken: a collision is a create that
+    /// fails, never two sessions in one directory. The bytes are the GUID's first six, which
+    /// stop short of its fixed version and variant bits.
+    ///
+    /// Ids minted before this are 26 chars and stay valid: `create` holds no length.
+    let mint () : SessionId =
+        SessionId (Base32Crockford.encode (Array.truncate 6 (Base32Crockford.guidBytes ())))
 
     /// The id a Session runs under when nobody minted one for it: a bare
     /// `yession-session`, the test harness, and the Manager's own default session.
@@ -191,8 +205,8 @@ module TerminalId =
             if s.Length >= 2 && String.forall isNameChar s then Ok (TerminalId s)
             else Error "TerminalId must be filename-safe ([A-Za-z0-9-], at least 2 characters)")
 
-    /// Mint a fresh id: 128 random bits, Crockford base32-encoded — the same shape a
-    /// session id has, and legal in a filename by construction.
+    /// Mint a fresh id: 128 random bits, Crockford base32-encoded (26 chars), and legal in
+    /// a filename by construction.
     let mint () : TerminalId = TerminalId (Base32Crockford.encode (Base32Crockford.guidBytes ()))
 
     let value (TerminalId s) = s

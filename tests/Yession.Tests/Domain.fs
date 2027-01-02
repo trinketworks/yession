@@ -44,13 +44,26 @@ let private identityTests =
         testCase "SessionId.mint produces a Docker-safe id that create accepts" <| fun () ->
             let minted = SessionId.mint ()
             let raw = SessionId.value minted
-            Expect.equal raw.Length 26 "128 bits Crockford base32-encode to 26 chars"
             let isSafe c =
                 (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
                 || c = '_' || c = '.' || c = '-'
             Expect.isTrue (String.forall isSafe raw) "every char is a legal Docker name char"
             // Round-trips through the parser (mint and create agree on the invariant).
             Expect.equal (SessionId.create raw |> expect) minted "minted id parses back"
+
+        testCase "a minted SessionId leaves a unix socket room in the session's temp directory" <| fun () ->
+            // `sun_path` is 104 bytes on macOS with its terminator, and the longest socket
+            // name met so far is the AWS session-manager-plugin's. The layout is spelled out
+            // at its longest: a shared macOS data directory, and the older, longer parent.
+            let socket =
+                sprintf
+                    "/Users/Shared/yession/sessions/%s/tmp/2569724129_session_manager_plugin_mux.sock"
+                    (SessionId.value (SessionId.mint ()))
+            Expect.isTrue (socket.Length < 104) (sprintf "%d bytes: %s" socket.Length socket)
+
+        testCase "a 26-character SessionId, as sessions were once minted, still parses" <| fun () ->
+            let raw = "37A2ZS518N0SZ8F4X6BKH3710W"
+            Expect.equal (SessionId.create raw |> expect |> SessionId.value) raw "kept as it was"
 
         testCase "SessionId.mint is unique per call" <| fun () ->
             Expect.isFalse (SessionId.mint () = SessionId.mint ()) "two mints differ"
