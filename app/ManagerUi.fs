@@ -38,8 +38,9 @@ open Lit
 /// disagreed with the head above it on a phone turned sideways.
 module private Col =
     let table = "w-full text-left border-collapse table-fixed"
-    /// Wide enough for a whole Crockford id — a half id identifies nothing, so this column is
-    /// sized never to truncate. MEASURED, because the number depends on the face: 26 characters
+    /// Wide enough for a whole id — a half id identifies nothing, so this column is sized never
+    /// to truncate the longest one minted: 26 characters, before `SessionId.mint` went to 10,
+    /// and those sessions are still listed. MEASURED, because the number depends on the face: 26 characters
     /// of 12px Monaspace Neon is 194px, plus the cell's own 16px gutter. It was 204px when the
     /// ids were set in whatever monospace a box happened to have, and the switch to a shipped
     /// face made them 6px too wide for it. The first thing to go on a phone.
