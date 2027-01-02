@@ -82,6 +82,16 @@ let private stateTests =
                 { Version = 1; Sessions = [ record "alpha" "Alpha work" ] }
                 "known fields decode; unknown fields are ignored"
 
+        testCase "a session recorded under the older parent directory is still found there" <| fun () ->
+            // New sessions go under another parent (`SessionRecord.newDataDir`). One that
+            // exists is where its record says, or its history is lost.
+            let decoded = ManagerCodec.fromString legacyMcp |> expect
+            let launched = ManagerState.launchable sessionA decoded |> expect
+            Expect.equal launched.DataDir "sessions/alpha" "its own directory, not where a new one would go"
+
+        testCase "a new session's directory is a short one, named by its id" <| fun () ->
+            Expect.equal (SessionRecord.newDataDir sessionA) "data/alpha" "every byte here comes off a socket's path"
+
         testCase "adding a duplicate session id is rejected" <| fun () ->
             match ManagerState.addSession (record "alpha" "Again") twoSessions with
             | Error reason -> Expect.isTrue (reason.Contains "alpha") "named in the rejection"

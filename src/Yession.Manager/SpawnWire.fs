@@ -103,6 +103,8 @@ module Launch =
     /// rather than five defaults that can disagree about it.
     let unlaunched : Launch =
         { Session = SessionId.local
+          // Not `SessionRecord.newDataDir`: no record says where an earlier run by hand left
+          // its log, so a parent that moved would strand it.
           DataDir = sprintf ".yession/sessions/%s" (SessionId.value SessionId.local)
           Port = 0
           Control = None
